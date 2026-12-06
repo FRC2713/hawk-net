@@ -159,6 +159,7 @@ internal interface MeshLocalStore {
     suspend fun upsertChannel(channel: StoredChannel)
     suspend fun deleteChannel(channelIdHex: String)
 
+    fun observeAllEnvelopes(): Flow<List<StoredEnvelope>>
     fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>>
     suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope>
     suspend fun getAllEnvelopes(): List<StoredEnvelope>

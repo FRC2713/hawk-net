@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.frc2713.hawknet.HawkNetChannel
+import org.frc2713.hawknet.HawkNetEnvelope
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.HawkNetStats
@@ -308,6 +309,18 @@ internal class MeshEngine(
         }
     }
 
+    fun observeRawEnvelopes(): Flow<List<HawkNetEnvelope>> {
+        return store.observeAllEnvelopes().map { envelopes ->
+            envelopes.map { it.toHawkNetEnvelope() }
+        }
+    }
+
+    fun observeRawEnvelopes(channelIdHex: String): Flow<List<HawkNetEnvelope>> {
+        return store.observeEnvelopesByChannel(channelIdHex).map { envelopes ->
+            envelopes.map { it.toHawkNetEnvelope() }
+        }
+    }
+
     suspend fun getLatestByType(channelIdHex: String, recordType: String): HawkNetRecord? {
         ensureChannelsLoaded()
         val keyBytes = channelsById[channelIdHex]?.stored?.keyBytes ?: return null
@@ -418,6 +431,20 @@ internal class MeshEngine(
         }
         return inserted
     }
+
+    private fun StoredEnvelope.toHawkNetEnvelope(): HawkNetEnvelope = HawkNetEnvelope(
+        uuid = uuid,
+        channelIdHex = channelIdHex,
+        protocolVersion = protocolVersion,
+        flags = flags,
+        createdAtMs = createdAtMs,
+        ttlSec = ttlSec,
+        hopCount = hopCount,
+        maxHops = maxHops,
+        payloadBytes = payloadBytes.copyOf(),
+        receivedAtMs = receivedAtMs,
+        isRelayBuffer = isRelayBuffer,
+    )
 
     private fun decryptStoredEnvelope(keyBytes: ByteArray, stored: StoredEnvelope): HawkNetRecord? {
         val plaintext = try {
