@@ -34,8 +34,7 @@ internal class RelayBufferManager(
      */
     suspend fun storeForeignEnvelope(envelope: StoredEnvelope, nowMs: Long): Boolean = mutex.withLock {
         val config = configProvider()
-        val effectiveMaxHops = minOf(envelope.maxHops, config.maxHops)
-        if (envelope.hopCount >= effectiveMaxHops) {
+        if (ManifestReconciler.isHopLimitReached(envelope.hopCount, envelope.maxHops, config)) {
             return false
         }
         if (ManifestReconciler.isForeignExpired(

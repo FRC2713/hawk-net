@@ -45,13 +45,16 @@ internal object ManifestReconciler {
         return (nowMs - createdAtMs) >= effectiveTtlMs || (nowMs - receivedAtMs) >= maxHoldMs
     }
 
+    /** True when an Envelope at [hopCount] may not travel further under min(Envelope, local) maxHops. */
+    fun isHopLimitReached(hopCount: Int, envelopeMaxHops: Int, config: RelayBufferConfig): Boolean =
+        hopCount >= minOf(envelopeMaxHops, config.maxHops)
+
     fun isForwardable(
         envelope: StoredEnvelope,
         nowMs: Long,
         config: RelayBufferConfig,
     ): Boolean {
-        val effectiveMaxHops = minOf(envelope.maxHops, config.maxHops)
-        if (envelope.hopCount >= effectiveMaxHops) return false
+        if (isHopLimitReached(envelope.hopCount, envelope.maxHops, config)) return false
         if (envelope.isRelayBuffer && isForeignExpired(
                 createdAtMs = envelope.createdAtMs,
                 receivedAtMs = envelope.receivedAtMs,

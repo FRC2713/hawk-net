@@ -1,7 +1,61 @@
+import com.android.build.gradle.LibraryExtension
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
+
 plugins {
-    id("com.android.application") version "8.9.1" apply false
-    id("com.android.library") version "8.9.1" apply false
-    id("org.jetbrains.kotlin.android") version "2.1.20" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
-    id("com.google.devtools.ksp") version "2.1.20-1.0.32" apply false
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.android.library) apply false
+    alias(libs.plugins.kotlin.android) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.ksp) apply false
+}
+
+// JitPack passes -Pgroup/-Pversion; local builds fall back to these defaults.
+val publishGroup = providers.gradleProperty("group").orNull?.takeIf { it.isNotBlank() }
+    ?: "com.github.FRC2713.hawk-net"
+val publishVersion = providers.gradleProperty("version").orNull
+    ?.takeIf { it != "unspecified" && it.isNotBlank() }
+    ?: "1.0.0-alpha.1"
+
+subprojects {
+    plugins.withId("org.jetbrains.kotlin.android") {
+        extensions.configure<KotlinAndroidProjectExtension> {
+            compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+        }
+    }
+
+    // Shared config for the published HawkNet libraries (:hawk-net, :hawk-net-ui, :hawk-net-bridge).
+    plugins.withId("com.android.library") {
+        extensions.configure<LibraryExtension> {
+            compileSdk = 35
+            defaultConfig {
+                minSdk = 31
+                consumerProguardFiles("consumer-rules.pro")
+            }
+            compileOptions {
+                sourceCompatibility = JavaVersion.VERSION_17
+                targetCompatibility = JavaVersion.VERSION_17
+            }
+            publishing {
+                singleVariant("release") { withSourcesJar() }
+            }
+        }
+    }
+
+    plugins.withId("maven-publish") {
+        group = publishGroup
+        version = publishVersion
+        afterEvaluate {
+            extensions.configure<PublishingExtension> {
+                publications {
+                    create<MavenPublication>("release") {
+                        from(components["release"])
+                        groupId = publishGroup
+                        artifactId = project.name
+                        version = publishVersion
+                    }
+                }
+            }
+        }
+    }
 }

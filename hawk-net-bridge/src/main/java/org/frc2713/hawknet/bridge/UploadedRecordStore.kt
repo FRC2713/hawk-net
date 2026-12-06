@@ -11,6 +11,15 @@ import java.util.concurrent.ConcurrentHashMap
 interface UploadedRecordStore {
     suspend fun isUploaded(endpointKey: String, uuid: String): Boolean
     suspend fun markUploaded(endpointKey: String, uuid: String)
+
+    /**
+     * Records every UUID in [uuids] as uploaded to [endpointKey]. Durable stores should override this to
+     * persist the whole batch in one write.
+     */
+    suspend fun markUploaded(endpointKey: String, uuids: Collection<String>) {
+        for (uuid in uuids) markUploaded(endpointKey, uuid)
+    }
+
     suspend fun clear(endpointKey: String? = null)
 }
 
@@ -29,6 +38,11 @@ class InMemoryUploadedRecordStore : UploadedRecordStore {
         set.add(uuid)
     }
 
+    override suspend fun markUploaded(endpointKey: String, uuids: Collection<String>) {
+        if (uuids.isEmpty()) return
+        uploadedByEndpoint.computeIfAbsent(endpointKey) { ConcurrentHashMap.newKeySet() }.addAll(uuids)
+    }
+
     override suspend fun clear(endpointKey: String?) {
         if (endpointKey == null) {
             uploadedByEndpoint.clear()
@@ -40,6 +54,10 @@ class InMemoryUploadedRecordStore : UploadedRecordStore {
 
 /**
  * Durable Android [UploadedRecordStore] backed by [android.content.SharedPreferences].
+ *
+ * Each endpoint's UUID set is read from disk once and kept in memory. SharedPreferences rewrites a whole
+ * string set on every change, so the batch [markUploaded] overload persists an entire upload pass in a
+ * single write instead of one O(N) rewrite per Record.
  */
 class SharedPreferencesUploadedRecordStore(
     context: Context,
@@ -47,18 +65,28 @@ class SharedPreferencesUploadedRecordStore(
 ) : UploadedRecordStore {
     private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val mutex = Mutex()
+    private val cache = HashMap<String, MutableSet<String>>()
+
+    private fun loadedSet(endpointKey: String): MutableSet<String> = cache.getOrPut(endpointKey) {
+        // getStringSet's result must not be mutated; copy once into our own set.
+        HashSet(prefs.getStringSet(prefKey(endpointKey), null) ?: emptySet())
+    }
 
     override suspend fun isUploaded(endpointKey: String, uuid: String): Boolean = mutex.withLock {
-        val current = prefs.getStringSet(prefKey(endpointKey), null) ?: return false
-        uuid in current
+        uuid in loadedSet(endpointKey)
     }
 
     override suspend fun markUploaded(endpointKey: String, uuid: String) {
+        markUploaded(endpointKey, listOf(uuid))
+    }
+
+    override suspend fun markUploaded(endpointKey: String, uuids: Collection<String>) {
+        if (uuids.isEmpty()) return
         mutex.withLock {
-            val key = prefKey(endpointKey)
-            val updated = prefs.getStringSet(key, null)?.toMutableSet() ?: mutableSetOf()
-            if (updated.add(uuid)) {
-                prefs.edit().putStringSet(key, updated).apply()
+            val set = loadedSet(endpointKey)
+            if (set.addAll(uuids)) {
+                // Hand SharedPreferences its own copy: it keeps a reference to the set it is given.
+                prefs.edit().putStringSet(prefKey(endpointKey), HashSet(set)).apply()
             }
         }
     }
@@ -66,8 +94,10 @@ class SharedPreferencesUploadedRecordStore(
     override suspend fun clear(endpointKey: String?) {
         mutex.withLock {
             if (endpointKey == null) {
+                cache.clear()
                 prefs.edit().clear().apply()
             } else {
+                cache.remove(endpointKey)
                 prefs.edit().remove(prefKey(endpointKey)).apply()
             }
         }

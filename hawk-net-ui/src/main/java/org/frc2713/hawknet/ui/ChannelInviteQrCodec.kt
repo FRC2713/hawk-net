@@ -11,6 +11,32 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import org.frc2713.hawknet.HawkNetChannelInvite
+
+/**
+ * Result of decoding or validating a `hawknet://v1/channel?...` Channel Invite URI. Never carries
+ * raw symmetric Channel key bytes.
+ */
+sealed interface ChannelInviteValidationResult {
+    data class Valid(
+        val uri: String,
+        val channelName: String?,
+    ) : ChannelInviteValidationResult
+
+    data class Invalid(
+        val reason: String,
+    ) : ChannelInviteValidationResult
+
+    companion object {
+        /** Validates [rawUri] with [HawkNetChannelInvite.parseMetadata] and wraps the outcome. */
+        fun of(rawUri: String): ChannelInviteValidationResult = try {
+            val metadata = HawkNetChannelInvite.parseMetadata(rawUri)
+            Valid(uri = metadata.uri, channelName = metadata.channelName)
+        } catch (e: IllegalArgumentException) {
+            Invalid(e.message ?: "Invalid Channel Invite URI")
+        }
+    }
+}
 
 /**
  * Square QR code module grid where `true` indicates a dark module.
@@ -112,11 +138,7 @@ object ChannelInviteQrCodec {
      * @throws IllegalArgumentException if [inviteUri] is not a valid Channel Invite URI.
      */
     fun encode(inviteUri: String): QrMatrix {
-        val validated = ChannelInviteValidator.validate(inviteUri)
-        if (validated is ChannelInviteValidationResult.Invalid) {
-            throw IllegalArgumentException(validated.reason)
-        }
-        val validUri = (validated as ChannelInviteValidationResult.Valid).uri
+        val validUri = HawkNetChannelInvite.parseMetadata(inviteUri).uri
         val bitMatrix = QRCodeWriter().encode(
             validUri,
             BarcodeFormat.QR_CODE,
@@ -268,6 +290,6 @@ object ChannelInviteQrCodec {
         } finally {
             reader.reset()
         }
-        return ChannelInviteValidator.validate(rawText)
+        return ChannelInviteValidationResult.of(rawText)
     }
 }

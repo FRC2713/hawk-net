@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
-class ChannelInviteValidatorTest {
+class ChannelInviteValidationResultTest {
 
     private val validKeyBase64Url: String = Base64.getUrlEncoder()
         .withoutPadding()
@@ -15,7 +15,7 @@ class ChannelInviteValidatorTest {
     fun `validates well-formed Channel Invite URI with name and trims whitespace`() {
         val uri = "  hawknet://v1/channel?k=$validKeyBase64Url&name=Team%202713%20Scouting  "
 
-        val result = ChannelInviteValidator.validate(uri)
+        val result = ChannelInviteValidationResult.of(uri)
 
         assertTrue(result is ChannelInviteValidationResult.Valid)
         val valid = result as ChannelInviteValidationResult.Valid
@@ -27,7 +27,7 @@ class ChannelInviteValidatorTest {
     fun `validates well-formed Channel Invite URI without name`() {
         val uri = "hawknet://v1/channel?k=$validKeyBase64Url"
 
-        val result = ChannelInviteValidator.validate(uri)
+        val result = ChannelInviteValidationResult.of(uri)
 
         assertTrue(result is ChannelInviteValidationResult.Valid)
         val valid = result as ChannelInviteValidationResult.Valid
@@ -50,7 +50,7 @@ class ChannelInviteValidatorTest {
         )
 
         for (badUri in cases) {
-            val result = ChannelInviteValidator.validate(badUri)
+            val result = ChannelInviteValidationResult.of(badUri)
             assertTrue("Expected Invalid for '$badUri', got $result", result is ChannelInviteValidationResult.Invalid)
         }
     }

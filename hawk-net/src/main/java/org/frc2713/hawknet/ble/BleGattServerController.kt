@@ -12,12 +12,8 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import org.frc2713.hawknet.engine.MeshConnection
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.UUID
@@ -116,9 +112,7 @@ internal class BleGattServerController(
         private val inbound = Channel<ByteArray>(INBOUND_FRAME_CAPACITY)
         override val incomingFrames: ReceiveChannel<ByteArray> = inbound
 
-        private val notifyMutex = Mutex()
-        @Volatile
-        private var notifyWaiter: CompletableDeferred<Int>? = null
+        private val sender = GattFrameSender("Server notify to ${device.address}")
 
         fun onFrameReceived(bytes: ByteArray) {
             val result = inbound.trySend(bytes)
@@ -130,18 +124,13 @@ internal class BleGattServerController(
             }
         }
 
-        fun onNotificationSent(status: Int) {
-            notifyWaiter?.complete(status)
-            notifyWaiter = null
-        }
+        fun onNotificationSent(status: Int) = sender.onComplete(status)
 
         override suspend fun sendFrame(frame: ByteArray) {
             val server = gattServer ?: error("GATT server closed")
             val char = txChar ?: error("TX characteristic missing")
-            notifyMutex.withLock {
-                val waiter = CompletableDeferred<Int>()
-                notifyWaiter = waiter
-                val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            sender.send {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     server.notifyCharacteristicChanged(device, char, false, frame) == BluetoothGatt.GATT_SUCCESS
                 } else {
                     synchronized(legacyNotifyLock) {
@@ -151,20 +140,11 @@ internal class BleGattServerController(
                         server.notifyCharacteristicChanged(device, char, false)
                     }
                 }
-                if (!started) {
-                    notifyWaiter = null
-                    error("Server notify failed to start for ${device.address}")
-                }
-                val status = withTimeoutOrNull(5_000L) { waiter.await() }
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    error("Server notify status=$status for ${device.address}")
-                }
             }
         }
 
         override fun close() {
-            notifyWaiter?.cancel()
-            notifyWaiter = null
+            sender.cancel()
             inbound.close()
         }
     }
