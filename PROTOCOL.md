@@ -24,11 +24,22 @@ Every active Peer acts as both a BLE Peripheral (advertising and serving GATT) a
 
 | Byte offset | Length | Field | Encoding |
 | --- | --- | --- | --- |
-| `0` | 1 B | `versionAndFlags` | High nibble: `protocolVersion` (`1`). Low nibble: `flags` (`0` in v1). Default byte is `0x10`. |
+| `0` | 1 B | `versionAndFlags` | High nibble: `protocolVersion` (`1`). Low nibble: `flags` (`bits 0..1` = 2-bit `RelayWillingness`, `bits 2..3` = reserved `0`). Default `NORMAL` byte is `0x11`. |
 | `1..4` | 4 B | `peerId` | Persistent random 4-byte `Peer ID` generated on first launch (8 lowercase hex chars). |
 | `5..11` | 7 B | `stateDigest` | First 7 bytes of the Peer's `State Digest` (14 lowercase hex chars). |
 
 No team numbers, Channel names, or Channel IDs appear in BLE advertisements or Scan Responses.
+
+### Scan Response `flags` and Relay Willingness
+
+Bits `0..1` of the 4-bit Scan Response `flags` nibble (`byte[0] & 0x03`) advertise the Peer's 2-bit **Relay Willingness** level so dense venues can steer foreign Relay Buffer traffic through plugged-in or dedicated Backbone Peers with zero extra advertisement bytes. Bits `2..3` remain reserved (`0`).
+
+| Bits `0..1` | Level | Typical meaning |
+| --- | --- | --- |
+| `0` (`0b00`) | `MINIMAL` | Low battery (`< 20%` unplugged) or `BATTERY_SAVER` power mode. |
+| `1` (`0b01`) | `NORMAL` | Standard battery-powered Peer (default). |
+| `2` (`0b10`) | `PREFERRED` | Plugged-in / charging Peer or opt-in background `HawkNetService` relay. |
+| `3` (`0b11`) | `BACKBONE` | Explicitly configured Lead Scout, dedicated relay tablet, or pit bridge. |
 
 ### State Digest computation
 
@@ -50,7 +61,8 @@ No team numbers, Channel names, or Channel IDs appear in BLE advertisements or S
   - Test vectors:
     - `(00000001, 00000002)`: `SHA-256(0000000100000002)[0] = 0x0f` (bit 0 = `1`) -> `00000002` initiates.
     - `(0fffffff, f0000001)`: `SHA-256(0ffffffff0000001)[0] = 0xa4` (bit 0 = `0`) -> `0fffffff` initiates.
-- When multiple eligible Peers need sync, the initiator ranks candidates locally (100% v1-wire-compatible) by healthy same-Channel priority first (Peers known from prior Manifests to share a Subscribed Channel with zero consecutive failures), then by effective link score combining RSSI, ETX reliability penalty (`successRateEwma`), and observed transfer throughput (`throughputEwmaKBps`), breaking ties by oldest `lastSyncAttemptMs`.
+- When multiple eligible Peers need sync, the initiator ranks candidates locally (100% v1-wire-compatible) by healthy same-Channel priority first (Peers known from prior Manifests to share a Subscribed Channel with zero consecutive failures), then by effective link score combining RSSI, ETX reliability penalty (`successRateEwma`), observed transfer throughput (`throughputEwmaKBps`), and (for foreign Peers) a `RelayWillingness` bonus (`BACKBONE` > `PREFERRED` > `NORMAL` > `MINIMAL`), breaking ties by oldest `lastSyncAttemptMs`.
+- **Soft Backbone suppression (zero single point of failure):** Known same-Channel Peers always sync directly without deferral. When a `MINIMAL` or `NORMAL` Peer sees at least one healthy (`consecutiveFailures == 0`) `BACKBONE` or `PREFERRED` Peer nearby, it defers initiating foreign-only Sync Sessions with other `NORMAL`/`MINIMAL` Peers for an `8 s` grace window after first seeing a mismatched digest. If the digest still differs after `8 s` or no healthy `BACKBONE`/`PREFERRED` Peer is present, it falls back automatically to direct foreign syncing.
 - Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `25 s` stale Peer expiry (`30 s` while in `IDLE` radio mode), `4 s` base per-Peer retry cooldown with exponential failure backoff (`4 s -> 8 s -> 16 s -> 30 s` cap, resetting on Sync Session success or changed remote `State Digest`), `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout.
 - Adaptive Trickle timing (local, 100% v1-wire-compatible): under the default `ADAPTIVE` power mode, Peers start in `ACTIVE` (`~100 ms` advertising, low-latency scanning), step down to `QUIET` (`~250 ms` advertising, low-latency scanning) after `15 s` idle, and `IDLE` (`~1000 ms` advertising, balanced scanning) after `60 s` idle, snapping back to `ACTIVE` on local publish, Channel join/leave, incoming new Record, or newly seen mismatched Peer. Scan-mode restarts enforce a minimum `15 s` cooldown to stay below Android's 5-scans-per-30s limit.
 
@@ -281,13 +293,15 @@ Both Peers stream `RECORD` frames in the exact order requested by `WANT`, skippi
 
 Non-member Peers forward foreign Records through a bounded `Relay Buffer` so a single team or buggy app cannot exhaust venue airtime or tablet storage. Subscribed Channel Records are stored durably and are never evicted by Relay Buffer limits.
 
-| Guardrail | Default | Rule |
-| --- | --- | --- |
-| Total Relay Buffer cap | `4 MB` (`4,194,304` B) | Measured by exact Envelope wire size. Evicts lowest-`encounterScore` foreign Records first (LRU within the same score tier: `receivedAtMs ASC`, `createdAtMs ASC`, `uuid ASC`), never evicting higher-score Records for a lower-score arrival. |
-| Per-foreign-channel cap | `512 KB` (`524,288` B) | Enforced before total cap. Evicts oldest foreign Records from the same `channelId` only, isolating noisy Channels from other teams. |
-| Foreign TTL | `7,200 s` (2 hours) | `effectiveTtlSec = min(envelope.ttlSec, config.foreignTtlSec)`. Expired when `(nowMs - createdAtMs) >= effectiveTtlMs` OR `(nowMs - receivedAtMs) >= foreignTtlSec * 1000`. |
-| Max hops | `8` | `effectiveMaxHops = min(envelope.maxHops, config.maxHops)`. Records with `hopCount >= effectiveMaxHops` are neither stored in the Relay Buffer nor forwarded. |
-| Per-session foreign pull cap | `64` Records | Bounds how many foreign Records a Peer requests in Tier 3 of a single `WANT` message. |
+| Guardrail | Default (`NORMAL` / `PREFERRED`) | Role-scaled defaults (`BACKBONE` / `MINIMAL`) | Rule |
+| --- | --- | --- | --- |
+| Total Relay Buffer cap | `4 MB` (`4,194,304` B) | `BACKBONE`: `16 MB` (`16,777,216` B) | Measured by exact Envelope wire size. Evicts lowest-`encounterScore` foreign Records first (LRU within the same score tier: `receivedAtMs ASC`, `createdAtMs ASC`, `uuid ASC`), never evicting higher-score Records for a lower-score arrival. |
+| Per-foreign-channel cap | `512 KB` (`524,288` B) | `BACKBONE`: `1 MB` (`1,048,576` B) | Enforced before total cap. Evicts oldest foreign Records from the same `channelId` only, isolating noisy Channels from other teams. |
+| Foreign TTL | `7,200 s` (2 hours) | Same | `effectiveTtlSec = min(envelope.ttlSec, config.foreignTtlSec)`. Expired when `(nowMs - createdAtMs) >= effectiveTtlMs` OR `(nowMs - receivedAtMs) >= foreignTtlSec * 1000`. |
+| Max hops | `8` | Same | `effectiveMaxHops = min(envelope.maxHops, config.maxHops)`. Records with `hopCount >= effectiveMaxHops` are neither stored in the Relay Buffer nor forwarded. |
+| Per-session foreign pull cap | `64` Records | `MINIMAL`: `16` Records | Bounds how many foreign Records a Peer requests in Tier 3 of a single `WANT` message. |
+
+Role-scaled defaults apply automatically when `RelayBufferConfig` is left at its default values; explicit `RelayBufferConfig` overrides are always respected.
 
 ### Anti-loop termination
 

@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.protocol
 
+import org.frc2713.hawknet.RelayWillingness
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +51,51 @@ class HawkNetProtocolTest {
         assertNull(HawkNetProtocol.decodeServiceData(v0))
         assertNull(HawkNetProtocol.decodeServiceData(v2))
         assertNull(HawkNetProtocol.decodeServiceData(encoded.copyOf(11)))
+    }
+
+    @Test
+    fun serviceDataRoundTripsAllRelayWillingnessLevelsWithoutTouchingVersionOrReservedBits() {
+        val peerId = byteArrayOf(0x11, 0x22, 0x33, 0x44)
+        val digest = HawkNetProtocol.computeStateDigest(listOf("uuid-willingness"))
+
+        val expectedWireValues = listOf(
+            RelayWillingness.MINIMAL to 0,
+            RelayWillingness.NORMAL to 1,
+            RelayWillingness.PREFERRED to 2,
+            RelayWillingness.BACKBONE to 3,
+        )
+
+        for ((willingness, wireValue) in expectedWireValues) {
+            assertEquals(wireValue, willingness.wireValue)
+
+            // Default reserved bits (2..3 = 0)
+            val encodedDefault = HawkNetProtocol.encodeServiceData(
+                peerIdBytes = peerId,
+                stateDigest = digest,
+                flags = HawkNetProtocol.encodeScanFlags(willingness),
+            )
+            assertEquals(12, encodedDefault.size)
+            assertEquals(((1 shl 4) or wireValue).toByte(), encodedDefault[0])
+
+            val decodedDefault = HawkNetProtocol.decodeServiceData(encodedDefault)!!
+            assertEquals(HawkNetProtocol.PROTOCOL_VERSION, decodedDefault.protocolVersion)
+            assertEquals(wireValue, decodedDefault.flags)
+            assertEquals(willingness, decodedDefault.relayWillingness)
+
+            // Non-zero reserved bits (bits 2..3 = 0b1100 = 0x0C) are preserved and do not affect willingness decoding
+            val flagsWithReserved = HawkNetProtocol.encodeScanFlags(willingness, reservedFlags = 0x0C)
+            val encodedReserved = HawkNetProtocol.encodeServiceData(
+                peerIdBytes = peerId,
+                stateDigest = digest,
+                flags = flagsWithReserved,
+            )
+            assertEquals(((1 shl 4) or 0x0C or wireValue).toByte(), encodedReserved[0])
+
+            val decodedReserved = HawkNetProtocol.decodeServiceData(encodedReserved)!!
+            assertEquals(HawkNetProtocol.PROTOCOL_VERSION, decodedReserved.protocolVersion)
+            assertEquals(0x0C or wireValue, decodedReserved.flags)
+            assertEquals(willingness, decodedReserved.relayWillingness)
+        }
     }
 
     @Test

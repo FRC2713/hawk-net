@@ -1,5 +1,7 @@
 package org.frc2713.hawknet.engine
 
+import org.frc2713.hawknet.RelayWillingness
+
 /**
  * Per-Peer local link-health metrics tracked across Sync Session attempts.
  * Starts fresh whenever a Peer is first discovered or rediscovered after stale expiry.
@@ -48,6 +50,7 @@ internal data class SyncCandidate(
     val sharesSubscribedChannel: Boolean,
     val lastSyncAttemptMs: Long,
     val linkHealth: PeerLinkHealth,
+    val relayWillingness: RelayWillingness = RelayWillingness.NORMAL,
 )
 
 /**
@@ -71,7 +74,19 @@ internal class LinkQualityCandidateScorer : SyncCandidateScorer {
         val etxPenalty = (1.0 - candidate.linkHealth.successRateEwma.coerceIn(0.0, 1.0)) * ETX_PENALTY_DB
         val throughputBonus = (candidate.linkHealth.throughputEwmaKBps?.coerceIn(0.0, MAX_THROUGHPUT_BONUS_KBPS) ?: 0.0) *
             THROUGHPUT_BONUS_PER_KBPS
-        return candidate.rssi.toDouble() - etxPenalty + throughputBonus
+        val willingnessBonus = if (candidate.sharesSubscribedChannel) {
+            0.0
+        } else {
+            foreignWillingnessBonusDb(candidate.relayWillingness)
+        }
+        return candidate.rssi.toDouble() - etxPenalty + throughputBonus + willingnessBonus
+    }
+
+    fun foreignWillingnessBonusDb(willingness: RelayWillingness): Double = when (willingness) {
+        RelayWillingness.MINIMAL -> -6.0
+        RelayWillingness.NORMAL -> 0.0
+        RelayWillingness.PREFERRED -> 8.0
+        RelayWillingness.BACKBONE -> 16.0
     }
 
     fun comparator(): Comparator<SyncCandidate> =

@@ -4,6 +4,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
 import org.frc2713.hawknet.HawkNetPowerMode
 import org.frc2713.hawknet.HawkNetRadioMode
+import org.frc2713.hawknet.HawkNetRelayRole
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.protocol.RecordEnvelope
@@ -209,6 +210,8 @@ internal data class MeshEngineConfig(
     val sessionTimeoutMs: Long = 90_000L,
     val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
     val powerMode: HawkNetPowerMode = HawkNetPowerMode.ADAPTIVE,
+    val relayRole: HawkNetRelayRole = HawkNetRelayRole.AUTO,
+    val backboneDeferralWindowMs: Long = 8_000L,
     val trickleQuietAfterMs: Long = 15_000L,
     val trickleIdleAfterMs: Long = 60_000L,
     val scanModeCooldownMs: Long = 15_000L,
