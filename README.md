@@ -39,7 +39,7 @@ Building a non-Android Peer (iOS, Flutter, desktop, or Raspberry Pi)? See [PROTO
 Every Peer running an app with `hawk-net` acts as both a BLE Peripheral and a BLE Central.
 
 1. **Idle discovery via State Digest.** Each Peer generates a persistent random 4-byte `Peer ID` on first launch and computes a 7-byte `State Digest` (truncated SHA-256 of its sorted Record UUIDs). It broadcasts the canonical 128-bit Service UUID in its BLE advertisement and a 12-byte Scan Response (`1B version/flags + 4B peerId + 7B stateDigest`). No team numbers or Channel names are broadcast. When nearby Peers have matching digests, zero GATT connections open.
-2. **Deterministic tie-breaking and RSSI priority.** When a Peer sees a neighbor with a different `State Digest`, only the Peer with the lexicographically higher `Peer ID` initiates a GATT `Sync Session`. When multiple Peers need sync, the scheduler picks the strongest RSSI first so edge-of-range tablets relay through closer Peers.
+2. **Pairwise-Hash tie-breaking and RSSI priority.** When a Peer sees a neighbor with a different `State Digest`, both Peers compute `SHA-256(min(peerIdA, peerIdB) || max(peerIdA, peerIdB))` and use bit 0 to pick the single GATT `Sync Session` initiator (`1` = higher `Peer ID`, `0` = lower `Peer ID`). Every Peer initiates roughly half of its edges for parallel $O(\log N)$ fan-out without simultaneous-connect collisions. When multiple Peers need sync, the scheduler picks the strongest RSSI first so edge-of-range tablets relay through closer Peers.
 3. **End-to-end encrypted Channels.** Records are encrypted with `AES-256-GCM` using a 256-bit Channel key (random or PBKDF2-derived from a passphrase) with the immutable `Envelope` metadata bound as Associated Authenticated Data (AAD). Non-member Peers see only an opaque 8-byte `channelId` derived from the key and can relay the Envelope without reading or tampering with it.
 4. **Per-Channel Manifests and bounded Relay Buffer.** During a bidirectional GATT Sync Session (`CONNECTION_PRIORITY_HIGH`, `MTU 517`, `RX` Write No-Response, `TX` Notify), Peers exchange per-Channel Manifests tagged as subscribed or relaying. Subscribed Channels always transfer first and uncapped. Foreign Records are held in a bounded `Relay Buffer` (defaults: 4 MB total, 512 KB per foreign Channel, 2-hour TTL, 8 max hops, 64 foreign Records per session) with LRU eviction that never touches subscribed Records.
 5. **Anti-loop termination and multi-hop propagation.** After storing new Records, a Peer recomputes its `State Digest` and updates its BLE advertisement so neighbors pull the Records onward. If two Peers still have mismatched digests after a clean Sync Session (for example, due to Relay Buffer caps), the initiator records the remote digest and waits until either side's digest changes before reconnecting.
@@ -50,12 +50,12 @@ Every Peer running an app with `hawk-net` acts as both a BLE Peripheral and a BL
 
 ```mermaid
 sequenceDiagram
-    participant A as Peer A (higher Peer ID)
-    participant B as Peer B (lower Peer ID)
+    participant A as Peer A (Pairwise-Hash initiator)
+    participant B as Peer B (Server)
 
     A->>B: BLE Adv (Service UUID) + ScanResp (v1, peerIdA, digestA)
     B->>A: BLE Adv (Service UUID) + ScanResp (v1, peerIdB, digestB)
-    Note over A,B: digestA != digestB and peerIdA > peerIdB
+    Note over A,B: digestA != digestB and Pairwise-Hash selects A
 
     A->>B: GATT connect (4s timeout, HIGH priority, MTU 517)
     A->>B: MANIFEST (per-Channel subscribed/relaying UUIDs)

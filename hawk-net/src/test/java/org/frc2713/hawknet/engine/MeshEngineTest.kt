@@ -85,7 +85,7 @@ class MeshEngineTest {
     }
 
     @Test
-    fun twoPeersInSameChannelSyncEncryptedRecordsWithHigherPeerIdInitiating() = runBlocking {
+    fun twoPeersInSameChannelSyncEncryptedRecordsWithPairwiseHashInitiator() = runBlocking {
         val bus = SimulatedMeshBus()
         val idA = PeerIdentity.fromHex("00000001")
         val idB = PeerIdentity.fromHex("00000002")
@@ -124,7 +124,7 @@ class MeshEngineTest {
             }
 
             assertEquals(0, transportA.initiatedSessions)
-            assertTrue("Higher peer ID should initiate", transportB.initiatedSessions >= 1)
+            assertTrue("Designated pairwise-hash initiator should initiate", transportB.initiatedSessions >= 1)
 
             // Verify v1 12-byte Scan Response advertisement
             val adA = HawkNetProtocol.decodeServiceData(transportA.lastAdvertisedServiceData!!)!!
@@ -471,6 +471,85 @@ class MeshEngineTest {
             assertEquals(remainingDigest, advertised.digestHex)
         } finally {
             engineA.stop()
+        }
+    }
+
+    @Test
+    fun multiPeerCliqueConvergesWithPairwiseHashAndZeroDualInitCollisions() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val peerIdHexes = listOf(
+            "00000001",
+            "00000002",
+            "01020304",
+            "0fffffff",
+            "11111111",
+            "22222222",
+            "a1b2c3d4",
+            "f0000001",
+        )
+        val identities = peerIdHexes.map { PeerIdentity.fromHex(it) }
+        val transports = identities.mapIndexed { idx, id ->
+            bus.registerPeer(id.peerIdHex, address = "SIM:P$idx")
+        }
+        val engines = identities.mapIndexed { idx, id ->
+            MeshEngine(id, InMemoryMeshLocalStore(), transports[idx], config = fastTestConfig())
+        }
+
+        try {
+            val channels = engines.map { it.joinChannel("pairwise-clique-2713", name = "Clique") }
+            val publishedUuids = channels.mapIndexed { idx, ch ->
+                ch.publish(
+                    recordType = RecordTypes.MATCH_REPORT,
+                    jsonPayload = """{"peer":$idx}""",
+                    uuid = "cccccccc-0000-0000-0000-${"%012d".format(idx + 1)}",
+                ).uuid
+            }
+
+            engines.forEach { it.start() }
+
+            val expectedDigest = HawkNetProtocol.toHex(
+                HawkNetProtocol.computeStateDigest(publishedUuids.sorted()),
+            )
+            awaitUntil(timeoutMs = 5_000L) {
+                engines.all { it.localDigestHex.value == expectedDigest }
+            }
+
+            for (ch in channels) {
+                assertEquals(publishedUuids.toSet(), ch.observeRecords().first().map { it.uuid }.toSet())
+            }
+
+            assertEquals(
+                "Zero simultaneous dual-init collisions allowed",
+                0,
+                bus.simultaneousDualInitCollisions,
+            )
+
+            // Strict single-initiator invariant on every undirected edge across the entire run
+            for (i in peerIdHexes.indices) {
+                for (j in i + 1 until peerIdHexes.size) {
+                    val iInitiatedJ = peerIdHexes[j] in transports[i].initiatedPeerIds
+                    val jInitiatedI = peerIdHexes[i] in transports[j].initiatedPeerIds
+                    assertFalse(
+                        "Both ${peerIdHexes[i]} and ${peerIdHexes[j]} initiated on the same edge",
+                        iInitiatedJ && jInitiatedI,
+                    )
+                }
+            }
+
+            val initiatingPeerCount = transports.count { it.initiatedSessions > 0 }
+            assertTrue(
+                "Expected multiple Peers to initiate Sync Sessions, got $initiatingPeerCount",
+                initiatingPeerCount >= 2,
+            )
+            val lowerInitiatedHigher = peerIdHexes.indices.any { i ->
+                transports[i].initiatedPeerIds.any { targetHex -> peerIdHexes[i] < targetHex }
+            }
+            assertTrue(
+                "Expected at least one lower Peer ID to initiate to a higher Peer ID under Pairwise-Hash",
+                lowerInitiatedHigher,
+            )
+        } finally {
+            engines.forEach { it.stop() }
         }
     }
 

@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Random
 import java.util.UUID
 
 class HawkNetProtocolTest {
@@ -52,10 +53,92 @@ class HawkNetProtocolTest {
     }
 
     @Test
-    fun deterministicTieBreaking() {
-        assertTrue(HawkNetProtocol.shouldInitiate("f0000001", "0fffffff"))
-        assertFalse(HawkNetProtocol.shouldInitiate("0fffffff", "f0000001"))
+    fun pairwiseHashTieBreakingMatchesKnownSha256TestVectors() {
+        // SHA-256(00000001 || 00000002)[0] = 0x0f -> bit 0 is 1 -> higher Peer ID (00000002) initiates
+        assertTrue(HawkNetProtocol.shouldInitiate("00000002", "00000001"))
+        assertFalse(HawkNetProtocol.shouldInitiate("00000001", "00000002"))
+
+        // SHA-256(0fffffff || f0000001)[0] = 0xa4 -> bit 0 is 0 -> lower Peer ID (0fffffff) initiates
+        assertTrue(HawkNetProtocol.shouldInitiate("0fffffff", "f0000001"))
+        assertFalse(HawkNetProtocol.shouldInitiate("f0000001", "0fffffff"))
+
+        // Anti-reflexive: identical Peer IDs never initiate
         assertFalse(HawkNetProtocol.shouldInitiate("12345678", "12345678"))
+        assertFalse(HawkNetProtocol.shouldInitiate("a1b2c3d4", "A1B2C3D4"))
+    }
+
+    @Test
+    fun pairwiseHashTieBreakingIsSymmetricAndAntiReflexiveAcrossManyPeerIds() {
+        val rng = Random(2713L)
+        val peerIds = LinkedHashSet<String>(256)
+        while (peerIds.size < 256) {
+            val bytes = ByteArray(HawkNetProtocol.PEER_ID_BYTES)
+            rng.nextBytes(bytes)
+            peerIds.add(HawkNetProtocol.toHex(bytes))
+        }
+        val list = peerIds.toList()
+
+        for (i in list.indices) {
+            assertFalse("Peer must never initiate with itself", HawkNetProtocol.shouldInitiate(list[i], list[i]))
+            for (j in i + 1 until list.size) {
+                val aToB = HawkNetProtocol.shouldInitiate(list[i], list[j])
+                val bToA = HawkNetProtocol.shouldInitiate(list[j], list[i])
+                assertTrue(
+                    "Exactly one Peer must initiate on edge (${list[i]}, ${list[j]})",
+                    aToB xor bToA,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun pairwiseHashTieBreakingDistributesOutDegreeAcrossClique() {
+        val rng = Random(27132026L)
+        val cliqueSize = 64
+        val peerIds = LinkedHashSet<String>(cliqueSize)
+        while (peerIds.size < cliqueSize) {
+            val bytes = ByteArray(HawkNetProtocol.PEER_ID_BYTES)
+            rng.nextBytes(bytes)
+            peerIds.add(HawkNetProtocol.toHex(bytes))
+        }
+        val peers = peerIds.toList().sorted()
+        val outDegrees = IntArray(cliqueSize)
+        var higherInitiatesCount = 0
+        var totalEdges = 0
+
+        for (i in peers.indices) {
+            for (j in i + 1 until peers.size) {
+                totalEdges++
+                if (HawkNetProtocol.shouldInitiate(peers[i], peers[j])) {
+                    outDegrees[i]++
+                } else {
+                    outDegrees[j]++
+                    higherInitiatesCount++
+                }
+            }
+        }
+
+        val maxPossible = cliqueSize - 1
+        for (i in peers.indices) {
+            assertTrue(
+                "Peer ${peers[i]} out-degree ${outDegrees[i]} should be > 0",
+                outDegrees[i] > 0,
+            )
+            assertTrue(
+                "Peer ${peers[i]} out-degree ${outDegrees[i]} should be < $maxPossible",
+                outDegrees[i] < maxPossible,
+            )
+            // Expected mean is 31.5, stddev ~3.97; every Peer in a 64-Peer clique should be well balanced.
+            assertTrue(
+                "Peer ${peers[i]} out-degree ${outDegrees[i]} outside balanced range [15, 48]",
+                outDegrees[i] in 15..48,
+            )
+        }
+        val higherFraction = higherInitiatesCount.toDouble() / totalEdges
+        assertTrue(
+            "Higher-ID initiation fraction $higherFraction should be near 0.5",
+            higherFraction in 0.45..0.55,
+        )
     }
 
     @Test
