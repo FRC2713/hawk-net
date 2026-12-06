@@ -1,6 +1,5 @@
 package org.frc2713.hawknet.protocol
 
-import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -11,16 +10,37 @@ import java.util.zip.CRC32
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
+internal data class ServiceData(
+    val protocolVersion: Int,
+    val flags: Int,
+    val peerIdHex: String,
+    val digestHex: String,
+)
+
 internal object HawkNetProtocol {
     val RX_CHAR_UUID: UUID = UUID.fromString("27130002-7268-7220-7363-6f7574696e67")
     val TX_CHAR_UUID: UUID = UUID.fromString("27130003-7268-7220-7363-6f7574696e67")
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
+    const val PROTOCOL_VERSION = 1
+    const val DEFAULT_SCAN_FLAGS = 0
+    const val DEFAULT_ENVELOPE_FLAGS = 0
+    const val DEFAULT_TTL_SEC = 7_200
+    const val DEFAULT_MAX_HOPS = 8
+
+    const val VERSION_FLAGS_BYTES = 1
     const val PEER_ID_BYTES = 4
-    const val DIGEST_BYTES = 8
-    const val SERVICE_DATA_BYTES = PEER_ID_BYTES + DIGEST_BYTES
+    const val DIGEST_BYTES = 7
+    const val SERVICE_DATA_BYTES = VERSION_FLAGS_BYTES + PEER_ID_BYTES + DIGEST_BYTES // 12 bytes
+    const val CHANNEL_ID_BYTES = 8
+    const val CHANNEL_KEY_BYTES = 32
+    const val MAX_UUID_BYTES = 64
+    const val MAX_RECORD_TYPE_BYTES = 64
     const val MAX_RECORD_JSON_BYTES = 32 * 1024
-    const val FRAME_HEADER_BYTES = 7
+    const val MAX_ENVELOPE_PAYLOAD_BYTES = MAX_RECORD_JSON_BYTES + 1024
+
+    // v1 frame header: 1B protocolVersion + 1B frameType + 2B transferId + 2B chunkIndex + 2B totalChunks
+    const val FRAME_HEADER_BYTES = 8
     const val DEFAULT_MTU = 23
     const val REQUESTED_MTU = 517
 
@@ -40,17 +60,46 @@ internal object HawkNetProtocol {
 
     fun toHex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
-    fun encodeServiceData(peerIdBytes: ByteArray, stateDigest: ByteArray): ByteArray {
-        require(peerIdBytes.size == PEER_ID_BYTES) { "peerId must be $PEER_ID_BYTES bytes" }
-        require(stateDigest.size == DIGEST_BYTES) { "stateDigest must be $DIGEST_BYTES bytes" }
-        return peerIdBytes + stateDigest
+    fun fromHex(hex: String): ByteArray {
+        val normalized = hex.lowercase()
+        require(normalized.length % 2 == 0) { "Hex string must have even length" }
+        val out = ByteArray(normalized.length / 2)
+        for (i in out.indices) {
+            out[i] = normalized.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        return out
     }
 
-    fun decodeServiceData(data: ByteArray): Pair<String, String>? {
+    fun encodeServiceData(
+        peerIdBytes: ByteArray,
+        stateDigest: ByteArray,
+        flags: Int = DEFAULT_SCAN_FLAGS,
+    ): ByteArray {
+        require(peerIdBytes.size == PEER_ID_BYTES) { "peerId must be $PEER_ID_BYTES bytes" }
+        require(stateDigest.size == DIGEST_BYTES) { "stateDigest must be $DIGEST_BYTES bytes" }
+        require(flags in 0..0x0F) { "flags must fit in 4 bits (0..15)" }
+        val versionAndFlags = ((PROTOCOL_VERSION and 0x0F) shl 4) or (flags and 0x0F)
+        val out = ByteArray(SERVICE_DATA_BYTES)
+        out[0] = versionAndFlags.toByte()
+        System.arraycopy(peerIdBytes, 0, out, 1, PEER_ID_BYTES)
+        System.arraycopy(stateDigest, 0, out, 1 + PEER_ID_BYTES, DIGEST_BYTES)
+        return out
+    }
+
+    fun decodeServiceData(data: ByteArray): ServiceData? {
         if (data.size < SERVICE_DATA_BYTES) return null
-        val peerIdHex = toHex(data.copyOfRange(0, PEER_ID_BYTES))
-        val digestHex = toHex(data.copyOfRange(PEER_ID_BYTES, SERVICE_DATA_BYTES))
-        return peerIdHex to digestHex
+        val versionAndFlags = data[0].toInt() and 0xFF
+        val version = (versionAndFlags ushr 4) and 0x0F
+        val flags = versionAndFlags and 0x0F
+        if (version != PROTOCOL_VERSION) return null
+        val peerIdHex = toHex(data.copyOfRange(1, 1 + PEER_ID_BYTES))
+        val digestHex = toHex(data.copyOfRange(1 + PEER_ID_BYTES, SERVICE_DATA_BYTES))
+        return ServiceData(
+            protocolVersion = version,
+            flags = flags,
+            peerIdHex = peerIdHex,
+            digestHex = digestHex,
+        )
     }
 
     fun shouldInitiate(localPeerIdHex: String, remotePeerIdHex: String): Boolean {
@@ -63,7 +112,7 @@ internal object HawkNetProtocol {
         return bos.toByteArray()
     }
 
-    fun gunzip(input: ByteArray, maxOutputBytes: Int = MAX_RECORD_JSON_BYTES * 4): ByteArray {
+    fun gunzip(input: ByteArray, maxOutputBytes: Int = MAX_ENVELOPE_PAYLOAD_BYTES * 4): ByteArray {
         GZIPInputStream(ByteArrayInputStream(input)).use { gis ->
             val out = ByteArrayOutputStream()
             val buf = ByteArray(1024)
@@ -87,63 +136,250 @@ internal object HawkNetProtocol {
 }
 
 internal data class RecordEnvelope(
+    val protocolVersion: Int = HawkNetProtocol.PROTOCOL_VERSION,
+    val flags: Int = HawkNetProtocol.DEFAULT_ENVELOPE_FLAGS,
+    val channelId: ByteArray,
     val uuid: String,
-    val recordType: String,
-    val originPeerId: String,
-    val hopCount: Int,
     val createdAtMs: Long,
-    val jsonPayload: String,
+    val ttlSec: Int = HawkNetProtocol.DEFAULT_TTL_SEC,
+    val maxHops: Int = HawkNetProtocol.DEFAULT_MAX_HOPS,
+    val hopCount: Int = 0,
+    val payloadBytes: ByteArray,
 ) {
+    val channelIdHex: String
+        get() = HawkNetProtocol.toHex(channelId)
+
+    init {
+        require(protocolVersion in 0..0xFF) { "protocolVersion must be 0..255" }
+        require(flags in 0..0xFF) { "flags must be 0..255" }
+        require(channelId.size == HawkNetProtocol.CHANNEL_ID_BYTES) {
+            "channelId must be ${HawkNetProtocol.CHANNEL_ID_BYTES} bytes"
+        }
+        val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
+        require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
+            "uuid must be 1..${HawkNetProtocol.MAX_UUID_BYTES} UTF-8 bytes"
+        }
+        require(ttlSec >= 0) { "ttlSec must be non-negative" }
+        require(maxHops in 0..0xFF) { "maxHops must be 0..255" }
+        require(hopCount in 0..0xFF) { "hopCount must be 0..255" }
+        require(payloadBytes.size <= HawkNetProtocol.MAX_ENVELOPE_PAYLOAD_BYTES) {
+            "payloadBytes exceeds ${HawkNetProtocol.MAX_ENVELOPE_PAYLOAD_BYTES} bytes"
+        }
+    }
+
+    /**
+     * Exact immutable cleartext Envelope prefix bound as AES-256-GCM Associated Authenticated Data.
+     * Layout (big-endian):
+     *   1B protocolVersion | 1B flags | 8B channelId | 1B uuidLen | uuid UTF-8 |
+     *   8B createdAtMs | 4B ttlSec | 1B maxHops
+     */
+    fun aadBytes(): ByteArray {
+        val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
+        val size = 1 + 1 + HawkNetProtocol.CHANNEL_ID_BYTES + 1 + uuidBytes.size + 8 + 4 + 1
+        return ByteBuffer.allocate(size)
+            .order(ByteOrder.BIG_ENDIAN)
+            .put(protocolVersion.toByte())
+            .put(flags.toByte())
+            .put(channelId)
+            .put(uuidBytes.size.toByte())
+            .put(uuidBytes)
+            .putLong(createdAtMs)
+            .putInt(ttlSec)
+            .put(maxHops.toByte())
+            .array()
+    }
+
+    /**
+     * Full binary v1 Envelope wire layout (big-endian):
+     *   aadBytes | 1B hopCount | 4B payloadLen | payloadBytes
+     */
     fun toWireBytes(): ByteArray {
-        val payloadBytes = jsonPayload.toByteArray(Charsets.UTF_8)
-        require(payloadBytes.size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
-            "Record JSON exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
-        }
-        require(recordType.isNotBlank() && recordType.length <= 64) {
-            "recordType must be 1..64 non-blank characters"
-        }
-        val obj = JSONObject().apply {
-            put("uuid", uuid)
-            put("recordType", recordType)
-            put("originPeerId", originPeerId)
-            put("hopCount", hopCount)
-            put("createdAtMs", createdAtMs)
-            put("jsonPayload", jsonPayload)
-        }
-        return obj.toString().toByteArray(Charsets.UTF_8)
+        val aad = aadBytes()
+        return ByteBuffer.allocate(aad.size + 1 + 4 + payloadBytes.size)
+            .order(ByteOrder.BIG_ENDIAN)
+            .put(aad)
+            .put(hopCount.toByte())
+            .putInt(payloadBytes.size)
+            .put(payloadBytes)
+            .array()
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is RecordEnvelope) return false
+        return protocolVersion == other.protocolVersion &&
+            flags == other.flags &&
+            channelId.contentEquals(other.channelId) &&
+            uuid == other.uuid &&
+            createdAtMs == other.createdAtMs &&
+            ttlSec == other.ttlSec &&
+            maxHops == other.maxHops &&
+            hopCount == other.hopCount &&
+            payloadBytes.contentEquals(other.payloadBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = protocolVersion
+        result = 31 * result + flags
+        result = 31 * result + channelId.contentHashCode()
+        result = 31 * result + uuid.hashCode()
+        result = 31 * result + createdAtMs.hashCode()
+        result = 31 * result + ttlSec
+        result = 31 * result + maxHops
+        result = 31 * result + hopCount
+        result = 31 * result + payloadBytes.contentHashCode()
+        return result
     }
 
     companion object {
         fun fromWireBytes(bytes: ByteArray): RecordEnvelope {
-            val obj = JSONObject(String(bytes, Charsets.UTF_8))
-            val jsonPayload = obj.getString("jsonPayload")
-            require(jsonPayload.toByteArray(Charsets.UTF_8).size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
-                "Record JSON exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+            require(buf.remaining() >= 1 + 1 + HawkNetProtocol.CHANNEL_ID_BYTES + 1) { "Truncated envelope header" }
+            val protocolVersion = buf.get().toInt() and 0xFF
+            require(protocolVersion == HawkNetProtocol.PROTOCOL_VERSION) {
+                "Unsupported envelope protocolVersion: $protocolVersion"
             }
-            val recordType = obj.optString("recordType", "match_report").ifBlank { "match_report" }
+            val flags = buf.get().toInt() and 0xFF
+            val channelId = ByteArray(HawkNetProtocol.CHANNEL_ID_BYTES)
+            buf.get(channelId)
+            val uuidLen = buf.get().toInt() and 0xFF
+            require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && buf.remaining() >= uuidLen + 8 + 4 + 1 + 1 + 4) {
+                "Invalid or truncated envelope UUID"
+            }
+            val uuidBytes = ByteArray(uuidLen)
+            buf.get(uuidBytes)
+            val uuid = String(uuidBytes, Charsets.UTF_8)
+            val createdAtMs = buf.long
+            val ttlSec = buf.int
+            val maxHops = buf.get().toInt() and 0xFF
+            val hopCount = buf.get().toInt() and 0xFF
+            val payloadLen = buf.int
+            require(payloadLen in 0..HawkNetProtocol.MAX_ENVELOPE_PAYLOAD_BYTES && buf.remaining() == payloadLen) {
+                "Invalid envelope payload length: $payloadLen (remaining=${buf.remaining()})"
+            }
+            val payloadBytes = ByteArray(payloadLen)
+            buf.get(payloadBytes)
             return RecordEnvelope(
-                uuid = obj.getString("uuid"),
-                recordType = recordType,
-                originPeerId = obj.getString("originPeerId"),
-                hopCount = obj.getInt("hopCount"),
-                createdAtMs = obj.getLong("createdAtMs"),
-                jsonPayload = jsonPayload,
+                protocolVersion = protocolVersion,
+                flags = flags,
+                channelId = channelId,
+                uuid = uuid,
+                createdAtMs = createdAtMs,
+                ttlSec = ttlSec,
+                maxHops = maxHops,
+                hopCount = hopCount,
+                payloadBytes = payloadBytes,
             )
         }
     }
 }
 
+internal data class ChannelManifest(
+    val channelIdHex: String,
+    val isSubscribed: Boolean,
+    val uuids: List<String>,
+) {
+    init {
+        require(channelIdHex.length == HawkNetProtocol.CHANNEL_ID_BYTES * 2) {
+            "channelIdHex must be ${HawkNetProtocol.CHANNEL_ID_BYTES * 2} hex chars"
+        }
+    }
+}
+
 internal sealed class HawkNetMessage {
-    data class Manifest(val uuids: List<String>) : HawkNetMessage()
+    data class Manifest(val channels: List<ChannelManifest>) : HawkNetMessage()
     data class Want(val uuids: List<String>) : HawkNetMessage()
     data class Record(val envelope: RecordEnvelope) : HawkNetMessage()
     data object SyncDone : HawkNetMessage()
 }
 
+internal object ManifestCodec {
+    private const val FLAG_SUBSCRIBED = 0x01
+
+    /**
+     * Binary v1 per-Channel Manifest layout (big-endian):
+     *   2B channelCount
+     *   For each channel:
+     *     8B channelId | 1B flags (bit 0 = isSubscribed) | 4B uuidCount
+     *     For each uuid:
+     *       1B uuidLen | uuidLen bytes UTF-8
+     */
+    fun encode(channels: List<ChannelManifest>): ByteArray {
+        require(channels.size <= 0xFFFF) { "Manifest channel count exceeds 65535" }
+        val out = ByteArrayOutputStream()
+        fun putShort(v: Int) {
+            out.write((v ushr 8) and 0xFF)
+            out.write(v and 0xFF)
+        }
+        fun putInt(v: Int) {
+            out.write((v ushr 24) and 0xFF)
+            out.write((v ushr 16) and 0xFF)
+            out.write((v ushr 8) and 0xFF)
+            out.write(v and 0xFF)
+        }
+
+        putShort(channels.size)
+        for (ch in channels) {
+            val idBytes = HawkNetProtocol.fromHex(ch.channelIdHex)
+            require(idBytes.size == HawkNetProtocol.CHANNEL_ID_BYTES)
+            out.write(idBytes)
+            out.write(if (ch.isSubscribed) FLAG_SUBSCRIBED else 0)
+            putInt(ch.uuids.size)
+            for (uuid in ch.uuids) {
+                val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
+                require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
+                    "Manifest UUID length invalid: ${uuidBytes.size}"
+                }
+                out.write(uuidBytes.size)
+                out.write(uuidBytes)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    fun decode(bytes: ByteArray): List<ChannelManifest> {
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        require(buf.remaining() >= 2) { "Truncated manifest header" }
+        val channelCount = buf.short.toInt() and 0xFFFF
+        val channels = ArrayList<ChannelManifest>(channelCount)
+        for (i in 0 until channelCount) {
+            require(buf.remaining() >= HawkNetProtocol.CHANNEL_ID_BYTES + 1 + 4) {
+                "Truncated manifest channel entry"
+            }
+            val idBytes = ByteArray(HawkNetProtocol.CHANNEL_ID_BYTES)
+            buf.get(idBytes)
+            val flags = buf.get().toInt() and 0xFF
+            val isSubscribed = (flags and FLAG_SUBSCRIBED) != 0
+            val uuidCount = buf.int
+            require(uuidCount >= 0) { "Negative uuidCount in manifest" }
+            val uuids = ArrayList<String>(uuidCount.coerceAtMost(1024))
+            for (j in 0 until uuidCount) {
+                require(buf.remaining() >= 1) { "Truncated manifest UUID length" }
+                val uuidLen = buf.get().toInt() and 0xFF
+                require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && buf.remaining() >= uuidLen) {
+                    "Invalid manifest UUID length: $uuidLen"
+                }
+                val uuidBytes = ByteArray(uuidLen)
+                buf.get(uuidBytes)
+                uuids.add(String(uuidBytes, Charsets.UTF_8))
+            }
+            channels.add(
+                ChannelManifest(
+                    channelIdHex = HawkNetProtocol.toHex(idBytes),
+                    isSubscribed = isSubscribed,
+                    uuids = uuids,
+                ),
+            )
+        }
+        require(!buf.hasRemaining()) { "Trailing bytes in manifest payload" }
+        return channels
+    }
+}
+
 internal object FrameCodec {
     fun maxChunkPayloadForMtu(mtu: Int): Int {
         val attPayload = (mtu - 3).coerceIn(20, 512)
-        return (attPayload - HawkNetProtocol.FRAME_HEADER_BYTES).coerceAtLeast(13)
+        return (attPayload - HawkNetProtocol.FRAME_HEADER_BYTES).coerceAtLeast(12)
     }
 
     fun encode(message: HawkNetMessage, transferId: Int, mtu: Int): List<ByteArray> {
@@ -153,7 +389,7 @@ internal object FrameCodec {
         when (message) {
             is HawkNetMessage.Manifest -> {
                 frameType = HawkNetProtocol.FRAME_MANIFEST
-                bodyBytes = wrapWithCrcAndGzip(message.uuids.joinToString("\n").toByteArray(Charsets.UTF_8))
+                bodyBytes = wrapWithCrcAndGzip(ManifestCodec.encode(message.channels))
             }
             is HawkNetMessage.Want -> {
                 frameType = HawkNetProtocol.FRAME_WANT
@@ -220,6 +456,7 @@ internal object FrameCodec {
         totalChunks: Int,
     ) {
         val buf = ByteBuffer.wrap(frame, 0, HawkNetProtocol.FRAME_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN)
+        buf.put(HawkNetProtocol.PROTOCOL_VERSION.toByte())
         buf.put(frameType)
         buf.putShort((transferId and 0xFFFF).toShort())
         buf.putShort((chunkIndex and 0xFFFF).toShort())
@@ -236,6 +473,8 @@ internal class FrameReassembler {
     fun onFrame(frame: ByteArray): HawkNetMessage? {
         if (frame.size < HawkNetProtocol.FRAME_HEADER_BYTES) return null
         val buf = ByteBuffer.wrap(frame, 0, HawkNetProtocol.FRAME_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN)
+        val protocolVersion = buf.get().toInt() and 0xFF
+        if (protocolVersion != HawkNetProtocol.PROTOCOL_VERSION) return null
         val frameType = buf.get()
         val transferId = buf.short.toInt() and 0xFFFF
         val chunkIndex = buf.short.toInt() and 0xFFFF
@@ -274,9 +513,8 @@ internal class FrameReassembler {
         return when (frameType) {
             HawkNetProtocol.FRAME_SYNC_DONE -> HawkNetMessage.SyncDone
             HawkNetProtocol.FRAME_MANIFEST -> {
-                val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)
-                val uuids = if (raw.isEmpty()) emptyList() else raw.split("\n").filter { it.isNotEmpty() }
-                HawkNetMessage.Manifest(uuids)
+                val raw = FrameCodec.unwrapAndVerify(body)
+                HawkNetMessage.Manifest(ManifestCodec.decode(raw))
             }
             HawkNetProtocol.FRAME_WANT -> {
                 val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)

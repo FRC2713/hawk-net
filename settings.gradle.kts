@@ -16,4 +16,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "hawk-net"
 include(":hawk-net")
+include(":hawk-net-ui")
+include(":hawk-net-bridge")
 include(":app")

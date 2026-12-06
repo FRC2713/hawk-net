@@ -1,0 +1,200 @@
+package org.frc2713.hawknet.engine
+
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.Flow
+import org.frc2713.hawknet.RelayBufferConfig
+import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.protocol.RecordEnvelope
+
+internal data class PeerIdentity(
+    val peerIdBytes: ByteArray,
+    val peerIdHex: String,
+) {
+    init {
+        require(peerIdBytes.size == HawkNetProtocol.PEER_ID_BYTES) {
+            "peerIdBytes must be ${HawkNetProtocol.PEER_ID_BYTES} bytes"
+        }
+        require(peerIdHex == HawkNetProtocol.toHex(peerIdBytes)) {
+            "peerIdHex must match lowercase hex of peerIdBytes"
+        }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PeerIdentity) return false
+        return peerIdHex == other.peerIdHex
+    }
+
+    override fun hashCode(): Int = peerIdHex.hashCode()
+
+    companion object {
+        fun fromBytes(bytes: ByteArray): PeerIdentity {
+            val copy = bytes.copyOf()
+            return PeerIdentity(copy, HawkNetProtocol.toHex(copy))
+        }
+
+        fun fromHex(hex: String): PeerIdentity {
+            val normalized = hex.lowercase()
+            require(normalized.length == HawkNetProtocol.PEER_ID_BYTES * 2) {
+                "peerIdHex must be ${HawkNetProtocol.PEER_ID_BYTES * 2} hex characters"
+            }
+            return PeerIdentity(HawkNetProtocol.fromHex(normalized), normalized)
+        }
+    }
+}
+
+internal data class StoredChannel(
+    val channelIdHex: String,
+    val keyBytes: ByteArray,
+    val name: String?,
+    val joinedAtMs: Long,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is StoredChannel) return false
+        return channelIdHex == other.channelIdHex &&
+            keyBytes.contentEquals(other.keyBytes) &&
+            name == other.name &&
+            joinedAtMs == other.joinedAtMs
+    }
+
+    override fun hashCode(): Int {
+        var result = channelIdHex.hashCode()
+        result = 31 * result + keyBytes.contentHashCode()
+        result = 31 * result + (name?.hashCode() ?: 0)
+        result = 31 * result + joinedAtMs.hashCode()
+        return result
+    }
+}
+
+internal data class StoredEnvelope(
+    val uuid: String,
+    val channelIdHex: String,
+    val protocolVersion: Int,
+    val flags: Int,
+    val createdAtMs: Long,
+    val ttlSec: Int,
+    val hopCount: Int,
+    val maxHops: Int,
+    val payloadBytes: ByteArray,
+    val receivedAtMs: Long,
+    val isRelayBuffer: Boolean = false,
+) {
+    /** Exact wire size in bytes of this Envelope (header + UUID + payload). */
+    fun wireSizeBytes(): Int {
+        return 1 + 1 + HawkNetProtocol.CHANNEL_ID_BYTES + 1 +
+            uuid.toByteArray(Charsets.UTF_8).size +
+            8 + 4 + 1 + 1 + 4 + payloadBytes.size
+    }
+
+    fun toRecordEnvelope(): RecordEnvelope = RecordEnvelope(
+        protocolVersion = protocolVersion,
+        flags = flags,
+        channelId = HawkNetProtocol.fromHex(channelIdHex),
+        uuid = uuid,
+        createdAtMs = createdAtMs,
+        ttlSec = ttlSec,
+        maxHops = maxHops,
+        hopCount = hopCount,
+        payloadBytes = payloadBytes.copyOf(),
+    )
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is StoredEnvelope) return false
+        return uuid == other.uuid &&
+            channelIdHex == other.channelIdHex &&
+            protocolVersion == other.protocolVersion &&
+            flags == other.flags &&
+            createdAtMs == other.createdAtMs &&
+            ttlSec == other.ttlSec &&
+            hopCount == other.hopCount &&
+            maxHops == other.maxHops &&
+            payloadBytes.contentEquals(other.payloadBytes) &&
+            receivedAtMs == other.receivedAtMs &&
+            isRelayBuffer == other.isRelayBuffer
+    }
+
+    override fun hashCode(): Int {
+        var result = uuid.hashCode()
+        result = 31 * result + channelIdHex.hashCode()
+        result = 31 * result + protocolVersion
+        result = 31 * result + flags
+        result = 31 * result + createdAtMs.hashCode()
+        result = 31 * result + ttlSec
+        result = 31 * result + hopCount
+        result = 31 * result + maxHops
+        result = 31 * result + payloadBytes.contentHashCode()
+        result = 31 * result + receivedAtMs.hashCode()
+        result = 31 * result + isRelayBuffer.hashCode()
+        return result
+    }
+}
+
+internal fun RecordEnvelope.toStored(
+    receivedAtMs: Long,
+    hopCountOverride: Int = hopCount,
+    isRelayBuffer: Boolean = false,
+): StoredEnvelope =
+    StoredEnvelope(
+        uuid = uuid,
+        channelIdHex = channelIdHex,
+        protocolVersion = protocolVersion,
+        flags = flags,
+        createdAtMs = createdAtMs,
+        ttlSec = ttlSec,
+        hopCount = hopCountOverride,
+        maxHops = maxHops,
+        payloadBytes = payloadBytes.copyOf(),
+        receivedAtMs = receivedAtMs,
+        isRelayBuffer = isRelayBuffer,
+    )
+
+internal interface MeshLocalStore {
+    suspend fun getAllChannels(): List<StoredChannel>
+    suspend fun upsertChannel(channel: StoredChannel)
+    suspend fun deleteChannel(channelIdHex: String)
+
+    fun observeAllEnvelopes(): Flow<List<StoredEnvelope>>
+    fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>>
+    suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope>
+    suspend fun getAllEnvelopes(): List<StoredEnvelope>
+    suspend fun getRelayBufferEnvelopes(): List<StoredEnvelope>
+    suspend fun getAllUuidsSorted(): List<String>
+    suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope>
+    suspend fun insertIgnore(envelope: StoredEnvelope): Boolean
+    suspend fun deleteByUuids(uuids: List<String>)
+    suspend fun markChannelSubscribed(channelIdHex: String)
+    suspend fun deleteByChannel(channelIdHex: String)
+    suspend fun deleteAll()
+}
+
+internal interface MeshConnection {
+    val remoteAddress: String
+    val mtu: Int
+    val incomingFrames: ReceiveChannel<ByteArray>
+    suspend fun sendFrame(frame: ByteArray)
+    fun close()
+}
+
+internal interface MeshTransportCallbacks {
+    fun onAdvertisementReceived(address: String, rssi: Int, serviceData: ByteArray)
+    fun onIncomingConnection(connection: MeshConnection)
+    fun onTransportLog(message: String)
+}
+
+internal interface MeshTransport {
+    fun start(callbacks: MeshTransportCallbacks): Boolean
+    fun stop()
+    suspend fun updateAdvertisement(serviceData: ByteArray)
+    suspend fun openSession(peerAddress: String, peerIdHex: String): MeshConnection?
+}
+
+internal data class MeshEngineConfig(
+    val schedulerIntervalMs: Long = 500L,
+    val stalePeerTimeoutMs: Long = 15_000L,
+    val syncRetryCooldownMs: Long = 4_000L,
+    val digestDebounceMs: Long = 150L,
+    val sessionTimeoutMs: Long = 90_000L,
+    val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
+)

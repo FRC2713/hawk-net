@@ -3,4 +3,4 @@ jdk:
 before_install:
   - yes | sdkmanager --licenses || true
 install:
-  - ./gradlew :hawk-net:publishToMavenLocal
+  - ./gradlew :hawk-net:publishToMavenLocal :hawk-net-ui:publishToMavenLocal :hawk-net-bridge:publishToMavenLocal

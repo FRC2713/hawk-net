@@ -3,30 +3,29 @@ package org.frc2713.hawknet
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import org.frc2713.hawknet.ble.HawkNetManager
+import org.frc2713.hawknet.ble.AndroidBleTransport
 import org.frc2713.hawknet.data.HawkNetDatabase
 import org.frc2713.hawknet.data.PeerIdentityStore
-import org.frc2713.hawknet.data.RecordEntity
-import org.frc2713.hawknet.protocol.HawkNetProtocol
-import java.util.UUID
+import org.frc2713.hawknet.data.RoomMeshLocalStore
+import org.frc2713.hawknet.engine.MeshEngine
+import org.frc2713.hawknet.engine.MeshEngineConfig
 
 /**
- * Public entry point for offline BLE-only peer-to-peer JSON syncing across Android tablets.
+ * Public entry point for the HawkNet v1 encrypted BLE Mesh.
  *
  * Typical usage:
  * 1. Create once (e.g. in Application or Activity) via [HawkNetClient.create].
  * 2. Request [REQUIRED_PERMISSIONS] at runtime before calling [start].
  * 3. Call [start] in `onStart()` and [stop] in `onStop()` for foreground-only syncing.
- * 4. Call [publish] to store and broadcast any immutable JSON record, and collect [observeRecords]
- *    or [observeRecordsByType] to react to synced data from peers.
+ * 4. Obtain a [HawkNetChannel] handle via [createChannel], [joinChannel], or [joinFromUri],
+ *    then call [HawkNetChannel.publish] and [HawkNetChannel.observeRecords].
  */
 class HawkNetClient private constructor(
-    private val db: HawkNetDatabase,
     private val identityStore: PeerIdentityStore,
-    private val manager: HawkNetManager,
+    private val engine: MeshEngine,
 ) {
     val peerIdHex: String
         get() = identityStore.peerIdHex
@@ -38,77 +37,82 @@ class HawkNetClient private constructor(
         }
 
     val isRunning: StateFlow<Boolean>
-        get() = manager.isRunning
+        get() = engine.isRunning
 
     val localDigestHex: StateFlow<String>
-        get() = manager.localDigestHex
+        get() = engine.localDigestHex
 
     val peers: StateFlow<List<HawkNetPeer>>
-        get() = manager.peers
+        get() = engine.peers
+
+    /**
+     * Live, privacy-preserving Mesh telemetry for the local Peer.
+     */
+    val stats: StateFlow<HawkNetStats>
+        get() = engine.stats
 
     val logs: StateFlow<List<String>>
-        get() = manager.logs
-
-    fun start() = manager.start()
-
-    fun stop() = manager.stop()
+        get() = engine.logs
 
     /**
-     * Persists a new immutable JSON record locally and triggers BLE mesh propagation.
-     *
-     * @param recordType Short non-blank type tag (e.g. [RecordTypes.MATCH_REPORT]), up to 64 chars.
-     * @param jsonPayload UTF-8 JSON string, up to 32 KB.
-     * @param uuid Optional UUID string; defaults to a newly generated random UUID.
-     * @return The stored [HawkNetRecord].
+     * Persisted encrypted Channels this Peer is currently subscribed to.
      */
-    suspend fun publish(
-        recordType: String,
-        jsonPayload: String,
-        uuid: String = UUID.randomUUID().toString(),
-    ): HawkNetRecord {
-        require(recordType.isNotBlank() && recordType.length <= 64) {
-            "recordType must be 1..64 non-blank characters"
-        }
-        require(jsonPayload.toByteArray(Charsets.UTF_8).size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
-            "jsonPayload exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
-        }
-        val now = System.currentTimeMillis()
-        val entity = RecordEntity(
-            uuid = uuid,
-            recordType = recordType,
-            jsonPayload = jsonPayload,
-            originPeerId = identityStore.peerIdHex,
-            hopCount = 0,
-            createdAtMs = now,
-            receivedAtMs = now,
-        )
-        db.recordDao().insertIgnore(entity)
-        manager.onLocalRecordsChanged()
-        return entity.toPublic()
-    }
+    val joinedChannels: StateFlow<List<HawkNetChannel>>
+        get() = engine.joinedChannels
 
-    fun observeRecords(): Flow<List<HawkNetRecord>> {
-        return db.recordDao().observeAll().map { list -> list.map { it.toPublic() } }
-    }
+    fun start() = engine.start()
 
-    fun observeRecordsByType(recordType: String): Flow<List<HawkNetRecord>> {
-        return db.recordDao().observeByType(recordType).map { list -> list.map { it.toPublic() } }
-    }
-
-    suspend fun getLatestByType(recordType: String): HawkNetRecord? {
-        return db.recordDao().getLatestByType(recordType)?.toPublic()
-    }
+    fun stop() = engine.stop()
 
     /**
-     * Deletes all records from this tablet's local database without propagating tombstones.
-     * Nearby peers will automatically re-sync their records back to this tablet.
+     * Creates a new encrypted Channel backed by a random 256-bit key and persists it locally.
      */
-    suspend fun clearLocalRecords() {
-        db.recordDao().deleteAll()
-        manager.onLocalRecordsChanged()
-    }
+    suspend fun createChannel(name: String? = null): HawkNetChannel =
+        engine.createChannel(name = name)
+
+    /**
+     * Joins an encrypted Channel whose 256-bit key is deterministically derived from [passphrase]
+     * using PBKDF2-HMAC-SHA256, and persists it locally.
+     */
+    suspend fun joinChannel(passphrase: String, name: String? = null): HawkNetChannel =
+        engine.joinChannel(passphrase = passphrase, name = name)
+
+    /**
+     * Joins an encrypted Channel using an explicit 32-byte (256-bit) symmetric key and persists it locally.
+     */
+    suspend fun joinChannel(keyBytes: ByteArray, name: String? = null): HawkNetChannel =
+        engine.joinChannel(keyBytes = keyBytes, name = name)
+
+    /**
+     * Joins an encrypted Channel from a `hawknet://v1/channel?k=<base64url-32B-key>&name=<optional-label>`
+     * Channel Invite URI and persists it locally.
+     */
+    suspend fun joinFromUri(uri: String): HawkNetChannel =
+        engine.joinFromUri(uri = uri)
+
+    /**
+     * Looks up a currently joined Channel handle by its 16-char lowercase hex Channel ID.
+     */
+    fun getChannel(channelIdHex: String): HawkNetChannel? =
+        engine.getChannel(channelIdHex)
+
+    /**
+     * Observes all raw encrypted [HawkNetEnvelope]s stored locally across both Subscribed
+     * Channels and the foreign Relay Buffer without decrypting payloads.
+     */
+    fun observeRawEnvelopes(): Flow<List<HawkNetEnvelope>> =
+        engine.observeRawEnvelopes()
+
+    /**
+     * Observes raw encrypted [HawkNetEnvelope]s stored locally for a specific [channelIdHex]
+     * (whether subscribed or buffered in the Relay Buffer).
+     */
+    fun observeRawEnvelopes(channelIdHex: String): Flow<List<HawkNetEnvelope>> =
+        engine.observeRawEnvelopes(channelIdHex)
 
     companion object {
+        private const val TAG = "HawkNet"
+
         val REQUIRED_PERMISSIONS: Array<String> = arrayOf(
             Manifest.permission.BLUETOOTH_SCAN,
             Manifest.permission.BLUETOOTH_ADVERTISE,
@@ -125,23 +129,19 @@ class HawkNetClient private constructor(
             val appContext = context.applicationContext
             val db = HawkNetDatabase.getInstance(appContext, config.databaseName)
             val identityStore = PeerIdentityStore(appContext)
-            val manager = HawkNetManager(
+            val localStore = RoomMeshLocalStore(db.recordDao(), db.channelDao())
+            val transport = AndroidBleTransport(
                 context = appContext,
-                recordDao = db.recordDao(),
-                identityStore = identityStore,
                 serviceUuid = config.serviceUuid,
             )
-            return HawkNetClient(db, identityStore, manager)
+            val engine = MeshEngine(
+                identity = identityStore.toPeerIdentity(),
+                store = localStore,
+                transport = transport,
+                config = MeshEngineConfig(relayBuffer = config.relayBuffer),
+                onLog = { line -> Log.i(TAG, line) },
+            )
+            return HawkNetClient(identityStore, engine)
         }
     }
 }
-
-private fun RecordEntity.toPublic(): HawkNetRecord = HawkNetRecord(
-    uuid = uuid,
-    recordType = recordType,
-    jsonPayload = jsonPayload,
-    originPeerId = originPeerId,
-    hopCount = hopCount,
-    createdAtMs = createdAtMs,
-    receivedAtMs = receivedAtMs,
-)

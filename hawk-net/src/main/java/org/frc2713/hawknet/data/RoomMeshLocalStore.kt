@@ -1,0 +1,120 @@
+package org.frc2713.hawknet.data
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.frc2713.hawknet.engine.MeshLocalStore
+import org.frc2713.hawknet.engine.StoredChannel
+import org.frc2713.hawknet.engine.StoredEnvelope
+
+internal class RoomMeshLocalStore(
+    private val recordDao: RecordDao,
+    private val channelDao: ChannelDao,
+) : MeshLocalStore {
+    override suspend fun getAllChannels(): List<StoredChannel> {
+        return channelDao.getAll().map { it.toStored() }
+    }
+
+    override suspend fun upsertChannel(channel: StoredChannel) {
+        channelDao.upsert(channel.toEntity())
+    }
+
+    override suspend fun deleteChannel(channelIdHex: String) {
+        channelDao.deleteById(channelIdHex)
+    }
+
+    override fun observeAllEnvelopes(): Flow<List<StoredEnvelope>> {
+        return recordDao.observeAll().map { list -> list.map { it.toStored() } }
+    }
+
+    override fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>> {
+        return recordDao.observeByChannel(channelIdHex).map { list -> list.map { it.toStored() } }
+    }
+
+    override suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope> {
+        return recordDao.getByChannel(channelIdHex).map { it.toStored() }
+    }
+
+    override suspend fun getAllEnvelopes(): List<StoredEnvelope> {
+        return recordDao.getAll().map { it.toStored() }
+    }
+
+    override suspend fun getRelayBufferEnvelopes(): List<StoredEnvelope> {
+        return recordDao.getRelayBufferOldestFirst().map { it.toStored() }
+    }
+
+    override suspend fun getAllUuidsSorted(): List<String> {
+        return recordDao.getAllUuidsSorted()
+    }
+
+    override suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope> {
+        if (uuids.isEmpty()) return emptyList()
+        return uuids.chunked(500).flatMap { chunk ->
+            recordDao.getByUuids(chunk).map { it.toStored() }
+        }
+    }
+
+    override suspend fun insertIgnore(envelope: StoredEnvelope): Boolean {
+        return recordDao.insertIgnore(envelope.toEntity()) != -1L
+    }
+
+    override suspend fun deleteByUuids(uuids: List<String>) {
+        if (uuids.isEmpty()) return
+        uuids.chunked(500).forEach { chunk ->
+            recordDao.deleteByUuids(chunk)
+        }
+    }
+
+    override suspend fun markChannelSubscribed(channelIdHex: String) {
+        recordDao.markChannelSubscribed(channelIdHex)
+    }
+
+    override suspend fun deleteByChannel(channelIdHex: String) {
+        recordDao.deleteByChannel(channelIdHex)
+    }
+
+    override suspend fun deleteAll() {
+        recordDao.deleteAll()
+    }
+}
+
+private fun ChannelEntity.toStored(): StoredChannel = StoredChannel(
+    channelIdHex = channelIdHex,
+    keyBytes = keyBytes.copyOf(),
+    name = name,
+    joinedAtMs = joinedAtMs,
+)
+
+private fun StoredChannel.toEntity(): ChannelEntity = ChannelEntity(
+    channelIdHex = channelIdHex,
+    keyBytes = keyBytes.copyOf(),
+    name = name,
+    joinedAtMs = joinedAtMs,
+)
+
+private fun RecordEntity.toStored(): StoredEnvelope = StoredEnvelope(
+    uuid = uuid,
+    channelIdHex = channelIdHex,
+    protocolVersion = protocolVersion,
+    flags = flags,
+    createdAtMs = createdAtMs,
+    ttlSec = ttlSec,
+    hopCount = hopCount,
+    maxHops = maxHops,
+    payloadBytes = payloadBytes.copyOf(),
+    receivedAtMs = receivedAtMs,
+    isRelayBuffer = isRelayBuffer,
+)
+
+private fun StoredEnvelope.toEntity(): RecordEntity = RecordEntity(
+    uuid = uuid,
+    channelIdHex = channelIdHex,
+    protocolVersion = protocolVersion,
+    flags = flags,
+    createdAtMs = createdAtMs,
+    ttlSec = ttlSec,
+    hopCount = hopCount,
+    maxHops = maxHops,
+    payloadBytes = payloadBytes.copyOf(),
+    receivedAtMs = receivedAtMs,
+    isRelayBuffer = isRelayBuffer,
+)

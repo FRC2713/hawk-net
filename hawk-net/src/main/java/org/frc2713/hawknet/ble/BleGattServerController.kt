@@ -13,44 +13,29 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import org.frc2713.hawknet.data.RecordEntity
-import org.frc2713.hawknet.protocol.FrameCodec
-import org.frc2713.hawknet.protocol.FrameReassembler
-import org.frc2713.hawknet.protocol.HawkNetMessage
+import org.frc2713.hawknet.engine.MeshConnection
 import org.frc2713.hawknet.protocol.HawkNetProtocol
-import org.frc2713.hawknet.protocol.RecordEnvelope
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 @SuppressLint("MissingPermission")
 internal class BleGattServerController(
     private val context: Context,
-    private val scope: CoroutineScope,
     private val serviceUuid: UUID,
-    private val getLocalUuids: suspend () -> List<String>,
-    private val getRecordsByUuids: suspend (List<String>) -> List<RecordEntity>,
-    private val onRecordReceived: suspend (RecordEnvelope) -> Boolean,
     private val log: (String) -> Unit,
 ) {
     private var gattServer: BluetoothGattServer? = null
     private var txChar: BluetoothGattCharacteristic? = null
+    private var onIncomingConnection: ((MeshConnection) -> Unit)? = null
 
-    private val mtuByAddress = ConcurrentHashMap<String, Int>()
-    private val reassemblerByAddress = ConcurrentHashMap<String, FrameReassembler>()
-    private val notifyMutexByAddress = ConcurrentHashMap<String, Mutex>()
-    private val notifyWaiterByAddress = ConcurrentHashMap<String, CompletableDeferred<Int>>()
-    private val inboundChannelByAddress = ConcurrentHashMap<String, Channel<Pair<BluetoothDevice, HawkNetMessage>>>()
-    private val transferCounter = AtomicInteger(1)
+    private val connectionsByAddress = ConcurrentHashMap<String, ServerMeshConnection>()
 
-    fun start(): Boolean {
+    fun start(onIncomingConnection: (MeshConnection) -> Unit): Boolean {
         if (gattServer != null) return true
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: return false
@@ -86,6 +71,7 @@ internal class BleGattServerController(
             return false
         }
 
+        this.onIncomingConnection = onIncomingConnection
         txChar = tx
         gattServer = server
         log("GATT server started")
@@ -96,38 +82,53 @@ internal class BleGattServerController(
         gattServer?.close()
         gattServer = null
         txChar = null
-        mtuByAddress.clear()
-        reassemblerByAddress.clear()
-        notifyMutexByAddress.clear()
-        notifyWaiterByAddress.values.forEach { it.cancel() }
-        notifyWaiterByAddress.clear()
-        inboundChannelByAddress.values.forEach { it.close() }
-        inboundChannelByAddress.clear()
+        onIncomingConnection = null
+        connectionsByAddress.values.forEach { it.close() }
+        connectionsByAddress.clear()
     }
 
-    private fun getOrCreateInboundChannel(address: String): Channel<Pair<BluetoothDevice, HawkNetMessage>> {
-        return inboundChannelByAddress.computeIfAbsent(address) {
-            val ch = Channel<Pair<BluetoothDevice, HawkNetMessage>>(Channel.UNLIMITED)
-            scope.launch(Dispatchers.IO) {
-                for ((dev, msg) in ch) {
-                    handleIncomingMessage(dev, msg)
-                }
-            }
-            ch
+    private fun getOrCreateConnection(device: BluetoothDevice): ServerMeshConnection {
+        var created = false
+        val conn = connectionsByAddress.computeIfAbsent(device.address) {
+            created = true
+            ServerMeshConnection(device)
         }
+        if (created) {
+            onIncomingConnection?.invoke(conn)
+        }
+        return conn
     }
 
-    private suspend fun sendMessage(device: BluetoothDevice, message: HawkNetMessage) {
-        val server = gattServer ?: return
-        val char = txChar ?: return
-        val mtu = mtuByAddress[device.address] ?: HawkNetProtocol.DEFAULT_MTU
-        val frames = FrameCodec.encode(message, transferCounter.getAndIncrement(), mtu)
-        val mutex = notifyMutexByAddress.computeIfAbsent(device.address) { Mutex() }
+    private inner class ServerMeshConnection(
+        private val device: BluetoothDevice,
+    ) : MeshConnection {
+        override val remoteAddress: String = device.address
 
-        mutex.withLock {
-            for (frame in frames) {
+        @Volatile
+        override var mtu: Int = HawkNetProtocol.DEFAULT_MTU
+
+        private val inbound = Channel<ByteArray>(Channel.UNLIMITED)
+        override val incomingFrames: ReceiveChannel<ByteArray> = inbound
+
+        private val notifyMutex = Mutex()
+        @Volatile
+        private var notifyWaiter: CompletableDeferred<Int>? = null
+
+        fun onFrameReceived(bytes: ByteArray) {
+            inbound.trySend(bytes)
+        }
+
+        fun onNotificationSent(status: Int) {
+            notifyWaiter?.complete(status)
+            notifyWaiter = null
+        }
+
+        override suspend fun sendFrame(frame: ByteArray) {
+            val server = gattServer ?: error("GATT server closed")
+            val char = txChar ?: error("TX characteristic missing")
+            notifyMutex.withLock {
                 val waiter = CompletableDeferred<Int>()
-                notifyWaiterByAddress[device.address] = waiter
+                notifyWaiter = waiter
                 val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     server.notifyCharacteristicChanged(device, char, false, frame) == BluetoothGatt.GATT_SUCCESS
                 } else {
@@ -137,36 +138,36 @@ internal class BleGattServerController(
                     server.notifyCharacteristicChanged(device, char, false)
                 }
                 if (!started) {
-                    notifyWaiterByAddress.remove(device.address)
-                    log("Server notify failed to start for ${device.address}")
-                    return
+                    notifyWaiter = null
+                    error("Server notify failed to start for ${device.address}")
                 }
                 val status = withTimeoutOrNull(5_000L) { waiter.await() }
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    log("Server notify status=$status for ${device.address}")
-                    return
+                    error("Server notify status=$status for ${device.address}")
                 }
             }
+        }
+
+        override fun close() {
+            notifyWaiter?.cancel()
+            notifyWaiter = null
+            inbound.close()
         }
     }
 
     private val callback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                mtuByAddress[device.address] = HawkNetProtocol.DEFAULT_MTU
-                reassemblerByAddress[device.address] = FrameReassembler()
+                getOrCreateConnection(device)
                 log("Server: peer connected (${device.address})")
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                mtuByAddress.remove(device.address)
-                reassemblerByAddress.remove(device.address)
-                notifyWaiterByAddress.remove(device.address)?.cancel()
-                inboundChannelByAddress.remove(device.address)?.close()
+                connectionsByAddress.remove(device.address)?.close()
                 log("Server: peer disconnected (${device.address})")
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-            mtuByAddress[device.address] = mtu
+            getOrCreateConnection(device).mtu = mtu
             log("Server: MTU=$mtu for ${device.address}")
         }
 
@@ -197,65 +198,11 @@ internal class BleGattServerController(
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
             }
             if (characteristic.uuid != HawkNetProtocol.RX_CHAR_UUID) return
-
-            val reassembler = reassemblerByAddress.computeIfAbsent(device.address) { FrameReassembler() }
-            val message = try {
-                reassembler.onFrame(value)
-            } catch (e: Exception) {
-                log("Server: bad frame from ${device.address}: ${e.message}")
-                null
-            } ?: return
-
-            getOrCreateInboundChannel(device.address).trySend(device to message)
+            getOrCreateConnection(device).onFrameReceived(value)
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            notifyWaiterByAddress.remove(device.address)?.complete(status)
-        }
-    }
-
-    private suspend fun handleIncomingMessage(device: BluetoothDevice, message: HawkNetMessage) {
-        when (message) {
-            is HawkNetMessage.Manifest -> {
-                val remoteSet = message.uuids.toSet()
-                val localUuids = getLocalUuids()
-                val localSet = localUuids.toSet()
-
-                val wantFromRemote = message.uuids.filter { it !in localSet }
-                val toSendToRemote = localUuids.filter { it !in remoteSet }
-                log("Server: manifest (${remoteSet.size} remote, ${localSet.size} local) -> want ${wantFromRemote.size}, push ${toSendToRemote.size}")
-
-                sendMessage(device, HawkNetMessage.Want(wantFromRemote))
-
-                if (toSendToRemote.isNotEmpty()) {
-                    val records = getRecordsByUuids(toSendToRemote)
-                    for (rec in records) {
-                        val env = RecordEnvelope(
-                            uuid = rec.uuid,
-                            recordType = rec.recordType,
-                            originPeerId = rec.originPeerId,
-                            hopCount = rec.hopCount,
-                            createdAtMs = rec.createdAtMs,
-                            jsonPayload = rec.jsonPayload,
-                        )
-                        sendMessage(device, HawkNetMessage.Record(env))
-                    }
-                }
-                sendMessage(device, HawkNetMessage.SyncDone)
-            }
-
-            is HawkNetMessage.Record -> {
-                val inserted = onRecordReceived(message.envelope)
-                if (inserted) {
-                    log("Server: received record ${message.envelope.uuid.take(8)} (hop ${message.envelope.hopCount + 1})")
-                }
-            }
-
-            HawkNetMessage.SyncDone -> {
-                log("Server: peer finished pushing (${device.address})")
-            }
-
-            is HawkNetMessage.Want -> Unit
+            connectionsByAddress[device.address]?.onNotificationSent(status)
         }
     }
 }

@@ -1,0 +1,236 @@
+# HawkNet v1 wire protocol specification
+
+This document defines the HawkNet wire protocol version 1 (`v1.0.0`). Any BLE implementation on Android, iOS, Flutter, desktop, or Raspberry Pi that follows this specification can join the shared FRC venue Mesh, relay opaque encrypted Records for other teams, and decrypt Records for Channels whose 256-bit key it holds.
+
+All multi-byte integers are big-endian (network byte order). Canonical terms (`Mesh`, `Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Sync Session`) follow [GLOSSARY.md](GLOSSARY.md).
+
+## 1. BLE GATT profile and UUIDs
+
+Every production HawkNet Peer MUST use the canonical 128-bit Service UUID so all teams at a venue share one Mesh. Custom Service UUIDs are for isolated lab or unit testing only.
+
+| Role | UUID | Properties / Permissions | Direction |
+| --- | --- | --- | --- |
+| Primary Service | `27130001-7268-7220-7363-6f7574696e67` | Primary GATT Service | Both |
+| `RX` Characteristic | `27130002-7268-7220-7363-6f7574696e67` | `WRITE`, `WRITE_NO_RESPONSE` / `PERMISSION_WRITE` | Client -> Server |
+| `TX` Characteristic | `27130003-7268-7220-7363-6f7574696e67` | `NOTIFY` / `PERMISSION_READ` | Server -> Client |
+| `CCCD` Descriptor (on `TX`) | `00002902-0000-1000-8000-00805f9b34fb` | `PERMISSION_READ`, `PERMISSION_WRITE` | Client enables notifications (`0x01 0x00`) |
+
+## 2. Advertising and 12-byte Scan Response
+
+Every active Peer acts as both a BLE Peripheral (advertising and serving GATT) and a BLE Central (scanning and opening GATT Sync Sessions).
+
+- **Advertisement packet:** Connectable, device name omitted (`includeDeviceName = false`), containing the 128-bit Primary Service UUID.
+- **Scan Response packet:** Device name omitted, containing Service Data keyed by the 128-bit Primary Service UUID with an exact 12-byte payload:
+
+| Byte offset | Length | Field | Encoding |
+| --- | --- | --- | --- |
+| `0` | 1 B | `versionAndFlags` | High nibble: `protocolVersion` (`1`). Low nibble: `flags` (`0` in v1). Default byte is `0x10`. |
+| `1..4` | 4 B | `peerId` | Persistent random 4-byte `Peer ID` generated on first launch (8 lowercase hex chars). |
+| `5..11` | 7 B | `stateDigest` | First 7 bytes of the Peer's `State Digest` (14 lowercase hex chars). |
+
+No team numbers, Channel names, or Channel IDs appear in BLE advertisements or Scan Responses.
+
+### State Digest computation
+
+1. Collect all locally stored Record UUIDs across both Subscribed Channels and non-expired Relay Buffer entries.
+2. Sort the UUID strings in ascending lexicographical UTF-8 order.
+3. Join them with ASCII line feed `0x0A` (`\n`) and encode as UTF-8. An empty set hashes the 0-byte sequence.
+4. Compute `SHA-256` and truncate to the first 7 bytes (`DIGEST_BYTES = 7`).
+
+### Peer discovery and deterministic tie-breaking
+
+- Scanners filter on the Primary Service UUID and parse Service Data for that UUID.
+- Discard advertisements shorter than 12 bytes, where `(byte[0] >>> 4) != 1`, or where `peerId` equals the local `Peer ID`.
+- When two Peers advertise different `State Digest` values, only the Peer with the lexicographically higher lowercase hex `Peer ID` initiates the GATT connection (`localPeerIdHex > remotePeerIdHex`).
+- When multiple eligible Peers need sync, the initiator sorts candidates by strongest RSSI descending, breaking ties by oldest `lastSyncAttemptMs`.
+- Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `15 s` stale Peer expiry, `4 s` per-Peer retry cooldown, `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout.
+
+## 3. Framing and MTU chunking
+
+All protocol messages sent over `RX` (via `WRITE_TYPE_NO_RESPONSE`) and `TX` (via `NOTIFY`) are split into frames that begin with an 8-byte big-endian header:
+
+| Byte offset | Length | Field | Notes |
+| --- | --- | --- | --- |
+| `0` | 1 B | `protocolVersion` | Must be `0x01`. Frames with other versions are ignored. |
+| `1` | 1 B | `frameType` | `0x01` = `MANIFEST`, `0x02` = `WANT`, `0x03` = `RECORD`, `0x04` = `SYNC_DONE`. |
+| `2..3` | 2 B | `transferId` | Unsigned 16-bit counter incremented per message per direction. |
+| `4..5` | 2 B | `chunkIndex` | Unsigned 16-bit 0-based chunk index (`0 .. totalChunks - 1`). |
+| `6..7` | 2 B | `totalChunks` | Unsigned 16-bit total chunk count (`>= 1`). |
+| `8..` | 0..N B | `chunkPayload` | Slice of the message body. |
+
+### MTU chunk sizing
+
+Clients request `MTU 517` (`REQUESTED_MTU = 517`) and `CONNECTION_PRIORITY_HIGH` after connecting, falling back to `DEFAULT_MTU = 23` if negotiation fails. Per-frame payload capacity is clamped to Bluetooth's 512-byte maximum GATT attribute value:
+
+```text
+attPayload = clamp(mtu - 3, 20, 512)
+maxChunk   = max(attPayload - 8, 12)
+```
+
+Examples:
+- `MTU = 23`: `attPayload = 20`, `maxChunk = 12` bytes
+- `MTU = 185`: `attPayload = 182`, `maxChunk = 174` bytes
+- `MTU = 517`: `attPayload = 512`, `maxChunk = 504` bytes
+
+### Compression and CRC32 integrity
+
+- For `MANIFEST` (`0x01`), `WANT` (`0x02`), and `RECORD` (`0x03`), the reassembled message body is:
+  `4B CRC32 (big-endian, IEEE 802.3 over uncompressed raw bytes) || gzip(raw)`
+- Receivers MUST enforce a decompression cap (`135,168` bytes, equal to `MAX_ENVELOPE_PAYLOAD_BYTES * 4`) and verify that `CRC32(gunzip(compressed)) == expectedCrc` before decoding the message.
+- For `SYNC_DONE` (`0x04`), the message body is empty (`0` bytes), encoded as a single 8-byte frame with `chunkIndex = 0` and `totalChunks = 1`.
+
+## 4. Cryptography and opaque Channel IDs
+
+### Channel keys and passphrase derivation
+
+Every `Channel` is identified by a 32-byte (256-bit) symmetric key (`CHANNEL_KEY_BYTES = 32`).
+
+- **Random Channel:** Generate 32 bytes from a cryptographically secure RNG.
+- **Passphrase Channel:** Derive 32 bytes from a non-blank UTF-8 passphrase using `PBKDF2WithHmacSHA256`:
+  - Salt: ASCII `"hawknet-v1-channel-key-derivation"` (33 bytes)
+  - Iterations: `100,000`
+  - Output length: `256` bits (`32` bytes)
+
+### Opaque `channelId` derivation
+
+To hide Channel names and keys from non-member Peers while allowing per-Channel deduplication and quotas, the 8-byte `channelId` (`CHANNEL_ID_BYTES = 8`, 16 lowercase hex chars) is derived by domain-separated hashing:
+
+```text
+channelId = SHA-256("hawknet-v1-channel-id:" || keyBytes)[0..8]
+```
+
+where `"hawknet-v1-channel-id:"` is the 22-byte ASCII prefix and `keyBytes` is the 32-byte Channel key.
+
+### Record plaintext layout
+
+Before encryption, the Record's private fields are packed into a big-endian binary buffer:
+
+| Field | Length | Constraints |
+| --- | --- | --- |
+| `recordTypeLen` | 1 B | Unsigned `1..64` |
+| `recordType` | `recordTypeLen` B | Non-blank UTF-8 string (e.g., `match_report`, `schedule`, `assignment`, `heartbeat`, `super_scout_note`, `pit_report`) |
+| `originPeerIdLen` | 1 B | Unsigned `1..32` |
+| `originPeerId` | `originPeerIdLen` B | UTF-8 `Peer ID` hex string of the authoring Peer |
+| `jsonPayload` | remaining bytes | UTF-8 JSON string, maximum `32,768` bytes (`32 KB`) |
+
+### AES-256-GCM encryption and AAD binding
+
+Records are encrypted with `AES-256-GCM` (`AES/GCM/NoPadding`):
+- **Key:** 32-byte Channel key.
+- **IV (nonce):** Fresh random 12-byte (`GCM_IV_BYTES = 12`) value per Record.
+- **Authentication tag:** 128 bits (`GCM_TAG_BYTES = 16`).
+- **AAD:** The exact immutable cleartext `Envelope` prefix (`aadBytes` defined in Section 5).
+- **Sealed payload (`payloadBytes`):** `12B IV || ciphertext || 16B GCM tag`. Minimum length is `28` bytes; maximum is `33,792` bytes (`32 KB + 1024 B`).
+
+Because `protocolVersion`, `flags`, `channelId`, `uuid`, `createdAtMs`, `ttlSec`, and `maxHops` are bound as AAD, any modification to those metadata fields or transplantation of a ciphertext into another Channel fails GCM tag verification on member Peers. `hopCount` is intentionally excluded from AAD so relay Peers can increment it on each hop without holding the Channel key.
+
+## 5. Binary Envelope format (`RECORD`, `0x03`)
+
+The raw (uncompressed) body of a `RECORD` message is a single big-endian binary `Envelope`:
+
+| Section | Field | Length | Type / Constraints |
+| --- | --- | --- | --- |
+| **AAD** | `protocolVersion` | 1 B | uint8, must be `1` |
+| **AAD** | `flags` | 1 B | uint8, `0` in v1 |
+| **AAD** | `channelId` | 8 B | Opaque derived Channel ID |
+| **AAD** | `uuidLen` | 1 B | uint8, `1..64` |
+| **AAD** | `uuid` | `uuidLen` B | UTF-8 Record UUID |
+| **AAD** | `createdAtMs` | 8 B | int64 BE, Unix epoch milliseconds |
+| **AAD** | `ttlSec` | 4 B | int32 BE, non-negative, default `7200` (2 hours) |
+| **AAD** | `maxHops` | 1 B | uint8, default `8` |
+| *Tail* | `hopCount` | 1 B | uint8, `0` at origin; incremented by `+1` (capped at `255`) by each receiver before storage |
+| *Tail* | `payloadLen` | 4 B | int32 BE, `0..33792`, must match remaining bytes |
+| *Tail* | `payloadBytes` | `payloadLen` B | `12B IV \|\| ciphertext \|\| 16B GCM tag` (minimum 28 bytes for valid Records) |
+
+### Validation on receipt
+
+When a Peer receives an `Envelope`:
+1. Reject if `protocolVersion != 1` or `payloadBytes.size < 28`.
+2. Compute `effectiveMaxHops = min(envelope.maxHops, localConfig.maxHops)`. Reject if `envelope.hopCount >= effectiveMaxHops`.
+3. Set stored `hopCount = min(envelope.hopCount + 1, 255)`.
+4. If the Peer is subscribed to `channelId`: decrypt and verify the AES-256-GCM tag with `aadBytes`. Reject tampered or transplanted Envelopes. Store durably (`isRelayBuffer = false`).
+5. If the Peer is not subscribed to `channelId`: store in the bounded `Relay Buffer` (`isRelayBuffer = true`) subject to the guardrails in Section 7.
+6. If a Peer later joins a Channel for which it already holds buffered Envelopes, it verifies each buffered Envelope against the Channel key, deletes any invalid entries, and promotes valid entries to durable Subscribed storage.
+
+## 6. Per-Channel Manifests and Sync Session flow
+
+### Binary `MANIFEST` format (`0x01`)
+
+The raw (uncompressed) body of a `MANIFEST` message is big-endian:
+
+```text
+2B channelCount (uint16)
+repeat channelCount times:
+    8B channelId
+    1B flags          (bit 0 = 0x01 if Peer is subscribed; 0x00 if relaying from Relay Buffer)
+    4B uuidCount      (int32)
+    repeat uuidCount times:
+        1B uuidLen    (uint8, 1..64)
+        uuidLen B uuid (UTF-8)
+```
+
+Manifest construction rules:
+- List Subscribed Channels first (sorted ascending by `channelIdHex`), followed by non-empty foreign Relay Buffer Channels (sorted ascending by `channelIdHex`).
+- Omit foreign Records that are expired or have `hopCount >= effectiveMaxHops`.
+- Within each Channel, order UUIDs newest-first (`createdAtMs DESC`, then `receivedAtMs DESC`, then `uuid ASC`) so receivers pulling within-quota foreign Records receive the newest data first.
+
+### `WANT` format (`0x02`)
+
+The raw (uncompressed) body of a `WANT` message is the list of requested Record UUIDs joined by ASCII `\n` (`0x0A`) in UTF-8, or 0 bytes if no Records are needed.
+
+Receivers build their `WANT` list in three priority tiers, deduplicating UUIDs already stored locally:
+1. **Mutually subscribed Channels** (`remote.isSubscribed == true` and locally subscribed): uncapped, newest-first.
+2. **Locally subscribed Channels relayed by the remote Peer** (`remote.isSubscribed == false` and locally subscribed): uncapped, newest-first.
+3. **Foreign Channels** (not locally subscribed): round-robin across foreign Channels, newest-first within each Channel, capped at `maxForeignPullPerSession` (default `64`).
+
+### Sync Session handshake
+
+```text
+Initiator (higher Peer ID)                       Server (lower Peer ID)
+  |-- GATT connect, HIGH priority, MTU 517 -------->|
+  |-- Discover service, enable TX CCCD ------------>|
+  |-- MANIFEST (local per-Channel lists) ---------->|
+  |<-- MANIFEST (remote per-Channel lists) ---------|
+  |<-- WANT (UUIDs server wants from initiator) ----|
+  |-- WANT (UUIDs initiator wants from server) ---->|
+  |<-- RECORD frames (in WANT order) ---------------|
+  |<-- SYNC_DONE -----------------------------------|
+  |-- RECORD frames (in WANT order) --------------->|
+  |-- SYNC_DONE ----------------------------------->|
+  |-- GATT disconnect ----------------------------->|
+```
+
+Both Peers stream `RECORD` frames in the exact order requested by `WANT`, skipping any Record that is no longer forwardable. The initiator disconnects once it has both sent its own `SYNC_DONE` and received the server's `SYNC_DONE`.
+
+## 7. Relay Buffer guardrails and anti-loop termination
+
+Non-member Peers forward foreign Records through a bounded `Relay Buffer` so a single team or buggy app cannot exhaust venue airtime or tablet storage. Subscribed Channel Records are stored durably and are never evicted by Relay Buffer limits.
+
+| Guardrail | Default | Rule |
+| --- | --- | --- |
+| Total Relay Buffer cap | `4 MB` (`4,194,304` B) | Measured by exact Envelope wire size. Evicts oldest foreign Records across all foreign Channels (LRU: `receivedAtMs ASC`, `createdAtMs ASC`, `uuid ASC`). |
+| Per-foreign-channel cap | `512 KB` (`524,288` B) | Enforced before total cap. Evicts oldest foreign Records from the same `channelId` only, isolating noisy Channels from other teams. |
+| Foreign TTL | `7,200 s` (2 hours) | `effectiveTtlSec = min(envelope.ttlSec, config.foreignTtlSec)`. Expired when `(nowMs - createdAtMs) >= effectiveTtlMs` OR `(nowMs - receivedAtMs) >= foreignTtlSec * 1000`. |
+| Max hops | `8` | `effectiveMaxHops = min(envelope.maxHops, config.maxHops)`. Records with `hopCount >= effectiveMaxHops` are neither stored in the Relay Buffer nor forwarded. |
+| Per-session foreign pull cap | `64` Records | Bounds how many foreign Records a Peer requests in Tier 3 of a single `WANT` message. |
+
+### Anti-loop termination
+
+Because Relay Buffers are bounded and per-Peer subscriptions differ, two Peers can finish a Sync Session and still have different `State Digest` values. To prevent reconnect loops:
+- When a Sync Session initiated with remote Peer `P` completes cleanly, record `P.lastSyncedRemoteDigestHex = targetDigestAtStart` (the digest `P` advertised when the session began).
+- The scheduler skips initiating a new Sync Session with `P` while `P.digestHex == P.lastSyncedRemoteDigestHex`.
+- As soon as `P` advertises a new digest (`P.digestHex != P.lastSyncedRemoteDigestHex`), or local Records change (which clears `lastSyncedRemoteDigestHex` for mismatched Peers), the initiator reconnects promptly.
+
+## 8. Channel Invite URI format
+
+Channels are shared via QR codes or links using the `hawknet` URI scheme:
+
+```text
+hawknet://v1/channel?k=<base64url-32B-key>&name=<optional-label>
+```
+
+- **Scheme:** `hawknet`
+- **Host:** `v1`
+- **Path:** `/channel`
+- **`k` (required):** The 32-byte symmetric key encoded with RFC 4648 Base64URL without `=` padding (43 characters). Decoded length MUST be exactly 32 bytes.
+- **`name` (optional):** Human-readable Channel label, UTF-8 percent-encoded (spaces encoded as `%20`). Trimmed of leading/trailing whitespace on parse; omitted when blank or null.

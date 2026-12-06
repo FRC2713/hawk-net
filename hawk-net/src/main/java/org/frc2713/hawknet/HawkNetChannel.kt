@@ -1,0 +1,78 @@
+package org.frc2713.hawknet
+
+import kotlinx.coroutines.flow.Flow
+import org.frc2713.hawknet.engine.MeshEngine
+import org.frc2713.hawknet.protocol.ChannelInvite
+import java.util.UUID
+
+/**
+ * Channel-scoped handle for publishing and observing end-to-end encrypted [HawkNetRecord]s.
+ *
+ * Obtained from [HawkNetClient.createChannel], [HawkNetClient.joinChannel],
+ * [HawkNetClient.joinFromUri], or [HawkNetClient.joinedChannels].
+ */
+class HawkNetChannel internal constructor(
+    val channelIdHex: String,
+    val name: String?,
+    private val keyBytes: ByteArray,
+    private val engine: MeshEngine,
+) {
+    /**
+     * Encrypts and stores a new immutable JSON Record in this Channel and triggers Mesh propagation.
+     *
+     * @param recordType Short non-blank type tag (e.g. [RecordTypes.MATCH_REPORT]), up to 64 UTF-8 bytes.
+     * @param jsonPayload UTF-8 JSON string, up to 32 KB.
+     * @param uuid Optional UUID string; defaults to a newly generated random UUID.
+     * @return The decrypted [HawkNetRecord] stored locally.
+     */
+    suspend fun publish(
+        recordType: String,
+        jsonPayload: String,
+        uuid: String = UUID.randomUUID().toString(),
+    ): HawkNetRecord = engine.publish(
+        channelIdHex = channelIdHex,
+        recordType = recordType,
+        jsonPayload = jsonPayload,
+        uuid = uuid,
+    )
+
+    fun observeRecords(): Flow<List<HawkNetRecord>> = engine.observeRecords(channelIdHex)
+
+    fun observeRecordsByType(recordType: String): Flow<List<HawkNetRecord>> =
+        engine.observeRecordsByType(channelIdHex, recordType)
+
+    /**
+     * Observes raw encrypted [HawkNetEnvelope]s stored locally for this Channel without decrypting them.
+     */
+    fun observeRawEnvelopes(): Flow<List<HawkNetEnvelope>> = engine.observeRawEnvelopes(channelIdHex)
+
+    suspend fun getLatestByType(recordType: String): HawkNetRecord? =
+        engine.getLatestByType(channelIdHex, recordType)
+
+    /**
+     * Deletes all locally stored Records for this Channel without propagating tombstones.
+     * Nearby Peers in the Mesh will automatically re-sync their Records back to this Peer.
+     */
+    suspend fun clearLocalRecords() = engine.clearLocalRecords(channelIdHex)
+
+    /**
+     * Encodes this Channel's 256-bit key and optional label as a shareable
+     * `hawknet://v1/channel?k=<base64url-32B-key>&name=<optional-label>` Channel Invite URI.
+     */
+    fun toInviteUri(): String = ChannelInvite.encodeUri(keyBytes, name)
+
+    /**
+     * Unsubscribes from this Channel and removes its persisted key from local storage.
+     */
+    suspend fun leave() = engine.leaveChannel(channelIdHex)
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is HawkNetChannel) return false
+        return channelIdHex == other.channelIdHex && name == other.name
+    }
+
+    override fun hashCode(): Int = 31 * channelIdHex.hashCode() + (name?.hashCode() ?: 0)
+
+    override fun toString(): String = "HawkNetChannel(channelIdHex=$channelIdHex, name=$name)"
+}

@@ -11,11 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRecord
+import org.frc2713.hawknet.HawkNetStats
+import org.frc2713.hawknet.ui.HawkNetStatusBadge
+import org.frc2713.hawknet.ui.HawkNetUiFormatter
 import org.frc2713.scouting.data.SampleRecordFactory
 
 @Composable
@@ -44,15 +45,20 @@ fun MeshPocScreen(
     peerIdHex: String,
     displayLabel: String,
     localDigestHex: String,
+    activeChannelLabel: String,
     isRunning: Boolean,
     hasBlePermissions: Boolean,
     peers: List<HawkNetPeer>,
+    stats: HawkNetStats,
     records: List<HawkNetRecord>,
     logs: List<String>,
     onLabelChanged: (String) -> Unit,
     onRequestPermissions: () -> Unit,
     onCreateSampleRecord: () -> Unit,
     onClearLocalRecords: () -> Unit,
+    onOpenInspector: () -> Unit = {},
+    onShareChannelQr: (() -> Unit)? = null,
+    onOpenJoinInvite: () -> Unit = {},
 ) {
     Surface(
         modifier = Modifier
@@ -84,24 +90,20 @@ fun MeshPocScreen(
                         fontSize = 13.sp,
                         color = Color(0xFFB5B5C0),
                     )
+                    Text(
+                        text = "Channel: $activeChannelLabel (AES-256-GCM)",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = Color(0xFF9CD6A5),
+                    )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .background(
-                                color = if (isRunning) Color(0xFF2ECC71) else Color(0xFFE74C3C),
-                                shape = CircleShape,
-                            ),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isRunning) "Mesh Active" else "Stopped",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                    )
-                }
+                HawkNetStatusBadge(
+                    isRunning = isRunning,
+                    stats = stats,
+                    peers = peers,
+                    onClick = onOpenInspector,
+                )
             }
 
             if (!hasBlePermissions) {
@@ -145,6 +147,54 @@ fun MeshPocScreen(
                 }
                 OutlinedButton(onClick = onClearLocalRecords) {
                     Text("Clear Local")
+                }
+                if (onShareChannelQr != null) {
+                    OutlinedButton(onClick = onShareChannelQr) {
+                        Text("Share QR")
+                    }
+                }
+                OutlinedButton(onClick = onOpenJoinInvite) {
+                    Text("Join Invite")
+                }
+            }
+
+            // Live Mesh Telemetry (HawkNetStats)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Mesh Telemetry",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TelemetryStatItem(
+                            label = "Nearby Peers",
+                            value = "${stats.nearbyPeersTotal} (${stats.nearbySameChannelPeers} shared)",
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatItem(
+                            label = "Subscribed",
+                            value = "${stats.subscribedRecordCount} rec",
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatItem(
+                            label = "Relay Buffer",
+                            value = "${stats.relayBufferRecordCount} (${HawkNetUiFormatter.formatBytes(stats.relayBufferBytes)})",
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatItem(
+                            label = "Relayed",
+                            value = "${stats.recordsRelayedForOthers}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
@@ -312,5 +362,31 @@ fun MeshPocScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TelemetryStatItem(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .background(Color(0xFF25252B), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = Color(0xFFA0A0AC),
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+        )
     }
 }

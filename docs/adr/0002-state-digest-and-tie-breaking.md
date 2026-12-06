@@ -4,7 +4,7 @@ Status: accepted
 
 ## Decision
 
-Each Peer broadcasts its 4-byte Peer ID and an 8-byte State Digest of its sorted Record UUIDs in BLE advertisement service data. Only the Peer with the lexicographically higher Peer ID initiates a GATT Sync Session, running one outgoing session at a time, and only when the neighbor's State Digest differs from its own.
+Each Peer broadcasts its 4-byte Peer ID and a compact State Digest of its sorted Record UUIDs in BLE advertisement service data (8 bytes originally; updated in v1 to a 7-byte State Digest paired with a 1-byte protocol version/flags header inside the 12-byte Scan Response). Only the Peer with the lexicographically higher Peer ID initiates a GATT Sync Session, running one outgoing session at a time, and only when the Peer's State Digest differs from its own.
 
 ## Context
 
