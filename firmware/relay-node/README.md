@@ -7,11 +7,11 @@ It joins the shared FRC venue BLE Mesh as a pure Relay Peer (zero subscribed Cha
 ## Hardware target
 
 - **Board:** Seeed Studio XIAO ESP32S3 (8 MB OPI PSRAM, 8 MB flash, u.FL connector)
-- **Antenna:** u.FL to SMA bulkhead pigtail + 2.4 GHz 3 dBi whip antenna
+- **Antenna:** u.FL to RP-SMA bulkhead pigtail + 2.4 GHz 2 to 3 dBi whip antenna
 - **Power:** 18650 (3000 to 3500 mAh) or 2500+ mAh LiPo cell + external 500 mA to 1 A USB-C charger (the XIAO onboard charger is capped at 100 mA)
 - **Battery sense:** 1:1 resistor divider (2x 100k or 200k ohm + 0.1 uF cap) from `BAT+` to `GPIO1` (`ADC1_CH0`)
 
-See [docs/hardware.md](docs/hardware.md) for wiring, power budget, and enclosure notes.
+See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/build-guide.md) for assembly, and [docs/hardware.md](docs/hardware.md) for wiring and battery thresholds.
 
 ## Repository layout
 
@@ -22,7 +22,9 @@ hawk-net-relay-node/
 ├── main/                   # ESP-IDF NimBLE BLE transport, battery ADC, LED status, app_main
 ├── test_host/              # Host C++ unit tests (macOS / Linux, no ESP-IDF required)
 ├── docs/
-│   └── hardware.md         # BOM, wiring, battery scaling, and venue compliance notes
+│   ├── bom.md / bom.csv    # Parts, tools, and consumables per unit
+│   ├── build-guide.md      # Step-by-step assembly, flashing, and checkout
+│   └── hardware.md         # Wiring, battery scaling, and venue compliance notes
 ├── CMakeLists.txt          # ESP-IDF top-level project file
 ├── platformio.ini          # PlatformIO (framework = espidf) build config
 └── sdkconfig.defaults      # ESP32-S3 + NimBLE + PSRAM + Wi-Fi disabled defaults

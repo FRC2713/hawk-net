@@ -1,30 +1,17 @@
 # Hardware guide
 
-## Bill of materials
+## Bill of materials and assembly
 
-| Part | Recommendation | Approx. cost | Notes |
-| --- | --- | --- | --- |
-| MCU | Seeed Studio XIAO ESP32S3 | ~$7.50 | 8 MB OPI PSRAM, 8 MB flash, u.FL connector |
-| Antenna | 2.4 GHz 3 dBi SMA whip + u.FL to SMA bulkhead pigtail | ~$5 | Mount upright on top of enclosure |
-| Battery | Protected 18650 (3000 to 3500 mAh) or 3000 mAh LiPo pouch | ~$8 | ~40 to 55 h runtime at 50 to 70 mA |
-| Charger | External 500 mA to 1 A USB-C LiPo charger (TP4056 + protection) | ~$2 | Avoids the XIAO's 100 mA onboard charge limit |
-| Battery divider | 2x 100k ohm 1% resistors + 0.1 uF ceramic cap | <$1 | Connects `BAT+` to `GPIO1` (`ADC1_CH0`) |
-| Power switch | SPDT slide switch in series with `BAT+` | <$1 | Prevents storage drain between events |
+- [bom.md](bom.md) (and [bom.csv](bom.csv) for ordering): parts, tools, and consumables for one unit.
+- [build-guide.md](build-guide.md): step-by-step wiring, enclosure, flashing, and checkout.
 
 ## Wiring
 
-```text
-BAT+ ---> [Power Switch] ---> XIAO 5V/BAT+ (via charger OUT+)
-                          +-> [100k] --+-- [100k] ---> GND
-                                       |
-                                       +-- [0.1 uF] -> GND
-                                       |
-                                       +-> GPIO1 (ADC1_CH0, battery voltage sense)
+![Wiring overview](images/wiring-overview.svg)
 
-XIAO u.FL ---> SMA bulkhead pigtail ---> 2.4 GHz 3 dBi whip antenna
-```
+The switch sits on the charger's output, so the cell charges with the unit off, and the divider draws no current when the switch is off. Only the cell connects to `B+` / `B-`; a load on `B-` bypasses the charger's protection.
 
-If you omit the voltage divider, leave `CONFIG_HAWKNET_BATTERY_ADC_ENABLED=0` (or pull `GPIO1` low) and the firmware advertises `BACKBONE` (`0x13`) continuously.
+Battery sensing is off by default. After wiring the divider, set `BATTERY_ADC_ENABLED = true` in `main/battery_status.hpp` and reflash. With it off, the firmware advertises `BACKBONE` (`0x13`) continuously.
 
 ## Relay Willingness voltage thresholds
 
@@ -39,9 +26,10 @@ When battery ADC sensing is enabled, the firmware scales the 2-bit `RelayWilling
 
 ## Status LED (`GPIO21`, active-low on XIAO ESP32S3)
 
-- **Slow pulse (1 blink every 3 s):** Idle, advertising and scanning.
-- **Fast blink (5 Hz):** Active GATT `Sync Session` in progress.
-- **Double blink:** New foreign Record stored in the `Relay Buffer`.
+![Status LED patterns](images/led-patterns.svg)
+
+- **Short pulse every 3 s:** Idle, advertising and scanning.
+- **Blinking once per second:** Active GATT `Sync Session` in progress.
 
 ## FRC venue compliance
 
