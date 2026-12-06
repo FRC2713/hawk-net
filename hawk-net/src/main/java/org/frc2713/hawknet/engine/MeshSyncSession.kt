@@ -6,6 +6,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.FrameCodec
 import org.frc2713.hawknet.protocol.FrameReassembler
 import org.frc2713.hawknet.protocol.HawkNetMessage
@@ -17,8 +18,11 @@ internal object MeshSyncSession {
         scope: CoroutineScope,
         connection: MeshConnection,
         peerIdHex: String,
-        getLocalUuids: suspend () -> List<String>,
-        getEnvelopesByUuids: suspend (List<String>) -> List<StoredEnvelope>,
+        getLocalManifest: suspend () -> List<ChannelManifest>,
+        computeWantedUuids: suspend (List<ChannelManifest>) -> List<String>,
+        getForwardableEnvelopes: suspend (List<String>) -> List<StoredEnvelope>,
+        onRemoteManifest: suspend (List<ChannelManifest>) -> Unit = {},
+        onRecordSent: (StoredEnvelope) -> Unit = {},
         onRecordReceived: suspend (RecordEnvelope) -> Boolean,
         timeoutMs: Long,
         clock: () -> Long,
@@ -58,13 +62,29 @@ internal object MeshSyncSession {
                     } ?: continue
 
                     when (message) {
+                        is HawkNetMessage.Manifest -> {
+                            try {
+                                onRemoteManifest(message.channels)
+                                val wantFromRemote = computeWantedUuids(message.channels)
+                                log(
+                                    "Client: $peerIdHex manifest (${message.channels.size} channels) -> " +
+                                        "want ${wantFromRemote.size}",
+                                )
+                                sendMessage(HawkNetMessage.Want(wantFromRemote))
+                            } catch (e: Exception) {
+                                if (!remoteDone.isCompleted) remoteDone.completeExceptionally(e)
+                                if (!localDone.isCompleted) localDone.completeExceptionally(e)
+                            }
+                        }
+
                         is HawkNetMessage.Want -> {
                             log("Client: $peerIdHex wants ${message.uuids.size} records")
                             try {
                                 if (message.uuids.isNotEmpty()) {
-                                    val envelopes = getEnvelopesByUuids(message.uuids)
+                                    val envelopes = getForwardableEnvelopes(message.uuids)
                                     for (env in envelopes) {
                                         sendMessage(HawkNetMessage.Record(env.toRecordEnvelope()))
+                                        onRecordSent(env)
                                         recordsSent++
                                     }
                                 }
@@ -84,8 +104,6 @@ internal object MeshSyncSession {
                         HawkNetMessage.SyncDone -> {
                             remoteDone.complete(Unit)
                         }
-
-                        is HawkNetMessage.Manifest -> Unit
                     }
                 }
                 if (!remoteDone.isCompleted) {
@@ -103,9 +121,10 @@ internal object MeshSyncSession {
         return try {
             withTimeout(timeoutMs) {
                 val tReady = clock()
-                val localUuids = getLocalUuids()
-                log("Client: sending manifest (${localUuids.size} records) to $peerIdHex")
-                sendMessage(HawkNetMessage.Manifest(localUuids))
+                val localManifest = getLocalManifest()
+                val totalUuids = localManifest.sumOf { it.uuids.size }
+                log("Client: sending manifest (${localManifest.size} channels, $totalUuids records) to $peerIdHex")
+                sendMessage(HawkNetMessage.Manifest(localManifest))
 
                 remoteDone.await()
                 localDone.await()
@@ -132,8 +151,11 @@ internal object MeshSyncSession {
 
     suspend fun runServer(
         connection: MeshConnection,
-        getLocalUuids: suspend () -> List<String>,
-        getEnvelopesByUuids: suspend (List<String>) -> List<StoredEnvelope>,
+        getLocalManifest: suspend () -> List<ChannelManifest>,
+        computeWantedUuids: suspend (List<ChannelManifest>) -> List<String>,
+        getForwardableEnvelopes: suspend (List<String>) -> List<StoredEnvelope>,
+        onRemoteManifest: suspend (List<ChannelManifest>) -> Unit = {},
+        onRecordSent: (StoredEnvelope) -> Unit = {},
         onRecordReceived: suspend (RecordEnvelope) -> Boolean,
         log: (String) -> Unit,
     ) {
@@ -161,23 +183,24 @@ internal object MeshSyncSession {
 
                 when (message) {
                     is HawkNetMessage.Manifest -> {
-                        val remoteSet = message.uuids.toSet()
-                        val localUuids = getLocalUuids()
-                        val localSet = localUuids.toSet()
-
-                        val wantFromRemote = message.uuids.filter { it !in localSet }
-                        val toSendToRemote = localUuids.filter { it !in remoteSet }
+                        onRemoteManifest(message.channels)
+                        val localManifest = getLocalManifest()
+                        val wantFromRemote = computeWantedUuids(message.channels)
                         log(
-                            "Server: manifest (${remoteSet.size} remote, ${localSet.size} local) -> " +
-                                "want ${wantFromRemote.size}, push ${toSendToRemote.size}",
+                            "Server: manifest (${message.channels.size} remote channels, " +
+                                "${localManifest.size} local channels) -> want ${wantFromRemote.size}",
                         )
-
+                        sendMessage(HawkNetMessage.Manifest(localManifest))
                         sendMessage(HawkNetMessage.Want(wantFromRemote))
+                    }
 
-                        if (toSendToRemote.isNotEmpty()) {
-                            val envelopes = getEnvelopesByUuids(toSendToRemote)
+                    is HawkNetMessage.Want -> {
+                        log("Server: peer wants ${message.uuids.size} records (${connection.remoteAddress})")
+                        if (message.uuids.isNotEmpty()) {
+                            val envelopes = getForwardableEnvelopes(message.uuids)
                             for (env in envelopes) {
                                 sendMessage(HawkNetMessage.Record(env.toRecordEnvelope()))
+                                onRecordSent(env)
                             }
                         }
                         sendMessage(HawkNetMessage.SyncDone)
@@ -193,8 +216,6 @@ internal object MeshSyncSession {
                     HawkNetMessage.SyncDone -> {
                         log("Server: peer finished pushing (${connection.remoteAddress})")
                     }
-
-                    is HawkNetMessage.Want -> Unit
                 }
             }
         } catch (e: Exception) {

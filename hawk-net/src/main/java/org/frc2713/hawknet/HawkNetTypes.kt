@@ -44,6 +44,37 @@ data class HawkNetPeer(
 )
 
 /**
+ * Configurable resource guardrails for the bounded Relay Buffer holding foreign Channel Records.
+ *
+ * Subscribed Channel Records are stored durably and are never evicted by these quotas.
+ */
+data class RelayBufferConfig(
+    val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+    val maxPerChannelBytes: Long = DEFAULT_MAX_PER_CHANNEL_BYTES,
+    val foreignTtlSec: Int = DEFAULT_FOREIGN_TTL_SEC,
+    val maxHops: Int = DEFAULT_MAX_HOPS,
+    val maxForeignPullPerSession: Int = DEFAULT_MAX_FOREIGN_PULL_PER_SESSION,
+) {
+    init {
+        require(maxTotalBytes > 0L) { "maxTotalBytes must be > 0" }
+        require(maxPerChannelBytes in 1L..maxTotalBytes) {
+            "maxPerChannelBytes must be in 1..maxTotalBytes"
+        }
+        require(foreignTtlSec > 0) { "foreignTtlSec must be > 0" }
+        require(maxHops in 1..255) { "maxHops must be in 1..255" }
+        require(maxForeignPullPerSession >= 0) { "maxForeignPullPerSession must be >= 0" }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_TOTAL_BYTES: Long = 4L * 1024L * 1024L // 4 MB
+        const val DEFAULT_MAX_PER_CHANNEL_BYTES: Long = 512L * 1024L // 512 KB
+        const val DEFAULT_FOREIGN_TTL_SEC: Int = 7_200 // 2 hours
+        const val DEFAULT_MAX_HOPS: Int = 8
+        const val DEFAULT_MAX_FOREIGN_PULL_PER_SESSION: Int = 64
+    }
+}
+
+/**
  * Optional configuration for tuning or isolating a BLE Mesh instance.
  *
  * All production HawkNet apps should keep [DEFAULT_SERVICE_UUID] so every Peer at an FRC
@@ -53,6 +84,7 @@ data class HawkNetPeer(
 data class HawkNetConfig(
     val serviceUuid: UUID = DEFAULT_SERVICE_UUID,
     val databaseName: String = "hawk_net.db",
+    val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
 ) {
     companion object {
         val DEFAULT_SERVICE_UUID: UUID = UUID.fromString("27130001-7268-7220-7363-6f7574696e67")

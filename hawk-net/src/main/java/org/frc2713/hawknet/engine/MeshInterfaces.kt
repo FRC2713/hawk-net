@@ -2,6 +2,7 @@ package org.frc2713.hawknet.engine
 
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
+import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.protocol.RecordEnvelope
 
@@ -81,7 +82,15 @@ internal data class StoredEnvelope(
     val maxHops: Int,
     val payloadBytes: ByteArray,
     val receivedAtMs: Long,
+    val isRelayBuffer: Boolean = false,
 ) {
+    /** Exact wire size in bytes of this Envelope (header + UUID + payload). */
+    fun wireSizeBytes(): Int {
+        return 1 + 1 + HawkNetProtocol.CHANNEL_ID_BYTES + 1 +
+            uuid.toByteArray(Charsets.UTF_8).size +
+            8 + 4 + 1 + 1 + 4 + payloadBytes.size
+    }
+
     fun toRecordEnvelope(): RecordEnvelope = RecordEnvelope(
         protocolVersion = protocolVersion,
         flags = flags,
@@ -106,7 +115,8 @@ internal data class StoredEnvelope(
             hopCount == other.hopCount &&
             maxHops == other.maxHops &&
             payloadBytes.contentEquals(other.payloadBytes) &&
-            receivedAtMs == other.receivedAtMs
+            receivedAtMs == other.receivedAtMs &&
+            isRelayBuffer == other.isRelayBuffer
     }
 
     override fun hashCode(): Int {
@@ -120,11 +130,16 @@ internal data class StoredEnvelope(
         result = 31 * result + maxHops
         result = 31 * result + payloadBytes.contentHashCode()
         result = 31 * result + receivedAtMs.hashCode()
+        result = 31 * result + isRelayBuffer.hashCode()
         return result
     }
 }
 
-internal fun RecordEnvelope.toStored(receivedAtMs: Long, hopCountOverride: Int = hopCount): StoredEnvelope =
+internal fun RecordEnvelope.toStored(
+    receivedAtMs: Long,
+    hopCountOverride: Int = hopCount,
+    isRelayBuffer: Boolean = false,
+): StoredEnvelope =
     StoredEnvelope(
         uuid = uuid,
         channelIdHex = channelIdHex,
@@ -136,6 +151,7 @@ internal fun RecordEnvelope.toStored(receivedAtMs: Long, hopCountOverride: Int =
         maxHops = maxHops,
         payloadBytes = payloadBytes.copyOf(),
         receivedAtMs = receivedAtMs,
+        isRelayBuffer = isRelayBuffer,
     )
 
 internal interface MeshLocalStore {
@@ -145,9 +161,13 @@ internal interface MeshLocalStore {
 
     fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>>
     suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope>
+    suspend fun getAllEnvelopes(): List<StoredEnvelope>
+    suspend fun getRelayBufferEnvelopes(): List<StoredEnvelope>
     suspend fun getAllUuidsSorted(): List<String>
     suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope>
     suspend fun insertIgnore(envelope: StoredEnvelope): Boolean
+    suspend fun deleteByUuids(uuids: List<String>)
+    suspend fun markChannelSubscribed(channelIdHex: String)
     suspend fun deleteByChannel(channelIdHex: String)
     suspend fun deleteAll()
 }
@@ -179,4 +199,5 @@ internal data class MeshEngineConfig(
     val syncRetryCooldownMs: Long = 4_000L,
     val digestDebounceMs: Long = 150L,
     val sessionTimeoutMs: Long = 90_000L,
+    val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
 )

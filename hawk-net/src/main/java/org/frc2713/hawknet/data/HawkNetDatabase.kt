@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 @Database(
     entities = [RecordEntity::class, ChannelEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 internal abstract class HawkNetDatabase : RoomDatabase() {

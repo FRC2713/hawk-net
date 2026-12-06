@@ -6,7 +6,10 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "records",
-    indices = [Index(value = ["channelIdHex", "receivedAtMs"])],
+    indices = [
+        Index(value = ["channelIdHex", "receivedAtMs"]),
+        Index(value = ["isRelayBuffer", "receivedAtMs"]),
+    ],
 )
 internal data class RecordEntity(
     @PrimaryKey val uuid: String,
@@ -19,6 +22,7 @@ internal data class RecordEntity(
     val maxHops: Int,
     val payloadBytes: ByteArray,
     val receivedAtMs: Long,
+    val isRelayBuffer: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -32,7 +36,8 @@ internal data class RecordEntity(
             hopCount == other.hopCount &&
             maxHops == other.maxHops &&
             payloadBytes.contentEquals(other.payloadBytes) &&
-            receivedAtMs == other.receivedAtMs
+            receivedAtMs == other.receivedAtMs &&
+            isRelayBuffer == other.isRelayBuffer
     }
 
     override fun hashCode(): Int {
@@ -46,6 +51,7 @@ internal data class RecordEntity(
         result = 31 * result + maxHops
         result = 31 * result + payloadBytes.contentHashCode()
         result = 31 * result + receivedAtMs.hashCode()
+        result = 31 * result + isRelayBuffer.hashCode()
         return result
     }
 }

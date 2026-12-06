@@ -30,17 +30,38 @@ internal class RoomMeshLocalStore(
         return recordDao.getByChannel(channelIdHex).map { it.toStored() }
     }
 
+    override suspend fun getAllEnvelopes(): List<StoredEnvelope> {
+        return recordDao.getAll().map { it.toStored() }
+    }
+
+    override suspend fun getRelayBufferEnvelopes(): List<StoredEnvelope> {
+        return recordDao.getRelayBufferOldestFirst().map { it.toStored() }
+    }
+
     override suspend fun getAllUuidsSorted(): List<String> {
         return recordDao.getAllUuidsSorted()
     }
 
     override suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope> {
         if (uuids.isEmpty()) return emptyList()
-        return recordDao.getByUuids(uuids).map { it.toStored() }
+        return uuids.chunked(500).flatMap { chunk ->
+            recordDao.getByUuids(chunk).map { it.toStored() }
+        }
     }
 
     override suspend fun insertIgnore(envelope: StoredEnvelope): Boolean {
         return recordDao.insertIgnore(envelope.toEntity()) != -1L
+    }
+
+    override suspend fun deleteByUuids(uuids: List<String>) {
+        if (uuids.isEmpty()) return
+        uuids.chunked(500).forEach { chunk ->
+            recordDao.deleteByUuids(chunk)
+        }
+    }
+
+    override suspend fun markChannelSubscribed(channelIdHex: String) {
+        recordDao.markChannelSubscribed(channelIdHex)
     }
 
     override suspend fun deleteByChannel(channelIdHex: String) {
@@ -77,6 +98,7 @@ private fun RecordEntity.toStored(): StoredEnvelope = StoredEnvelope(
     maxHops = maxHops,
     payloadBytes = payloadBytes.copyOf(),
     receivedAtMs = receivedAtMs,
+    isRelayBuffer = isRelayBuffer,
 )
 
 private fun StoredEnvelope.toEntity(): RecordEntity = RecordEntity(
@@ -90,4 +112,5 @@ private fun StoredEnvelope.toEntity(): RecordEntity = RecordEntity(
     maxHops = maxHops,
     payloadBytes = payloadBytes.copyOf(),
     receivedAtMs = receivedAtMs,
+    isRelayBuffer = isRelayBuffer,
 )

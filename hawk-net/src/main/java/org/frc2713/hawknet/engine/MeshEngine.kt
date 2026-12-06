@@ -19,6 +19,7 @@ import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.protocol.ChannelInvite
+import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.protocol.RecordEnvelope
@@ -41,6 +42,7 @@ internal class MeshEngine(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val advMutex = Mutex()
     private val channelMutex = Mutex()
+    private val relayBuffer = RelayBufferManager(store, config.relayBuffer)
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -71,6 +73,7 @@ internal class MeshEngine(
         var digestHex: String,
         var lastSeenMs: Long,
         var lastSyncAttemptMs: Long = 0L,
+        var lastSyncedRemoteDigestHex: String? = null,
         var isSyncing: Boolean = false,
     )
 
@@ -108,8 +111,9 @@ internal class MeshEngine(
             scope.launch {
                 MeshSyncSession.runServer(
                     connection = connection,
-                    getLocalUuids = { store.getAllUuidsSorted() },
-                    getEnvelopesByUuids = { store.getByUuids(it) },
+                    getLocalManifest = { buildLocalManifest() },
+                    computeWantedUuids = { remote -> computeWantedUuids(remote) },
+                    getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
                     onRecordReceived = { envelope -> handleReceivedRecord(envelope) },
                     log = { appendLog(it) },
                 )
@@ -173,7 +177,7 @@ internal class MeshEngine(
         val channelIdHex = HawkNetCrypto.deriveChannelIdHex(keyCopy)
         val cleanName = name?.trim()?.takeIf { it.isNotEmpty() }
 
-        return channelMutex.withLock {
+        val handle = channelMutex.withLock {
             val existing = channelsById[channelIdHex]
             val effectiveName = cleanName ?: existing?.stored?.name
             val stored = StoredChannel(
@@ -183,12 +187,31 @@ internal class MeshEngine(
                 joinedAtMs = existing?.stored?.joinedAtMs ?: clock(),
             )
             store.upsertChannel(stored)
-            val handle = buildHandle(stored)
-            channelsById[channelIdHex] = ChannelEntry(stored, handle)
+            promoteBufferedEnvelopesForChannel(channelIdHex, keyCopy)
+            val created = buildHandle(stored)
+            channelsById[channelIdHex] = ChannelEntry(stored, created)
             publishJoinedChannels()
             appendLog("Joined channel ${channelIdHex.take(8)}${effectiveName?.let { " ($it)" } ?: ""}")
-            handle
+            created
         }
+        if (_isRunning.value) {
+            onLocalRecordsChanged()
+        }
+        return handle
+    }
+
+    private suspend fun promoteBufferedEnvelopesForChannel(channelIdHex: String, keyBytes: ByteArray) {
+        val buffered = store.getEnvelopesByChannel(channelIdHex).filter { it.isRelayBuffer }
+        if (buffered.isEmpty()) return
+        val invalidUuids = buffered
+            .filter { env ->
+                runCatching { HawkNetCrypto.openEnvelope(keyBytes, env.toRecordEnvelope()) }.isFailure
+            }
+            .map { it.uuid }
+        if (invalidUuids.isNotEmpty()) {
+            store.deleteByUuids(invalidUuids)
+        }
+        store.markChannelSubscribed(channelIdHex)
     }
 
     fun getChannel(channelIdHex: String): HawkNetChannel? = channelsById[channelIdHex]?.handle
@@ -277,9 +300,40 @@ internal class MeshEngine(
             trackedPeers.values.forEach { peer ->
                 if (peer.digestHex != localDigest && !peer.isSyncing) {
                     peer.lastSyncAttemptMs = 0L
+                    peer.lastSyncedRemoteDigestHex = null
                 }
             }
             publishPeerList()
+        }
+    }
+
+    private suspend fun buildLocalManifest(): List<ChannelManifest> {
+        ensureChannelsLoaded()
+        return ManifestReconciler.buildLocalManifest(
+            subscribedChannelIds = channelsById.keys.toSet(),
+            envelopes = store.getAllEnvelopes(),
+            nowMs = clock(),
+            config = config.relayBuffer,
+        )
+    }
+
+    private suspend fun computeWantedUuids(remoteManifest: List<ChannelManifest>): List<String> {
+        ensureChannelsLoaded()
+        return ManifestReconciler.computeWantedUuids(
+            localSubscribedChannelIds = channelsById.keys.toSet(),
+            localKnownUuids = store.getAllUuidsSorted().toSet(),
+            remoteManifest = remoteManifest,
+            maxForeignPullPerSession = config.relayBuffer.maxForeignPullPerSession,
+        )
+    }
+
+    private suspend fun getForwardableEnvelopesInOrder(uuids: List<String>): List<StoredEnvelope> {
+        if (uuids.isEmpty()) return emptyList()
+        val now = clock()
+        val byUuid = store.getByUuids(uuids).associateBy { it.uuid }
+        return uuids.mapNotNull { uuid ->
+            val env = byUuid[uuid] ?: return@mapNotNull null
+            if (ManifestReconciler.isForwardable(env, now, config.relayBuffer)) env else null
         }
     }
 
@@ -293,9 +347,16 @@ internal class MeshEngine(
             appendLog("Dropped envelope ${envelope.uuid.take(8)}: truncated payload")
             return false
         }
+        val effectiveMaxHops = minOf(envelope.maxHops, config.relayBuffer.maxHops)
+        if (envelope.hopCount >= effectiveMaxHops) {
+            appendLog("Dropped envelope ${envelope.uuid.take(8)}: hopCount=${envelope.hopCount} >= maxHops=$effectiveMaxHops")
+            return false
+        }
 
+        val now = clock()
+        val nextHopCount = (envelope.hopCount + 1).coerceAtMost(255)
         val memberEntry = channelsById[envelope.channelIdHex]
-        if (memberEntry != null) {
+        val inserted = if (memberEntry != null) {
             val verified = runCatching {
                 HawkNetCrypto.openEnvelope(memberEntry.stored.keyBytes, envelope)
             }.isSuccess
@@ -303,13 +364,21 @@ internal class MeshEngine(
                 appendLog("Rejected tampered/transplanted envelope ${envelope.uuid.take(8)} for channel ${envelope.channelIdHex.take(8)}")
                 return false
             }
+            val stored = envelope.toStored(
+                receivedAtMs = now,
+                hopCountOverride = nextHopCount,
+                isRelayBuffer = false,
+            )
+            store.insertIgnore(stored)
+        } else {
+            val stored = envelope.toStored(
+                receivedAtMs = now,
+                hopCountOverride = nextHopCount,
+                isRelayBuffer = true,
+            )
+            relayBuffer.storeForeignEnvelope(stored, now)
         }
 
-        val stored = envelope.toStored(
-            receivedAtMs = clock(),
-            hopCountOverride = (envelope.hopCount + 1).coerceAtMost(255),
-        )
-        val inserted = store.insertIgnore(stored)
         if (inserted) {
             scheduleDigestRefresh()
         }
@@ -358,6 +427,7 @@ internal class MeshEngine(
 
     private suspend fun refreshDigestAndAdvertising() {
         advMutex.withLock {
+            relayBuffer.pruneExpired(clock())
             val uuids = store.getAllUuidsSorted()
             val digest = HawkNetProtocol.computeStateDigest(uuids)
             val hex = HawkNetProtocol.toHex(digest)
@@ -410,6 +480,11 @@ internal class MeshEngine(
             while (isActive && _isRunning.value) {
                 delay(config.schedulerIntervalMs)
                 val now = clock()
+                val pruned = relayBuffer.pruneExpired(now)
+                if (pruned > 0) {
+                    refreshDigestAndAdvertising()
+                    publishPeerList()
+                }
                 val staleCutoff = now - config.stalePeerTimeoutMs
                 val removed = trackedPeers.entries.removeIf {
                     it.value.lastSeenMs < staleCutoff && !it.value.isSyncing
@@ -422,6 +497,7 @@ internal class MeshEngine(
                 val candidate = trackedPeers.values
                     .filter { peer ->
                         peer.digestHex != localDigest &&
+                            peer.digestHex != peer.lastSyncedRemoteDigestHex &&
                             HawkNetProtocol.shouldInitiate(identity.peerIdHex, peer.peerIdHex) &&
                             (now - peer.lastSyncAttemptMs) >= config.syncRetryCooldownMs
                     }
@@ -429,6 +505,7 @@ internal class MeshEngine(
                     .firstOrNull()
 
                 if (candidate != null) {
+                    val targetDigestAtStart = candidate.digestHex
                     activeSyncPeerId = candidate.peerIdHex
                     candidate.isSyncing = true
                     candidate.lastSyncAttemptMs = now
@@ -437,17 +514,21 @@ internal class MeshEngine(
                     try {
                         val connection = transport.openSession(candidate.address, candidate.peerIdHex)
                         if (connection != null) {
-                            MeshSyncSession.runClient(
+                            val completed = MeshSyncSession.runClient(
                                 scope = scope,
                                 connection = connection,
                                 peerIdHex = candidate.peerIdHex,
-                                getLocalUuids = { store.getAllUuidsSorted() },
-                                getEnvelopesByUuids = { store.getByUuids(it) },
+                                getLocalManifest = { buildLocalManifest() },
+                                computeWantedUuids = { remote -> computeWantedUuids(remote) },
+                                getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
                                 onRecordReceived = { env -> handleReceivedRecord(env) },
                                 timeoutMs = config.sessionTimeoutMs,
                                 clock = clock,
                                 log = { appendLog(it) },
                             )
+                            if (completed) {
+                                candidate.lastSyncedRemoteDigestHex = targetDigestAtStart
+                            }
                         }
                     } finally {
                         candidate.isSyncing = false

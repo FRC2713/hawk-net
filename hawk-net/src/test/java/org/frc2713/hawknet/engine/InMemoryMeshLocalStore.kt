@@ -32,6 +32,16 @@ internal class InMemoryMeshLocalStore : MeshLocalStore {
             .sortedByDescending { it.receivedAtMs }
     }
 
+    override suspend fun getAllEnvelopes(): List<StoredEnvelope> {
+        return envelopes.values.toList()
+    }
+
+    override suspend fun getRelayBufferEnvelopes(): List<StoredEnvelope> {
+        return envelopes.values
+            .filter { it.isRelayBuffer }
+            .sortedWith(compareBy<StoredEnvelope> { it.receivedAtMs }.thenBy { it.uuid })
+    }
+
     override suspend fun getAllUuidsSorted(): List<String> {
         return envelopes.keys.sorted()
     }
@@ -46,6 +56,26 @@ internal class InMemoryMeshLocalStore : MeshLocalStore {
         if (previous != null) return false
         emitSnapshot()
         return true
+    }
+
+    override suspend fun deleteByUuids(uuids: List<String>) {
+        if (uuids.isEmpty()) return
+        var removed = false
+        for (uuid in uuids) {
+            if (envelopes.remove(uuid) != null) removed = true
+        }
+        if (removed) emitSnapshot()
+    }
+
+    override suspend fun markChannelSubscribed(channelIdHex: String) {
+        var changed = false
+        for ((uuid, env) in envelopes.entries) {
+            if (env.channelIdHex == channelIdHex && env.isRelayBuffer) {
+                envelopes[uuid] = env.copy(isRelayBuffer = false)
+                changed = true
+            }
+        }
+        if (changed) emitSnapshot()
     }
 
     override suspend fun deleteByChannel(channelIdHex: String) {

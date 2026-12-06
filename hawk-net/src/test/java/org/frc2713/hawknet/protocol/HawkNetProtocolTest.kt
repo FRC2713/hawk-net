@@ -114,15 +114,40 @@ class HawkNetProtocolTest {
 
     @Test
     fun manifestAndWantRoundTrip() {
-        val uuids = (1..25).map { UUID.randomUUID().toString() }
-        val frames = FrameCodec.encode(HawkNetMessage.Manifest(uuids), transferId = 1, mtu = 247)
-        val reassembler = FrameReassembler()
-        var decoded: HawkNetMessage? = null
-        for (f in frames) decoded = reassembler.onFrame(f)
-        assertEquals(HawkNetMessage.Manifest(uuids), decoded)
+        val chSubscribed = ChannelManifest(
+            channelIdHex = "0102030405060708",
+            isSubscribed = true,
+            uuids = (1..10).map { UUID.randomUUID().toString() },
+        )
+        val chSubscribedEmpty = ChannelManifest(
+            channelIdHex = "aabbccddeeff0011",
+            isSubscribed = true,
+            uuids = emptyList(),
+        )
+        val chRelaying = ChannelManifest(
+            channelIdHex = "fedcba9876543210",
+            isSubscribed = false,
+            uuids = (1..5).map { UUID.randomUUID().toString() },
+        )
+        val manifest = HawkNetMessage.Manifest(listOf(chSubscribed, chSubscribedEmpty, chRelaying))
 
-        val doneFrames = FrameCodec.encode(HawkNetMessage.SyncDone, transferId = 2, mtu = 247)
+        for (mtu in listOf(23, 247)) {
+            val frames = FrameCodec.encode(manifest, transferId = 1, mtu = mtu)
+            val reassembler = FrameReassembler()
+            var decoded: HawkNetMessage? = null
+            for (f in frames) decoded = reassembler.onFrame(f)
+            assertEquals(manifest, decoded)
+        }
+
+        val wantUuids = (1..15).map { UUID.randomUUID().toString() }
+        val wantFrames = FrameCodec.encode(HawkNetMessage.Want(wantUuids), transferId = 2, mtu = 247)
+        val wantReassembler = FrameReassembler()
+        var decodedWant: HawkNetMessage? = null
+        for (f in wantFrames) decodedWant = wantReassembler.onFrame(f)
+        assertEquals(HawkNetMessage.Want(wantUuids), decodedWant)
+
+        val doneFrames = FrameCodec.encode(HawkNetMessage.SyncDone, transferId = 3, mtu = 247)
         assertEquals(1, doneFrames.size)
-        assertEquals(HawkNetMessage.SyncDone, reassembler.onFrame(doneFrames[0]))
+        assertEquals(HawkNetMessage.SyncDone, FrameReassembler().onFrame(doneFrames[0]))
     }
 }

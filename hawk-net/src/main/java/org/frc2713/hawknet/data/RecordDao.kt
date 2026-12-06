@@ -14,6 +14,12 @@ internal interface RecordDao {
     @Query("SELECT * FROM records WHERE channelIdHex = :channelIdHex ORDER BY receivedAtMs DESC")
     suspend fun getByChannel(channelIdHex: String): List<RecordEntity>
 
+    @Query("SELECT * FROM records")
+    suspend fun getAll(): List<RecordEntity>
+
+    @Query("SELECT * FROM records WHERE isRelayBuffer = 1 ORDER BY receivedAtMs ASC, uuid ASC")
+    suspend fun getRelayBufferOldestFirst(): List<RecordEntity>
+
     @Query("SELECT uuid FROM records ORDER BY uuid ASC")
     suspend fun getAllUuidsSorted(): List<String>
 
@@ -22,6 +28,12 @@ internal interface RecordDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(record: RecordEntity): Long
+
+    @Query("DELETE FROM records WHERE uuid IN (:uuids)")
+    suspend fun deleteByUuids(uuids: List<String>)
+
+    @Query("UPDATE records SET isRelayBuffer = 0 WHERE channelIdHex = :channelIdHex")
+    suspend fun markChannelSubscribed(channelIdHex: String)
 
     @Query("DELETE FROM records WHERE channelIdHex = :channelIdHex")
     suspend fun deleteByChannel(channelIdHex: String)

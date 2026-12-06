@@ -10,6 +10,7 @@ import org.frc2713.hawknet.data.HawkNetDatabase
 import org.frc2713.hawknet.data.PeerIdentityStore
 import org.frc2713.hawknet.data.RoomMeshLocalStore
 import org.frc2713.hawknet.engine.MeshEngine
+import org.frc2713.hawknet.engine.MeshEngineConfig
 
 /**
  * Public entry point for the HawkNet v1 encrypted BLE Mesh.
@@ -116,6 +117,7 @@ class HawkNetClient private constructor(
                 identity = identityStore.toPeerIdentity(),
                 store = localStore,
                 transport = transport,
+                config = MeshEngineConfig(relayBuffer = config.relayBuffer),
                 onLog = { line -> Log.i(TAG, line) },
             )
             return HawkNetClient(identityStore, engine)

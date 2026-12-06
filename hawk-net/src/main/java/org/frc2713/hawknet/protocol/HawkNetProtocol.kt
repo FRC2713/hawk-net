@@ -274,11 +274,106 @@ internal data class RecordEnvelope(
     }
 }
 
+internal data class ChannelManifest(
+    val channelIdHex: String,
+    val isSubscribed: Boolean,
+    val uuids: List<String>,
+) {
+    init {
+        require(channelIdHex.length == HawkNetProtocol.CHANNEL_ID_BYTES * 2) {
+            "channelIdHex must be ${HawkNetProtocol.CHANNEL_ID_BYTES * 2} hex chars"
+        }
+    }
+}
+
 internal sealed class HawkNetMessage {
-    data class Manifest(val uuids: List<String>) : HawkNetMessage()
+    data class Manifest(val channels: List<ChannelManifest>) : HawkNetMessage()
     data class Want(val uuids: List<String>) : HawkNetMessage()
     data class Record(val envelope: RecordEnvelope) : HawkNetMessage()
     data object SyncDone : HawkNetMessage()
+}
+
+internal object ManifestCodec {
+    private const val FLAG_SUBSCRIBED = 0x01
+
+    /**
+     * Binary v1 per-Channel Manifest layout (big-endian):
+     *   2B channelCount
+     *   For each channel:
+     *     8B channelId | 1B flags (bit 0 = isSubscribed) | 4B uuidCount
+     *     For each uuid:
+     *       1B uuidLen | uuidLen bytes UTF-8
+     */
+    fun encode(channels: List<ChannelManifest>): ByteArray {
+        require(channels.size <= 0xFFFF) { "Manifest channel count exceeds 65535" }
+        val out = ByteArrayOutputStream()
+        fun putShort(v: Int) {
+            out.write((v ushr 8) and 0xFF)
+            out.write(v and 0xFF)
+        }
+        fun putInt(v: Int) {
+            out.write((v ushr 24) and 0xFF)
+            out.write((v ushr 16) and 0xFF)
+            out.write((v ushr 8) and 0xFF)
+            out.write(v and 0xFF)
+        }
+
+        putShort(channels.size)
+        for (ch in channels) {
+            val idBytes = HawkNetProtocol.fromHex(ch.channelIdHex)
+            require(idBytes.size == HawkNetProtocol.CHANNEL_ID_BYTES)
+            out.write(idBytes)
+            out.write(if (ch.isSubscribed) FLAG_SUBSCRIBED else 0)
+            putInt(ch.uuids.size)
+            for (uuid in ch.uuids) {
+                val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
+                require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
+                    "Manifest UUID length invalid: ${uuidBytes.size}"
+                }
+                out.write(uuidBytes.size)
+                out.write(uuidBytes)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    fun decode(bytes: ByteArray): List<ChannelManifest> {
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        require(buf.remaining() >= 2) { "Truncated manifest header" }
+        val channelCount = buf.short.toInt() and 0xFFFF
+        val channels = ArrayList<ChannelManifest>(channelCount)
+        for (i in 0 until channelCount) {
+            require(buf.remaining() >= HawkNetProtocol.CHANNEL_ID_BYTES + 1 + 4) {
+                "Truncated manifest channel entry"
+            }
+            val idBytes = ByteArray(HawkNetProtocol.CHANNEL_ID_BYTES)
+            buf.get(idBytes)
+            val flags = buf.get().toInt() and 0xFF
+            val isSubscribed = (flags and FLAG_SUBSCRIBED) != 0
+            val uuidCount = buf.int
+            require(uuidCount >= 0) { "Negative uuidCount in manifest" }
+            val uuids = ArrayList<String>(uuidCount.coerceAtMost(1024))
+            for (j in 0 until uuidCount) {
+                require(buf.remaining() >= 1) { "Truncated manifest UUID length" }
+                val uuidLen = buf.get().toInt() and 0xFF
+                require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && buf.remaining() >= uuidLen) {
+                    "Invalid manifest UUID length: $uuidLen"
+                }
+                val uuidBytes = ByteArray(uuidLen)
+                buf.get(uuidBytes)
+                uuids.add(String(uuidBytes, Charsets.UTF_8))
+            }
+            channels.add(
+                ChannelManifest(
+                    channelIdHex = HawkNetProtocol.toHex(idBytes),
+                    isSubscribed = isSubscribed,
+                    uuids = uuids,
+                ),
+            )
+        }
+        require(!buf.hasRemaining()) { "Trailing bytes in manifest payload" }
+        return channels
+    }
 }
 
 internal object FrameCodec {
@@ -294,7 +389,7 @@ internal object FrameCodec {
         when (message) {
             is HawkNetMessage.Manifest -> {
                 frameType = HawkNetProtocol.FRAME_MANIFEST
-                bodyBytes = wrapWithCrcAndGzip(message.uuids.joinToString("\n").toByteArray(Charsets.UTF_8))
+                bodyBytes = wrapWithCrcAndGzip(ManifestCodec.encode(message.channels))
             }
             is HawkNetMessage.Want -> {
                 frameType = HawkNetProtocol.FRAME_WANT
@@ -418,9 +513,8 @@ internal class FrameReassembler {
         return when (frameType) {
             HawkNetProtocol.FRAME_SYNC_DONE -> HawkNetMessage.SyncDone
             HawkNetProtocol.FRAME_MANIFEST -> {
-                val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)
-                val uuids = if (raw.isEmpty()) emptyList() else raw.split("\n").filter { it.isNotEmpty() }
-                HawkNetMessage.Manifest(uuids)
+                val raw = FrameCodec.unwrapAndVerify(body)
+                HawkNetMessage.Manifest(ManifestCodec.decode(raw))
             }
             HawkNetProtocol.FRAME_WANT -> {
                 val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)
