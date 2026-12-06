@@ -19,6 +19,7 @@ import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetEnvelope
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRecord
+import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.protocol.ChannelInvite
 import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.HawkNetCrypto
@@ -30,6 +31,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 internal class MeshEngine(
     private val identity: PeerIdentity,
@@ -43,6 +45,7 @@ internal class MeshEngine(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val advMutex = Mutex()
     private val channelMutex = Mutex()
+    private val statsMutex = Mutex()
     private val relayBuffer = RelayBufferManager(store, config.relayBuffer)
 
     private val _isRunning = MutableStateFlow(false)
@@ -53,6 +56,9 @@ internal class MeshEngine(
 
     private val _peers = MutableStateFlow<List<HawkNetPeer>>(emptyList())
     val peers: StateFlow<List<HawkNetPeer>> = _peers.asStateFlow()
+
+    private val _stats = MutableStateFlow(HawkNetStats())
+    val stats: StateFlow<HawkNetStats> = _stats.asStateFlow()
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
@@ -76,9 +82,18 @@ internal class MeshEngine(
         var lastSyncAttemptMs: Long = 0L,
         var lastSyncedRemoteDigestHex: String? = null,
         var isSyncing: Boolean = false,
+        @Volatile var remoteSubscribedChannelIds: Set<String> = emptySet(),
     )
 
     private val trackedPeers = ConcurrentHashMap<String, TrackedPeer>()
+    private val remoteSubscribedByAddress = ConcurrentHashMap<String, Set<String>>()
+    @Volatile
+    private var cachedSubscribedRecordCount: Int = 0
+    @Volatile
+    private var cachedRelayBufferRecordCount: Int = 0
+    @Volatile
+    private var cachedRelayBufferBytes: Long = 0L
+    private val recordsRelayedForOthers = AtomicLong(0L)
     private var schedulerJob: Job? = null
     private var digestRefreshJob: Job? = null
     private var lastAdvertisedDigestHex: String? = null
@@ -97,6 +112,7 @@ internal class MeshEngine(
             }
             publishJoinedChannels()
         }
+        refreshStorageStats()
     }
 
     private suspend fun ensureChannelsLoaded() {
@@ -115,6 +131,14 @@ internal class MeshEngine(
                     getLocalManifest = { buildLocalManifest() },
                     computeWantedUuids = { remote -> computeWantedUuids(remote) },
                     getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
+                    onRemoteManifest = { remote ->
+                        recordRemoteManifest(
+                            peerIdHex = null,
+                            remoteAddress = connection.remoteAddress,
+                            remoteManifest = remote,
+                        )
+                    },
+                    onRecordSent = { env -> handleRecordSent(env) },
                     onRecordReceived = { envelope -> handleReceivedRecord(envelope) },
                     log = { appendLog(it) },
                 )
@@ -150,7 +174,9 @@ internal class MeshEngine(
         lastAdvertisedDigestHex = null
         transport.stop()
         trackedPeers.clear()
+        remoteSubscribedByAddress.clear()
         _peers.value = emptyList()
+        publishStats()
         appendLog("Mesh stopped")
     }
 
@@ -195,6 +221,7 @@ internal class MeshEngine(
             appendLog("Joined channel ${channelIdHex.take(8)}${effectiveName?.let { " ($it)" } ?: ""}")
             created
         }
+        refreshStorageStats()
         if (_isRunning.value) {
             onLocalRecordsChanged()
         }
@@ -227,6 +254,7 @@ internal class MeshEngine(
                 appendLog("Left channel ${channelIdHex.take(8)}")
             }
         }
+        refreshStorageStats()
     }
 
     suspend fun publish(
@@ -253,6 +281,7 @@ internal class MeshEngine(
             plaintext = plaintext,
         )
         store.insertIgnore(envelope.toStored(receivedAtMs = now))
+        refreshStorageStats()
         onLocalRecordsChanged()
 
         return HawkNetRecord(
@@ -303,6 +332,7 @@ internal class MeshEngine(
 
     suspend fun clearLocalRecords(channelIdHex: String) {
         store.deleteByChannel(channelIdHex)
+        refreshStorageStats()
         onLocalRecordsChanged()
     }
 
@@ -393,7 +423,11 @@ internal class MeshEngine(
         }
 
         if (inserted) {
+            refreshStorageStats()
             scheduleDigestRefresh()
+        } else if (memberEntry == null) {
+            // Foreign store attempts can prune expired Relay Buffer entries even if the incoming envelope was rejected.
+            refreshStorageStats()
         }
         return inserted
     }
@@ -466,6 +500,7 @@ internal class MeshEngine(
                 lastAdvertisedDigestHex = hex
             }
         }
+        refreshStorageStats()
     }
 
     private fun handleAdvertisement(address: String, rssi: Int, serviceData: ByteArray) {
@@ -484,6 +519,7 @@ internal class MeshEngine(
                 rssi = rssi,
                 digestHex = digestHex,
                 lastSeenMs = now,
+                remoteSubscribedChannelIds = remoteSubscribedByAddress[address].orEmpty(),
             )
             appendLog("Discovered peer $peerIdHex (digest=${digestHex.take(8)}, rssi=$rssi)")
             publishPeerList()
@@ -516,7 +552,11 @@ internal class MeshEngine(
                 val removed = trackedPeers.entries.removeIf {
                     it.value.lastSeenMs < staleCutoff && !it.value.isSyncing
                 }
-                if (removed) publishPeerList()
+                if (removed) {
+                    val activeAddresses = trackedPeers.values.map { it.address }.toSet()
+                    remoteSubscribedByAddress.keys.removeIf { it !in activeAddresses }
+                    publishPeerList()
+                }
 
                 if (activeSyncPeerId != null) continue
 
@@ -548,6 +588,14 @@ internal class MeshEngine(
                                 getLocalManifest = { buildLocalManifest() },
                                 computeWantedUuids = { remote -> computeWantedUuids(remote) },
                                 getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
+                                onRemoteManifest = { remote ->
+                                    recordRemoteManifest(
+                                        peerIdHex = candidate.peerIdHex,
+                                        remoteAddress = candidate.address,
+                                        remoteManifest = remote,
+                                    )
+                                },
+                                onRecordSent = { env -> handleRecordSent(env) },
                                 onRecordReceived = { env -> handleReceivedRecord(env) },
                                 timeoutMs = config.sessionTimeoutMs,
                                 clock = clock,
@@ -585,6 +633,65 @@ internal class MeshEngine(
                 )
             }
         _peers.value = list
+        publishStats()
+    }
+
+    private fun handleRecordSent(envelope: StoredEnvelope) {
+        if (envelope.isRelayBuffer || !channelsById.containsKey(envelope.channelIdHex)) {
+            recordsRelayedForOthers.incrementAndGet()
+            publishStats()
+        }
+    }
+
+    private fun recordRemoteManifest(
+        peerIdHex: String?,
+        remoteAddress: String,
+        remoteManifest: List<ChannelManifest>,
+    ) {
+        val remoteSubs = remoteManifest
+            .asSequence()
+            .filter { it.isSubscribed }
+            .map { it.channelIdHex }
+            .toSet()
+        remoteSubscribedByAddress[remoteAddress] = remoteSubs
+        val peer = if (peerIdHex != null) {
+            trackedPeers[peerIdHex]
+        } else {
+            trackedPeers.values.firstOrNull { it.address == remoteAddress }
+        }
+        if (peer != null) {
+            peer.remoteSubscribedChannelIds = remoteSubs
+        }
+        publishStats()
+    }
+
+    private suspend fun refreshStorageStats() {
+        statsMutex.withLock {
+            val subscribedIds = channelsById.keys.toSet()
+            val allEnvelopes = store.getAllEnvelopes()
+            val subscribedCount = allEnvelopes.count { !it.isRelayBuffer && it.channelIdHex in subscribedIds }
+            val relaySnapshot = relayBuffer.snapshot()
+            cachedSubscribedRecordCount = subscribedCount
+            cachedRelayBufferRecordCount = relaySnapshot.recordCount
+            cachedRelayBufferBytes = relaySnapshot.totalBytes
+            publishStats()
+        }
+    }
+
+    private fun publishStats() {
+        val localSubscribedIds = channelsById.keys.toSet()
+        val tracked = trackedPeers.values.toList()
+        val sameChannelPeers = tracked.count { peer ->
+            peer.remoteSubscribedChannelIds.any { it in localSubscribedIds }
+        }
+        _stats.value = HawkNetStats(
+            nearbyPeersTotal = tracked.size,
+            nearbySameChannelPeers = sameChannelPeers,
+            subscribedRecordCount = cachedSubscribedRecordCount,
+            relayBufferRecordCount = cachedRelayBufferRecordCount,
+            relayBufferBytes = cachedRelayBufferBytes,
+            recordsRelayedForOthers = recordsRelayedForOthers.get(),
+        )
     }
 
     private fun appendLog(message: String) {
