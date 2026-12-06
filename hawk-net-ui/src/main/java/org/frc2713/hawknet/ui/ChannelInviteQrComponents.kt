@@ -214,7 +214,7 @@ fun ChannelInviteJoinDialog(
 ) {
     var uriText by remember(initialUri) { mutableStateOf(initialUri) }
     var showBuiltInScanner by remember { mutableStateOf(false) }
-    val validation = remember(uriText) { ChannelInviteValidator.validate(uriText) }
+    val validation = remember(uriText) { ChannelInviteValidationResult.of(uriText) }
     val isValid = validation is ChannelInviteValidationResult.Valid
 
     if (showBuiltInScanner) {

@@ -184,6 +184,49 @@ class HawkNetUplinkBridgeTest {
         assertEquals(2, requests.size)
     }
 
+    @Test
+    fun uploadPassPersistsDedupStateInOneBatchedWrite() = runBlocking {
+        val http = object : BridgeHttpClient {
+            override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse =
+                BridgeHttpResponse(statusCode = 200, body = ByteArray(0))
+        }
+        val singleWrites = java.util.concurrent.atomic.AtomicInteger()
+        val batchWrites = CopyOnWriteArrayList<Collection<String>>()
+        val store = object : UploadedRecordStore {
+            val delegate = InMemoryUploadedRecordStore()
+            override suspend fun isUploaded(endpointKey: String, uuid: String) = delegate.isUploaded(endpointKey, uuid)
+            override suspend fun markUploaded(endpointKey: String, uuid: String) {
+                singleWrites.incrementAndGet()
+                delegate.markUploaded(endpointKey, uuid)
+            }
+            override suspend fun markUploaded(endpointKey: String, uuids: Collection<String>) {
+                batchWrites += uuids.toList()
+                delegate.markUploaded(endpointKey, uuids)
+            }
+            override suspend fun clear(endpointKey: String?) = delegate.clear(endpointKey)
+        }
+        val bridge = HawkNetUplinkBridge(httpClient = http, uploadedStore = store)
+        val config = UplinkConfig(endpointUrl = "https://example.org/records")
+        val records = (1..25).map { i ->
+            HawkNetRecord(
+                uuid = "batch-$i",
+                channelIdHex = "0123456789abcdef",
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"i":$i}""",
+                originPeerId = "aabbccdd",
+                hopCount = 0,
+                createdAtMs = i.toLong(),
+                receivedAtMs = i.toLong(),
+            )
+        }
+
+        assertEquals(25, bridge.uploadRecords(records, config).uploadedCount)
+        assertEquals(0, singleWrites.get())
+        assertEquals(1, batchWrites.size)
+        assertEquals(25, batchWrites.single().size)
+        assertEquals(25, bridge.uploadRecords(records, config).skippedDuplicateCount)
+    }
+
     private suspend fun awaitUntil(timeoutMs: Long = 3_000L, condition: suspend () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {

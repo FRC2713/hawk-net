@@ -303,10 +303,11 @@ Everything under `ble`, `data`, `engine`, and `protocol` is `internal`.
 | --- | --- |
 | `HawkNetStatusBadge` | Compact status pill showing stopped, scanning, active, or syncing state and Peer count. |
 | `HawkNetInspectorSheet` / `HawkNetInspectorContent` | Material 3 bottom sheet and embeddable body for live `HawkNetStats`, Relay Buffer usage, subscribed Channels, and nearby Peers. |
+| `HawkNetPeerRow` / `HawkNetMetricTile` | Building blocks the inspector uses, for host screens that lay out their own Peer list or telemetry. |
 | `ChannelInviteQrDialog` / `ChannelInviteQrCard` / `ChannelInviteQrCode` | Vector QR code generator and shareable URI card for `hawknet://v1/channel?...` Channel Invites. |
 | `ChannelInviteJoinDialog` | Validated paste/scan dialog for joining a Channel Invite URI (opens the built-in CameraX QR scanner by default). |
 | `ChannelInviteQrScannerDialog` | Standalone live CameraX QR scanner dialog that requests `CAMERA` permission and decodes `hawknet://v1/channel?...` invites. |
-| `ChannelInviteQrCodec` / `ChannelInviteValidator` | Pure-JVM ZXing QR encoder/decoder (`encode`, `decodeLuminance`, `decodeArgb`) and URI validator. |
+| `ChannelInviteQrCodec` / `ChannelInviteValidationResult` | Pure-JVM ZXing QR encoder/decoder (`encode`, `decodeLuminance`, `decodeArgb`); `ChannelInviteValidationResult.of(uri)` validates an invite URI. |
 
 ### `:hawk-net-bridge` (`org.frc2713.hawknet.bridge`)
 

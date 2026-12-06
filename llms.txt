@@ -164,6 +164,8 @@ fun MeshControls(client: HawkNetClient) {
 
 `ChannelInviteJoinDialog` includes a built-in CameraX QR scanner (`ChannelInviteQrScannerDialog`) when tapping **Scan QR Code** (and requests `CAMERA` permission automatically). For custom camera pipelines, pass `onScanQrClick` and decode Y-plane frames with `ChannelInviteQrCodec.decodeLuminance(yBytes, width, height)`, or pass the padded plane as-is with `decodeLuminance(yBytes, width, height, rowStride)` so you don't have to repack each row.
 
+To check a pasted invite yourself, call `ChannelInviteValidationResult.of(uri)` (or `HawkNetChannelInvite.parseMetadata(uri)` from core). Screens that lay out their own Peer list or telemetry can reuse `HawkNetPeerRow(peer)` and `HawkNetMetricTile(label, value, subtitle = ...)`.
+
 ## 4. Opt-in screen-off relaying (`HawkNetService`)
 
 Foreground-only apps do not need this. To keep syncing while the screen is off (e.g., mentor pocket relay), declare the service and permissions in `AndroidManifest.xml`:

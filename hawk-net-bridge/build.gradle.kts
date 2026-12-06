@@ -1,60 +1,18 @@
 plugins {
-    id("com.android.library")
-    id("org.jetbrains.kotlin.android")
-    id("maven-publish")
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
+    `maven-publish`
 }
 
+// compileSdk, minSdk, JVM target and publishing are shared from the root build.gradle.kts.
 android {
     namespace = "org.frc2713.hawknet.bridge"
-    compileSdk = 35
-
-    defaultConfig {
-        minSdk = 31
-        consumerProguardFiles("consumer-rules.pro")
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
-    publishing {
-        singleVariant("release") {
-            withSourcesJar()
-        }
-    }
 }
 
 dependencies {
     api(project(":hawk-net"))
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    implementation(libs.kotlinx.coroutines.android)
 
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
-}
-
-val publishGroup = providers.gradleProperty("group").orNull?.takeIf { it.isNotBlank() }
-    ?: "com.github.FRC2713.hawk-net"
-val publishVersion = providers.gradleProperty("version").orNull
-    ?.takeIf { it != "unspecified" && it.isNotBlank() }
-    ?: "1.0.0-alpha.1"
-
-group = publishGroup
-version = publishVersion
-
-afterEvaluate {
-    publishing {
-        publications {
-            create<MavenPublication>("release") {
-                from(components["release"])
-                groupId = publishGroup
-                artifactId = "hawk-net-bridge"
-                version = publishVersion
-            }
-        }
-    }
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

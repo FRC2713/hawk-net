@@ -263,9 +263,7 @@ internal class AndroidBleTransport(
         serviceData: ByteArray,
         radioMode: HawkNetRadioMode,
     ) {
-        if (isLegacyAdvertising) {
-            stopLegacyAdvertising()
-        }
+        stopLegacyAdvertising()
         startLegacyAdvertisingNow(adv, serviceData, radioMode)
     }
 

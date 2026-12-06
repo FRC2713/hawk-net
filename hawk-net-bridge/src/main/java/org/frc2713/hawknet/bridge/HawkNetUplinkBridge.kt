@@ -2,10 +2,12 @@ package org.frc2713.hawknet.bridge
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetEnvelope
@@ -89,30 +91,36 @@ class HawkNetUplinkBridge(
         uuidOf: (T) -> String,
         encodeBody: (T) -> String,
     ): UplinkResult = uploadMutex.withLock {
-        var uploaded = 0
         var skipped = 0
         var failed = 0
+        val uploadedUuids = ArrayList<String>()
+        val headers = buildJsonHeaders(config.headers)
 
-        for (item in items) {
-            val uuid = uuidOf(item)
-            if (uploadedStore.isUploaded(endpointKey, uuid)) {
-                skipped++
-                continue
+        try {
+            for (item in items) {
+                val uuid = uuidOf(item)
+                if (uploadedStore.isUploaded(endpointKey, uuid)) {
+                    skipped++
+                    continue
+                }
+                val request = BridgeHttpRequest(
+                    url = config.endpointUrl,
+                    method = "POST",
+                    headers = headers,
+                    body = encodeBody(item).toByteArray(Charsets.UTF_8),
+                )
+                val ok = runCatching { httpClient.execute(request).isSuccessful }.getOrDefault(false)
+                if (ok) {
+                    uploadedUuids.add(uuid)
+                } else {
+                    failed++
+                }
             }
-            val request = BridgeHttpRequest(
-                url = config.endpointUrl,
-                method = "POST",
-                headers = buildJsonHeaders(config.headers),
-                body = encodeBody(item).toByteArray(Charsets.UTF_8),
-            )
-            val ok = runCatching { httpClient.execute(request).isSuccessful }.getOrDefault(false)
-            if (ok) {
-                uploadedStore.markUploaded(endpointKey, uuid)
-                uploaded++
-            } else {
-                failed++
-            }
+        } finally {
+            // One durable write per upload pass, even if the pass is cancelled part-way through.
+            withContext(NonCancellable) { uploadedStore.markUploaded(endpointKey, uploadedUuids) }
         }
+        val uploaded = uploadedUuids.size
 
         UplinkResult(
             uploadedCount = uploaded,

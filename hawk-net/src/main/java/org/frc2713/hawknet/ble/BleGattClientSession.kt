@@ -12,9 +12,6 @@ import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.frc2713.hawknet.engine.MeshConnection
 import org.frc2713.hawknet.protocol.HawkNetProtocol
@@ -33,9 +30,7 @@ internal class BleGattClientSession(
     private val servicesDeferred = CompletableDeferred<Boolean>()
     private val descriptorWriteDeferred = CompletableDeferred<Boolean>()
 
-    private val writeMutex = Mutex()
-    @Volatile
-    private var writeWaiter: CompletableDeferred<Int>? = null
+    private val sender = GattFrameSender("Client write to $peerIdHex")
 
     private val inbound = Channel<ByteArray>(INBOUND_FRAME_CAPACITY)
 
@@ -119,10 +114,8 @@ internal class BleGattClientSession(
         override suspend fun sendFrame(frame: ByteArray) {
             val g = gatt ?: error("GATT closed")
             val rx = rxChar ?: error("RX char missing")
-            writeMutex.withLock {
-                val waiter = CompletableDeferred<Int>()
-                writeWaiter = waiter
-                val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            sender.send {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     g.writeCharacteristic(rx, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothGatt.GATT_SUCCESS
                 } else {
                     @Suppress("DEPRECATION")
@@ -131,14 +124,6 @@ internal class BleGattClientSession(
                     rx.value = frame
                     @Suppress("DEPRECATION")
                     g.writeCharacteristic(rx)
-                }
-                if (!started) {
-                    writeWaiter = null
-                    error("writeCharacteristic failed to start")
-                }
-                val status = withTimeout(5_000L) { waiter.await() }
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    error("writeCharacteristic status=$status")
                 }
             }
         }
@@ -150,8 +135,7 @@ internal class BleGattClientSession(
 
     private fun closeGatt() {
         inbound.close()
-        writeWaiter?.cancel()
-        writeWaiter = null
+        sender.cancel()
         try {
             gatt?.disconnect()
             gatt?.close()
@@ -175,7 +159,7 @@ internal class BleGattClientSession(
                 connectedDeferred.complete(true)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 if (!connectedDeferred.isCompleted) connectedDeferred.complete(false)
-                writeWaiter?.complete(status)
+                sender.onComplete(status)
                 inbound.close()
             }
         }
@@ -197,8 +181,7 @@ internal class BleGattClientSession(
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            writeWaiter?.complete(status)
-            writeWaiter = null
+            sender.onComplete(status)
         }
 
         override fun onCharacteristicChanged(

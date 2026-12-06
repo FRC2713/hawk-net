@@ -2,7 +2,6 @@ package org.frc2713.scouting.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +36,8 @@ import androidx.compose.ui.unit.sp
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.HawkNetStats
+import org.frc2713.hawknet.ui.HawkNetMetricTile
+import org.frc2713.hawknet.ui.HawkNetPeerRow
 import org.frc2713.hawknet.ui.HawkNetStatusBadge
 import org.frc2713.hawknet.ui.HawkNetUiFormatter
 import org.frc2713.scouting.data.SampleRecordFactory
@@ -175,24 +176,28 @@ fun MeshPocScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        TelemetryStatItem(
+                        HawkNetMetricTile(
                             label = "Nearby Peers",
-                            value = "${stats.nearbyPeersTotal} (${stats.nearbySameChannelPeers} shared)",
+                            value = "${stats.nearbyPeersTotal}",
+                            subtitle = "${stats.nearbySameChannelPeers} same-Channel",
                             modifier = Modifier.weight(1f),
                         )
-                        TelemetryStatItem(
+                        HawkNetMetricTile(
                             label = "Subscribed",
-                            value = "${stats.subscribedRecordCount} rec",
+                            value = "${stats.subscribedRecordCount}",
+                            subtitle = "Records",
                             modifier = Modifier.weight(1f),
                         )
-                        TelemetryStatItem(
+                        HawkNetMetricTile(
                             label = "Relay Buffer",
-                            value = "${stats.relayBufferRecordCount} (${HawkNetUiFormatter.formatBytes(stats.relayBufferBytes)})",
+                            value = HawkNetUiFormatter.formatBytes(stats.relayBufferBytes),
+                            subtitle = "${stats.relayBufferRecordCount} foreign rec",
                             modifier = Modifier.weight(1f),
                         )
-                        TelemetryStatItem(
+                        HawkNetMetricTile(
                             label = "Relayed",
                             value = "${stats.recordsRelayedForOthers}",
+                            subtitle = "for others",
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -218,45 +223,8 @@ fun MeshPocScreen(
                             fontSize = 13.sp,
                         )
                     } else {
-                        peers.forEach { peer ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "${peer.peerIdHex}  (${peer.rssi} dBm)",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        text = "Digest: ${peer.digestHex}  |  Role: ${if (peer.weInitiate) "Initiator" else "Server"}",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        color = Color(0xFFA0A0AC),
-                                    )
-                                }
-                                val (badgeText, badgeColor) = when {
-                                    peer.isSyncing -> "Syncing" to Color(0xFFF39C12)
-                                    peer.isInSync -> "In Sync" to Color(0xFF2ECC71)
-                                    else -> "Needs Sync" to Color(0xFFBA0C2F)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .background(badgeColor, RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
-                                    Text(
-                                        text = badgeText,
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            peers.forEach { peer -> HawkNetPeerRow(peer = peer) }
                         }
                     }
                 }
@@ -367,31 +335,5 @@ fun MeshPocScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TelemetryStatItem(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .background(Color(0xFF25252B), RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = Color(0xFFA0A0AC),
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp,
-        )
     }
 }

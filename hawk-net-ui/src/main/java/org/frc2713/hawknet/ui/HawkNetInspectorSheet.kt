@@ -2,10 +2,8 @@ package org.frc2713.hawknet.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,10 +32,6 @@ import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayBufferConfig
-
-private val PeerSyncingColor = Color(0xFFF39C12)
-private val PeerInSyncColor = Color(0xFF2ECC71)
-private val PeerNeedsSyncColor = Color(0xFFBA0C2F)
 
 /**
  * Drop-in Material 3 bottom sheet inspecting live [HawkNetStats] telemetry, subscribed Channels,
@@ -139,13 +132,13 @@ fun HawkNetInspectorContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            InspectorMetricTile(
+            HawkNetMetricTile(
                 label = "Nearby Peers",
                 value = "${stats.nearbyPeersTotal}",
                 subtitle = "${stats.nearbySameChannelPeers} same-Channel",
                 modifier = Modifier.weight(1f),
             )
-            InspectorMetricTile(
+            HawkNetMetricTile(
                 label = "Subscribed Records",
                 value = "${stats.subscribedRecordCount}",
                 subtitle = "${channels.size} Channel${if (channels.size == 1) "" else "s"}",
@@ -156,13 +149,13 @@ fun HawkNetInspectorContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            InspectorMetricTile(
+            HawkNetMetricTile(
                 label = "Relay Buffer",
                 value = HawkNetUiFormatter.formatBytes(stats.relayBufferBytes),
                 subtitle = "${stats.relayBufferRecordCount} foreign rec",
                 modifier = Modifier.weight(1f),
             )
-            InspectorMetricTile(
+            HawkNetMetricTile(
                 label = "Relayed for Others",
                 value = "${stats.recordsRelayedForOthers}",
                 subtitle = "Opaque Records",
@@ -173,13 +166,13 @@ fun HawkNetInspectorContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            InspectorMetricTile(
+            HawkNetMetricTile(
                 label = "Radio Mode",
                 value = HawkNetUiFormatter.radioModeLabel(stats.radioMode),
                 subtitle = HawkNetUiFormatter.radioModeDetail(stats.radioMode),
                 modifier = Modifier.weight(1f),
             )
-            InspectorMetricTile(
+            HawkNetMetricTile(
                 label = "Relay Role",
                 value = HawkNetUiFormatter.relayWillingnessLabel(stats.localRelayWillingness),
                 subtitle = HawkNetUiFormatter.relayWillingnessDetail(stats.localRelayWillingness),
@@ -294,106 +287,8 @@ fun HawkNetInspectorContent(
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                peers.forEach { peer ->
-                    val statusColor = when {
-                        peer.isSyncing -> PeerSyncingColor
-                        peer.isInSync -> PeerInSyncColor
-                        else -> PeerNeedsSyncColor
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                RoundedCornerShape(10.dp),
-                            )
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "${peer.peerIdHex}  (${peer.rssi} dBm)",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                )
-                                HawkNetUiFormatter.relayWillingnessBadge(peer.relayWillingness)?.let { badge ->
-                                    Box(
-                                        modifier = Modifier
-                                            .background(Color(badge.colorArgb), RoundedCornerShape(4.dp))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            text = badge.label,
-                                            color = Color.White,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = "Digest: ${peer.digestHex}  ·  ${if (peer.weInitiate) "Initiator" else "Server"}",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .background(statusColor, RoundedCornerShape(6.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = HawkNetUiFormatter.peerStatusLabel(peer),
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
+                peers.forEach { peer -> HawkNetPeerRow(peer = peer) }
             }
         }
-    }
-}
-
-@Composable
-private fun InspectorMetricTile(
-    label: String,
-    value: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .background(
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                RoundedCornerShape(10.dp),
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 18.sp,
-        )
-        Text(
-            text = subtitle,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

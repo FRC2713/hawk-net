@@ -70,10 +70,19 @@ data class DownlinkResult(
  */
 class HawkNetDownlinkBridge(
     private val httpClient: BridgeHttpClient = UrlConnectionBridgeHttpClient(),
+    /** Most recent content fingerprints remembered per endpoint for [DownlinkConfig.deduplicateUnchanged]. */
+    private val maxFingerprintsPerEndpoint: Int = DEFAULT_MAX_FINGERPRINTS_PER_ENDPOINT,
 ) {
+    init {
+        require(maxFingerprintsPerEndpoint > 0) { "maxFingerprintsPerEndpoint must be > 0" }
+    }
+
     private val pullMutex = Mutex()
     private val etagByUrl = ConcurrentHashMap<String, String>()
-    private val publishedFingerprintsByUrl = ConcurrentHashMap<String, MutableSet<String>>()
+
+    // Only touched under pullMutex. Access-ordered LRU so long-running bridges stay bounded while the
+    // fingerprints of still-current items (re-seen every poll) are kept.
+    private val publishedFingerprintsByUrl = HashMap<String, LinkedHashMap<String, Unit>>()
 
     suspend fun pullOnce(
         channel: HawkNetChannel,
@@ -145,20 +154,24 @@ class HawkNetDownlinkBridge(
         }
 
         val records = parser(response.bodyAsString())
-        val seenFingerprints = publishedFingerprintsByUrl.computeIfAbsent(config.endpointUrl) {
-            ConcurrentHashMap.newKeySet()
+        val seenFingerprints = publishedFingerprintsByUrl.getOrPut(config.endpointUrl) {
+            object : LinkedHashMap<String, Unit>(64, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?): Boolean =
+                    size > maxFingerprintsPerEndpoint
+            }
         }
 
         var publishedCount = 0
         var skippedCount = 0
         for (item in records) {
             val fingerprint = contentFingerprint(item.recordType, item.jsonPayload)
-            if (config.deduplicateUnchanged && fingerprint in seenFingerprints) {
+            // get() (not containsKey) refreshes the entry's LRU position.
+            if (config.deduplicateUnchanged && seenFingerprints[fingerprint] != null) {
                 skippedCount++
                 continue
             }
             publish(item.recordType, item.jsonPayload, item.uuid)
-            seenFingerprints.add(fingerprint)
+            seenFingerprints[fingerprint] = Unit
             publishedCount++
         }
 
@@ -207,10 +220,20 @@ class HawkNetDownlinkBridge(
         md.update(recordType.toByteArray(Charsets.UTF_8))
         md.update('\n'.code.toByte())
         md.update(jsonPayload.toByteArray(Charsets.UTF_8))
-        return md.digest().joinToString("") { "%02x".format(it) }
+        val digest = md.digest()
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = HEX_DIGITS[v ushr 4]
+            out[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
+        }
+        return String(out)
     }
 
     companion object {
+        const val DEFAULT_MAX_FINGERPRINTS_PER_ENDPOINT = 4_096
+        private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+
         fun defaultParser(recordType: String): (String) -> List<DownlinkRecord> = { body ->
             val trimmed = body.trim()
             if (trimmed.isEmpty()) {

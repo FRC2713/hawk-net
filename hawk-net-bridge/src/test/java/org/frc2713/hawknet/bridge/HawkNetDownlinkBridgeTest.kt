@@ -149,4 +149,30 @@ class HawkNetDownlinkBridgeTest {
         assertEquals(0, errResult.publishedCount)
         assertEquals(2, published.size)
     }
+
+    @Test
+    fun dedupFingerprintsAreBoundedPerEndpointWithLruEviction() = runBlocking {
+        var body = ""
+        val http = object : BridgeHttpClient {
+            override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse =
+                BridgeHttpResponse(statusCode = 200, body = body.toByteArray())
+        }
+        val bridge = HawkNetDownlinkBridge(httpClient = http, maxFingerprintsPerEndpoint = 2)
+        val published = mutableListOf<String>()
+        val sink: suspend (String, String, String) -> Unit = { _, payload, _ -> published += payload }
+        val config = DownlinkConfig(endpointUrl = "https://example.org/assignments")
+
+        suspend fun pull(payload: String): DownlinkResult {
+            body = payload
+            return bridge.pullOnce(config = config, publish = sink)
+        }
+
+        assertEquals(1, pull("""{"v":"a"}""").publishedCount)
+        assertEquals(1, pull("""{"v":"b"}""").publishedCount)
+        assertEquals(1, pull("""{"v":"a"}""").skippedCount) // refreshes "a"
+        assertEquals(1, pull("""{"v":"c"}""").publishedCount) // evicts least-recent "b"
+        assertEquals(1, pull("""{"v":"a"}""").skippedCount)
+        assertEquals(1, pull("""{"v":"b"}""").publishedCount) // forgotten -> republished
+        assertEquals(listOf("""{"v":"a"}""", """{"v":"b"}""", """{"v":"c"}""", """{"v":"b"}"""), published)
+    }
 }
