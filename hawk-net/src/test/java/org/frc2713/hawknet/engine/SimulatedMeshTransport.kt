@@ -1,0 +1,175 @@
+package org.frc2713.hawknet.engine
+
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import org.frc2713.hawknet.protocol.HawkNetProtocol
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+internal class SimulatedMeshBus(
+    private val defaultRssi: Int = -55,
+    private val defaultMtu: Int = HawkNetProtocol.REQUESTED_MTU,
+) {
+    private val peersByAddress = ConcurrentHashMap<String, SimulatedMeshTransport>()
+    private val links = ConcurrentHashMap<Pair<String, String>, Int>()
+    private var explicitTopology = false
+
+    fun registerPeer(peerIdHex: String, address: String = "SIM:$peerIdHex"): SimulatedMeshTransport {
+        val transport = SimulatedMeshTransport(this, address)
+        peersByAddress[address] = transport
+        return transport
+    }
+
+    fun setLink(addressA: String, addressB: String, rssi: Int = defaultRssi) {
+        explicitTopology = true
+        links[addressA to addressB] = rssi
+        links[addressB to addressA] = rssi
+    }
+
+    internal fun onPeerStarted(peer: SimulatedMeshTransport) {
+        // Deliver existing advertisements from reachable peers to the newly started peer.
+        for (other in peersByAddress.values) {
+            if (other.address == peer.address) continue
+            val ad = other.lastAdvertisedServiceData ?: continue
+            val rssi = rssiBetween(other.address, peer.address) ?: continue
+            peer.deliverAdvertisement(other.address, rssi, ad.copyOf())
+        }
+    }
+
+    internal fun broadcastAdvertisement(sender: SimulatedMeshTransport, serviceData: ByteArray) {
+        for (other in peersByAddress.values) {
+            if (other.address == sender.address) continue
+            val rssi = rssiBetween(sender.address, other.address) ?: continue
+            other.deliverAdvertisement(sender.address, rssi, serviceData.copyOf())
+        }
+    }
+
+    internal fun openConnection(client: SimulatedMeshTransport, targetAddress: String): MeshConnection? {
+        val server = peersByAddress[targetAddress] ?: return null
+        if (!server.isStarted) return null
+        if (rssiBetween(client.address, server.address) == null) return null
+
+        val clientToServer = Channel<ByteArray>(Channel.UNLIMITED)
+        val serverToClient = Channel<ByteArray>(Channel.UNLIMITED)
+        val mtu = minOf(client.maxMtu, server.maxMtu, defaultMtu)
+
+        val clientConn = SimulatedMeshConnection(
+            remoteAddress = server.address,
+            mtu = mtu,
+            outbound = clientToServer,
+            inbound = serverToClient,
+        )
+        val serverConn = SimulatedMeshConnection(
+            remoteAddress = client.address,
+            mtu = mtu,
+            outbound = serverToClient,
+            inbound = clientToServer,
+        )
+        server.deliverIncomingConnection(serverConn)
+        return clientConn
+    }
+
+    private fun rssiBetween(a: String, b: String): Int? {
+        if (!explicitTopology) return defaultRssi
+        return links[a to b]
+    }
+}
+
+internal class SimulatedMeshTransport(
+    private val bus: SimulatedMeshBus,
+    val address: String,
+    var maxMtu: Int = HawkNetProtocol.REQUESTED_MTU,
+) : MeshTransport {
+    @Volatile
+    var lastAdvertisedServiceData: ByteArray? = null
+        private set
+
+    @Volatile
+    var isStarted: Boolean = false
+        private set
+
+    private val initiatedCount = AtomicInteger(0)
+    val initiatedSessions: Int
+        get() = initiatedCount.get()
+
+    val initiatedPeerIds: List<String>
+        get() = _initiatedPeerIds.toList()
+    private val _initiatedPeerIds = CopyOnWriteArrayList<String>()
+
+    @Volatile
+    private var callbacks: MeshTransportCallbacks? = null
+
+    override fun start(callbacks: MeshTransportCallbacks): Boolean {
+        this.callbacks = callbacks
+        this.isStarted = true
+        bus.onPeerStarted(this)
+        return true
+    }
+
+    override fun stop() {
+        this.isStarted = false
+        this.callbacks = null
+        this.lastAdvertisedServiceData = null
+    }
+
+    override suspend fun updateAdvertisement(serviceData: ByteArray) {
+        val copy = serviceData.copyOf()
+        lastAdvertisedServiceData = copy
+        if (isStarted) {
+            bus.broadcastAdvertisement(this, copy)
+        }
+    }
+
+    override suspend fun openSession(peerAddress: String, peerIdHex: String): MeshConnection? {
+        if (!isStarted) return null
+        initiatedCount.incrementAndGet()
+        _initiatedPeerIds.add(peerIdHex)
+        return bus.openConnection(this, peerAddress)
+    }
+
+    internal fun deliverAdvertisement(fromAddress: String, rssi: Int, serviceData: ByteArray) {
+        if (!isStarted) return
+        callbacks?.onAdvertisementReceived(fromAddress, rssi, serviceData)
+    }
+
+    internal fun deliverIncomingConnection(connection: MeshConnection) {
+        if (!isStarted) {
+            connection.close()
+            return
+        }
+        callbacks?.onIncomingConnection(connection)
+    }
+}
+
+private class SimulatedMeshConnection(
+    override val remoteAddress: String,
+    override val mtu: Int,
+    private val outbound: Channel<ByteArray>,
+    private val inbound: Channel<ByteArray>,
+) : MeshConnection {
+    override val incomingFrames: ReceiveChannel<ByteArray> = inbound
+
+    override suspend fun sendFrame(frame: ByteArray) {
+        outbound.send(frame.copyOf())
+    }
+
+    override fun close() {
+        outbound.close()
+        inbound.close()
+    }
+}
+
+internal suspend fun awaitUntil(
+    timeoutMs: Long = 3_000L,
+    pollIntervalMs: Long = 10L,
+    condition: suspend () -> Boolean,
+) {
+    withTimeout(timeoutMs) {
+        while (!condition()) {
+            delay(pollIntervalMs)
+        }
+    }
+}

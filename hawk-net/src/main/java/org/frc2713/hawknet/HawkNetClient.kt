@@ -3,14 +3,14 @@ package org.frc2713.hawknet
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import org.frc2713.hawknet.ble.HawkNetManager
+import org.frc2713.hawknet.ble.AndroidBleTransport
 import org.frc2713.hawknet.data.HawkNetDatabase
 import org.frc2713.hawknet.data.PeerIdentityStore
-import org.frc2713.hawknet.data.RecordEntity
-import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.data.RoomMeshLocalStore
+import org.frc2713.hawknet.engine.MeshEngine
 import java.util.UUID
 
 /**
@@ -24,9 +24,8 @@ import java.util.UUID
  *    or [observeRecordsByType] to react to synced data from peers.
  */
 class HawkNetClient private constructor(
-    private val db: HawkNetDatabase,
     private val identityStore: PeerIdentityStore,
-    private val manager: HawkNetManager,
+    private val engine: MeshEngine,
 ) {
     val peerIdHex: String
         get() = identityStore.peerIdHex
@@ -38,20 +37,20 @@ class HawkNetClient private constructor(
         }
 
     val isRunning: StateFlow<Boolean>
-        get() = manager.isRunning
+        get() = engine.isRunning
 
     val localDigestHex: StateFlow<String>
-        get() = manager.localDigestHex
+        get() = engine.localDigestHex
 
     val peers: StateFlow<List<HawkNetPeer>>
-        get() = manager.peers
+        get() = engine.peers
 
     val logs: StateFlow<List<String>>
-        get() = manager.logs
+        get() = engine.logs
 
-    fun start() = manager.start()
+    fun start() = engine.start()
 
-    fun stop() = manager.stop()
+    fun stop() = engine.stop()
 
     /**
      * Persists a new immutable JSON record locally and triggers BLE mesh propagation.
@@ -65,50 +64,25 @@ class HawkNetClient private constructor(
         recordType: String,
         jsonPayload: String,
         uuid: String = UUID.randomUUID().toString(),
-    ): HawkNetRecord {
-        require(recordType.isNotBlank() && recordType.length <= 64) {
-            "recordType must be 1..64 non-blank characters"
-        }
-        require(jsonPayload.toByteArray(Charsets.UTF_8).size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
-            "jsonPayload exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
-        }
-        val now = System.currentTimeMillis()
-        val entity = RecordEntity(
-            uuid = uuid,
-            recordType = recordType,
-            jsonPayload = jsonPayload,
-            originPeerId = identityStore.peerIdHex,
-            hopCount = 0,
-            createdAtMs = now,
-            receivedAtMs = now,
-        )
-        db.recordDao().insertIgnore(entity)
-        manager.onLocalRecordsChanged()
-        return entity.toPublic()
-    }
+    ): HawkNetRecord = engine.publish(recordType, jsonPayload, uuid)
 
-    fun observeRecords(): Flow<List<HawkNetRecord>> {
-        return db.recordDao().observeAll().map { list -> list.map { it.toPublic() } }
-    }
+    fun observeRecords(): Flow<List<HawkNetRecord>> = engine.observeRecords()
 
-    fun observeRecordsByType(recordType: String): Flow<List<HawkNetRecord>> {
-        return db.recordDao().observeByType(recordType).map { list -> list.map { it.toPublic() } }
-    }
+    fun observeRecordsByType(recordType: String): Flow<List<HawkNetRecord>> =
+        engine.observeRecordsByType(recordType)
 
-    suspend fun getLatestByType(recordType: String): HawkNetRecord? {
-        return db.recordDao().getLatestByType(recordType)?.toPublic()
-    }
+    suspend fun getLatestByType(recordType: String): HawkNetRecord? =
+        engine.getLatestByType(recordType)
 
     /**
      * Deletes all records from this tablet's local database without propagating tombstones.
      * Nearby peers will automatically re-sync their records back to this tablet.
      */
-    suspend fun clearLocalRecords() {
-        db.recordDao().deleteAll()
-        manager.onLocalRecordsChanged()
-    }
+    suspend fun clearLocalRecords() = engine.clearLocalRecords()
 
     companion object {
+        private const val TAG = "HawkNet"
+
         val REQUIRED_PERMISSIONS: Array<String> = arrayOf(
             Manifest.permission.BLUETOOTH_SCAN,
             Manifest.permission.BLUETOOTH_ADVERTISE,
@@ -125,23 +99,18 @@ class HawkNetClient private constructor(
             val appContext = context.applicationContext
             val db = HawkNetDatabase.getInstance(appContext, config.databaseName)
             val identityStore = PeerIdentityStore(appContext)
-            val manager = HawkNetManager(
+            val localStore = RoomMeshLocalStore(db.recordDao())
+            val transport = AndroidBleTransport(
                 context = appContext,
-                recordDao = db.recordDao(),
-                identityStore = identityStore,
                 serviceUuid = config.serviceUuid,
             )
-            return HawkNetClient(db, identityStore, manager)
+            val engine = MeshEngine(
+                identity = identityStore.toPeerIdentity(),
+                store = localStore,
+                transport = transport,
+                onLog = { line -> Log.i(TAG, line) },
+            )
+            return HawkNetClient(identityStore, engine)
         }
     }
 }
-
-private fun RecordEntity.toPublic(): HawkNetRecord = HawkNetRecord(
-    uuid = uuid,
-    recordType = recordType,
-    jsonPayload = jsonPayload,
-    originPeerId = originPeerId,
-    hopCount = hopCount,
-    createdAtMs = createdAtMs,
-    receivedAtMs = receivedAtMs,
-)

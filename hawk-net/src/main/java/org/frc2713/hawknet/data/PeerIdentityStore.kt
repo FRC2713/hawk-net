@@ -1,6 +1,7 @@
 package org.frc2713.hawknet.data
 
 import android.content.Context
+import org.frc2713.hawknet.engine.PeerIdentity
 import java.security.SecureRandom
 
 internal class PeerIdentityStore(context: Context) {
@@ -8,6 +9,8 @@ internal class PeerIdentityStore(context: Context) {
 
     val peerIdBytes: ByteArray
     val peerIdHex: String
+
+    fun toPeerIdentity(): PeerIdentity = PeerIdentity(peerIdBytes, peerIdHex)
 
     init {
         val stored = prefs.getString(KEY_PEER_ID, null)
