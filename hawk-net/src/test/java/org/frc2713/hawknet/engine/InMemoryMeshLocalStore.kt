@@ -3,47 +3,62 @@ package org.frc2713.hawknet.engine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import org.frc2713.hawknet.HawkNetRecord
 import java.util.concurrent.ConcurrentHashMap
 
 internal class InMemoryMeshLocalStore : MeshLocalStore {
-    private val records = ConcurrentHashMap<String, HawkNetRecord>()
-    private val snapshot = MutableStateFlow<List<HawkNetRecord>>(emptyList())
+    private val channels = ConcurrentHashMap<String, StoredChannel>()
+    private val envelopes = ConcurrentHashMap<String, StoredEnvelope>()
+    private val snapshot = MutableStateFlow<List<StoredEnvelope>>(emptyList())
 
-    override fun observeAll(): Flow<List<HawkNetRecord>> = snapshot
-
-    override fun observeByType(recordType: String): Flow<List<HawkNetRecord>> {
-        return snapshot.map { list -> list.filter { it.recordType == recordType } }
+    override suspend fun getAllChannels(): List<StoredChannel> {
+        return channels.values.sortedBy { it.joinedAtMs }
     }
 
-    override suspend fun getLatestByType(recordType: String): HawkNetRecord? {
-        return records.values
-            .filter { it.recordType == recordType }
-            .maxByOrNull { it.createdAtMs }
+    override suspend fun upsertChannel(channel: StoredChannel) {
+        channels[channel.channelIdHex] = channel
+    }
+
+    override suspend fun deleteChannel(channelIdHex: String) {
+        channels.remove(channelIdHex)
+    }
+
+    override fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>> {
+        return snapshot.map { list -> list.filter { it.channelIdHex == channelIdHex } }
+    }
+
+    override suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope> {
+        return envelopes.values
+            .filter { it.channelIdHex == channelIdHex }
+            .sortedByDescending { it.receivedAtMs }
     }
 
     override suspend fun getAllUuidsSorted(): List<String> {
-        return records.keys.sorted()
+        return envelopes.keys.sorted()
     }
 
-    override suspend fun getByUuids(uuids: List<String>): List<HawkNetRecord> {
+    override suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope> {
         val wanted = uuids.toSet()
-        return records.values.filter { it.uuid in wanted }
+        return envelopes.values.filter { it.uuid in wanted }
     }
 
-    override suspend fun insertIgnore(record: HawkNetRecord): Boolean {
-        val previous = records.putIfAbsent(record.uuid, record)
+    override suspend fun insertIgnore(envelope: StoredEnvelope): Boolean {
+        val previous = envelopes.putIfAbsent(envelope.uuid, envelope)
         if (previous != null) return false
         emitSnapshot()
         return true
     }
 
+    override suspend fun deleteByChannel(channelIdHex: String) {
+        val removed = envelopes.entries.removeIf { it.value.channelIdHex == channelIdHex }
+        if (removed) emitSnapshot()
+    }
+
     override suspend fun deleteAll() {
-        records.clear()
+        envelopes.clear()
         emitSnapshot()
     }
 
     private fun emitSnapshot() {
-        snapshot.value = records.values.sortedByDescending { it.receivedAtMs }
+        snapshot.value = envelopes.values.sortedByDescending { it.receivedAtMs }
     }
 }

@@ -10,14 +10,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRecord
+import org.frc2713.hawknet.protocol.ChannelInvite
+import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.protocol.RecordEnvelope
+import org.frc2713.hawknet.protocol.RecordPlaintext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,6 +40,7 @@ internal class MeshEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val advMutex = Mutex()
+    private val channelMutex = Mutex()
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -47,6 +53,16 @@ internal class MeshEngine(
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
+
+    private val _joinedChannels = MutableStateFlow<List<HawkNetChannel>>(emptyList())
+    val joinedChannels: StateFlow<List<HawkNetChannel>> = _joinedChannels.asStateFlow()
+
+    private data class ChannelEntry(
+        val stored: StoredChannel,
+        val handle: HawkNetChannel,
+    )
+
+    private val channelsById = ConcurrentHashMap<String, ChannelEntry>()
 
     private data class TrackedPeer(
         val peerIdHex: String,
@@ -64,6 +80,25 @@ internal class MeshEngine(
     private var lastAdvertisedDigestHex: String? = null
     private var activeSyncPeerId: String? = null
 
+    private val loadChannelsJob: Job = scope.launch {
+        channelMutex.withLock {
+            val persisted = store.getAllChannels()
+            for (ch in persisted) {
+                if (!channelsById.containsKey(ch.channelIdHex)) {
+                    channelsById[ch.channelIdHex] = ChannelEntry(
+                        stored = ch,
+                        handle = buildHandle(ch),
+                    )
+                }
+            }
+            publishJoinedChannels()
+        }
+    }
+
+    private suspend fun ensureChannelsLoaded() {
+        loadChannelsJob.join()
+    }
+
     private val transportCallbacks = object : MeshTransportCallbacks {
         override fun onAdvertisementReceived(address: String, rssi: Int, serviceData: ByteArray) {
             handleAdvertisement(address, rssi, serviceData)
@@ -74,7 +109,7 @@ internal class MeshEngine(
                 MeshSyncSession.runServer(
                     connection = connection,
                     getLocalUuids = { store.getAllUuidsSorted() },
-                    getRecordsByUuids = { store.getByUuids(it) },
+                    getEnvelopesByUuids = { store.getByUuids(it) },
                     onRecordReceived = { envelope -> handleReceivedRecord(envelope) },
                     log = { appendLog(it) },
                 )
@@ -92,6 +127,7 @@ internal class MeshEngine(
             return
         }
         scope.launch {
+            ensureChannelsLoaded()
             refreshDigestAndAdvertising()
             startScheduler()
         }
@@ -113,20 +149,91 @@ internal class MeshEngine(
         appendLog("Mesh stopped")
     }
 
+    suspend fun createChannel(name: String? = null): HawkNetChannel {
+        val keyBytes = HawkNetCrypto.generateChannelKey()
+        return joinChannel(keyBytes, name)
+    }
+
+    suspend fun joinChannel(passphrase: String, name: String? = null): HawkNetChannel {
+        val keyBytes = HawkNetCrypto.deriveKeyFromPassphrase(passphrase)
+        return joinChannel(keyBytes, name)
+    }
+
+    suspend fun joinFromUri(uri: String): HawkNetChannel {
+        val parsed = ChannelInvite.parseUri(uri)
+        return joinChannel(parsed.keyBytes, parsed.name)
+    }
+
+    suspend fun joinChannel(keyBytes: ByteArray, name: String? = null): HawkNetChannel {
+        require(keyBytes.size == HawkNetProtocol.CHANNEL_KEY_BYTES) {
+            "Channel key must be ${HawkNetProtocol.CHANNEL_KEY_BYTES} bytes"
+        }
+        ensureChannelsLoaded()
+        val keyCopy = keyBytes.copyOf()
+        val channelIdHex = HawkNetCrypto.deriveChannelIdHex(keyCopy)
+        val cleanName = name?.trim()?.takeIf { it.isNotEmpty() }
+
+        return channelMutex.withLock {
+            val existing = channelsById[channelIdHex]
+            val effectiveName = cleanName ?: existing?.stored?.name
+            val stored = StoredChannel(
+                channelIdHex = channelIdHex,
+                keyBytes = keyCopy,
+                name = effectiveName,
+                joinedAtMs = existing?.stored?.joinedAtMs ?: clock(),
+            )
+            store.upsertChannel(stored)
+            val handle = buildHandle(stored)
+            channelsById[channelIdHex] = ChannelEntry(stored, handle)
+            publishJoinedChannels()
+            appendLog("Joined channel ${channelIdHex.take(8)}${effectiveName?.let { " ($it)" } ?: ""}")
+            handle
+        }
+    }
+
+    fun getChannel(channelIdHex: String): HawkNetChannel? = channelsById[channelIdHex]?.handle
+
+    suspend fun leaveChannel(channelIdHex: String) {
+        ensureChannelsLoaded()
+        channelMutex.withLock {
+            val removed = channelsById.remove(channelIdHex)
+            store.deleteChannel(channelIdHex)
+            if (removed != null) {
+                publishJoinedChannels()
+                appendLog("Left channel ${channelIdHex.take(8)}")
+            }
+        }
+    }
+
     suspend fun publish(
+        channelIdHex: String,
         recordType: String,
         jsonPayload: String,
         uuid: String = UUID.randomUUID().toString(),
     ): HawkNetRecord {
-        require(recordType.isNotBlank() && recordType.length <= 64) {
-            "recordType must be 1..64 non-blank characters"
-        }
-        require(jsonPayload.toByteArray(Charsets.UTF_8).size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
-            "jsonPayload exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
-        }
+        ensureChannelsLoaded()
+        val entry = channelsById[channelIdHex]
+            ?: throw IllegalStateException("Channel $channelIdHex is not joined")
+
         val now = clock()
-        val record = HawkNetRecord(
+        val plaintext = RecordPlaintext(
+            recordType = recordType,
+            originPeerId = identity.peerIdHex,
+            jsonPayload = jsonPayload,
+        )
+        val envelope = HawkNetCrypto.sealEnvelope(
+            keyBytes = entry.stored.keyBytes,
             uuid = uuid,
+            channelId = HawkNetProtocol.fromHex(channelIdHex),
+            createdAtMs = now,
+            plaintext = plaintext,
+        )
+        store.insertIgnore(envelope.toStored(receivedAtMs = now))
+        onLocalRecordsChanged()
+
+        return HawkNetRecord(
+            uuid = uuid,
+            channelIdHex = channelIdHex,
             recordType = recordType,
             jsonPayload = jsonPayload,
             originPeerId = identity.peerIdHex,
@@ -134,19 +241,32 @@ internal class MeshEngine(
             createdAtMs = now,
             receivedAtMs = now,
         )
-        store.insertIgnore(record)
-        onLocalRecordsChanged()
-        return record
     }
 
-    fun observeRecords(): Flow<List<HawkNetRecord>> = store.observeAll()
+    fun observeRecords(channelIdHex: String): Flow<List<HawkNetRecord>> {
+        return store.observeEnvelopesByChannel(channelIdHex).map { envelopes ->
+            val keyBytes = channelsById[channelIdHex]?.stored?.keyBytes ?: return@map emptyList()
+            envelopes.mapNotNull { env -> decryptStoredEnvelope(keyBytes, env) }
+        }
+    }
 
-    fun observeRecordsByType(recordType: String): Flow<List<HawkNetRecord>> = store.observeByType(recordType)
+    fun observeRecordsByType(channelIdHex: String, recordType: String): Flow<List<HawkNetRecord>> {
+        return observeRecords(channelIdHex).map { records ->
+            records.filter { it.recordType == recordType }
+        }
+    }
 
-    suspend fun getLatestByType(recordType: String): HawkNetRecord? = store.getLatestByType(recordType)
+    suspend fun getLatestByType(channelIdHex: String, recordType: String): HawkNetRecord? {
+        ensureChannelsLoaded()
+        val keyBytes = channelsById[channelIdHex]?.stored?.keyBytes ?: return null
+        return store.getEnvelopesByChannel(channelIdHex)
+            .mapNotNull { env -> decryptStoredEnvelope(keyBytes, env) }
+            .filter { it.recordType == recordType }
+            .maxByOrNull { it.createdAtMs }
+    }
 
-    suspend fun clearLocalRecords() {
-        store.deleteAll()
+    suspend fun clearLocalRecords(channelIdHex: String) {
+        store.deleteByChannel(channelIdHex)
         onLocalRecordsChanged()
     }
 
@@ -164,20 +284,67 @@ internal class MeshEngine(
     }
 
     private suspend fun handleReceivedRecord(envelope: RecordEnvelope): Boolean {
-        val record = HawkNetRecord(
-            uuid = envelope.uuid,
-            recordType = envelope.recordType,
-            jsonPayload = envelope.jsonPayload,
-            originPeerId = envelope.originPeerId,
-            hopCount = envelope.hopCount + 1,
-            createdAtMs = envelope.createdAtMs,
+        ensureChannelsLoaded()
+        if (envelope.protocolVersion != HawkNetProtocol.PROTOCOL_VERSION) {
+            appendLog("Dropped envelope ${envelope.uuid.take(8)}: unsupported version ${envelope.protocolVersion}")
+            return false
+        }
+        if (envelope.payloadBytes.size < HawkNetCrypto.MIN_SEALED_PAYLOAD_BYTES) {
+            appendLog("Dropped envelope ${envelope.uuid.take(8)}: truncated payload")
+            return false
+        }
+
+        val memberEntry = channelsById[envelope.channelIdHex]
+        if (memberEntry != null) {
+            val verified = runCatching {
+                HawkNetCrypto.openEnvelope(memberEntry.stored.keyBytes, envelope)
+            }.isSuccess
+            if (!verified) {
+                appendLog("Rejected tampered/transplanted envelope ${envelope.uuid.take(8)} for channel ${envelope.channelIdHex.take(8)}")
+                return false
+            }
+        }
+
+        val stored = envelope.toStored(
             receivedAtMs = clock(),
+            hopCountOverride = (envelope.hopCount + 1).coerceAtMost(255),
         )
-        val inserted = store.insertIgnore(record)
+        val inserted = store.insertIgnore(stored)
         if (inserted) {
             scheduleDigestRefresh()
         }
         return inserted
+    }
+
+    private fun decryptStoredEnvelope(keyBytes: ByteArray, stored: StoredEnvelope): HawkNetRecord? {
+        val plaintext = try {
+            HawkNetCrypto.openEnvelope(keyBytes, stored.toRecordEnvelope())
+        } catch (_: Exception) {
+            return null
+        }
+        return HawkNetRecord(
+            uuid = stored.uuid,
+            channelIdHex = stored.channelIdHex,
+            recordType = plaintext.recordType,
+            jsonPayload = plaintext.jsonPayload,
+            originPeerId = plaintext.originPeerId,
+            hopCount = stored.hopCount,
+            createdAtMs = stored.createdAtMs,
+            receivedAtMs = stored.receivedAtMs,
+        )
+    }
+
+    private fun buildHandle(stored: StoredChannel): HawkNetChannel = HawkNetChannel(
+        channelIdHex = stored.channelIdHex,
+        name = stored.name,
+        keyBytes = stored.keyBytes.copyOf(),
+        engine = this,
+    )
+
+    private fun publishJoinedChannels() {
+        _joinedChannels.value = channelsById.values
+            .sortedBy { it.stored.joinedAtMs }
+            .map { it.handle }
     }
 
     private fun scheduleDigestRefresh() {
@@ -206,7 +373,9 @@ internal class MeshEngine(
 
     private fun handleAdvertisement(address: String, rssi: Int, serviceData: ByteArray) {
         if (!_isRunning.value) return
-        val (peerIdHex, digestHex) = HawkNetProtocol.decodeServiceData(serviceData) ?: return
+        val decoded = HawkNetProtocol.decodeServiceData(serviceData) ?: return
+        val peerIdHex = decoded.peerIdHex
+        val digestHex = decoded.digestHex
         if (peerIdHex == identity.peerIdHex) return
 
         val now = clock()
@@ -273,7 +442,7 @@ internal class MeshEngine(
                                 connection = connection,
                                 peerIdHex = candidate.peerIdHex,
                                 getLocalUuids = { store.getAllUuidsSorted() },
-                                getRecordsByUuids = { store.getByUuids(it) },
+                                getEnvelopesByUuids = { store.getByUuids(it) },
                                 onRecordReceived = { env -> handleReceivedRecord(env) },
                                 timeoutMs = config.sessionTimeoutMs,
                                 clock = clock,

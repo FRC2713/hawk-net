@@ -44,6 +44,7 @@ fun MeshPocScreen(
     peerIdHex: String,
     displayLabel: String,
     localDigestHex: String,
+    activeChannelLabel: String,
     isRunning: Boolean,
     hasBlePermissions: Boolean,
     peers: List<HawkNetPeer>,
@@ -83,6 +84,12 @@ fun MeshPocScreen(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                         color = Color(0xFFB5B5C0),
+                    )
+                    Text(
+                        text = "Channel: $activeChannelLabel (AES-256-GCM)",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = Color(0xFF9CD6A5),
                     )
                 }
 

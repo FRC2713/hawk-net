@@ -1,19 +1,21 @@
 package org.frc2713.hawknet.protocol
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
 
 class HawkNetProtocolTest {
     @Test
-    fun stateDigestIsDeterministicAndChangesWithRecords() {
+    fun stateDigestIsDeterministic7BytesAndChangesWithRecords() {
         val empty1 = HawkNetProtocol.toHex(HawkNetProtocol.computeStateDigest(emptyList()))
         val empty2 = HawkNetProtocol.toHex(HawkNetProtocol.computeStateDigest(emptyList()))
         assertEquals(empty1, empty2)
-        assertEquals(16, empty1.length)
+        assertEquals(14, empty1.length) // 7 bytes = 14 hex chars
 
         val d1 = HawkNetProtocol.toHex(HawkNetProtocol.computeStateDigest(listOf("aaa", "bbb")))
         val d2 = HawkNetProtocol.toHex(HawkNetProtocol.computeStateDigest(listOf("aaa", "bbb", "ccc")))
@@ -22,14 +24,31 @@ class HawkNetProtocolTest {
     }
 
     @Test
-    fun serviceDataRoundTrip() {
+    fun v1ServiceData12ByteRoundTripAndVersionRejection() {
         val peerId = byteArrayOf(0x1a, 0x2b, 0x3c, 0x4d)
         val digest = HawkNetProtocol.computeStateDigest(listOf("uuid-1"))
-        val encoded = HawkNetProtocol.encodeServiceData(peerId, digest)
+        val encoded = HawkNetProtocol.encodeServiceData(peerId, digest, flags = 0x05)
         assertEquals(12, encoded.size)
+        // Byte 0: high nibble = protocolVersion (1), low nibble = flags (5) -> 0x15
+        assertEquals(0x15.toByte(), encoded[0])
 
         val decoded = HawkNetProtocol.decodeServiceData(encoded)
-        assertEquals("1a2b3c4d" to HawkNetProtocol.toHex(digest), decoded)
+        assertEquals(
+            ServiceData(
+                protocolVersion = HawkNetProtocol.PROTOCOL_VERSION,
+                flags = 0x05,
+                peerIdHex = "1a2b3c4d",
+                digestHex = HawkNetProtocol.toHex(digest),
+            ),
+            decoded,
+        )
+
+        // Wrong protocol version (e.g. v0 or v2) is rejected
+        val v0 = encoded.copyOf().apply { this[0] = 0x00 }
+        val v2 = encoded.copyOf().apply { this[0] = 0x20 }
+        assertNull(HawkNetProtocol.decodeServiceData(v0))
+        assertNull(HawkNetProtocol.decodeServiceData(v2))
+        assertNull(HawkNetProtocol.decodeServiceData(encoded.copyOf(11)))
     }
 
     @Test
@@ -40,22 +59,41 @@ class HawkNetProtocolTest {
     }
 
     @Test
-    fun chunkedRecordRoundTripAcrossSmallAndLargeMtu() {
+    fun binaryEnvelopeRoundTripAndChunkedTransferAcrossSmallAndLargeMtu() {
+        val key = HawkNetCrypto.generateChannelKey()
+        val channelId = HawkNetCrypto.deriveChannelId(key)
         val bigJson = "{\"uuid\":\"${UUID.randomUUID()}\",\"notes\":\"${"x".repeat(4000)}\"}"
-        val env = RecordEnvelope(
+        val env = HawkNetCrypto.sealEnvelope(
+            keyBytes = key,
             uuid = "11111111-2222-3333-4444-555555555555",
-            recordType = "super_scout_note",
-            originPeerId = "a1b2c3d4",
-            hopCount = 2,
+            channelId = channelId,
             createdAtMs = 1764730000000L,
-            jsonPayload = bigJson,
-        )
+            ttlSec = HawkNetProtocol.DEFAULT_TTL_SEC,
+            maxHops = HawkNetProtocol.DEFAULT_MAX_HOPS,
+            plaintext = RecordPlaintext(
+                recordType = "super_scout_note",
+                originPeerId = "a1b2c3d4",
+                jsonPayload = bigJson,
+            ),
+        ).copy(hopCount = 2)
 
+        // Direct binary round-trip
+        val wireBytes = env.toWireBytes()
+        val parsed = RecordEnvelope.fromWireBytes(wireBytes)
+        assertEquals(env, parsed)
+        assertArrayEquals(env.aadBytes(), parsed.aadBytes())
+
+        // Chunked frame round-trip across MTU 23, 185, 517
         for (mtu in listOf(23, 185, 517)) {
             val frames = FrameCodec.encode(HawkNetMessage.Record(env), transferId = 7, mtu = mtu)
             assertTrue("Expected at least 1 frame for MTU $mtu", frames.isNotEmpty())
             for (f in frames) {
                 assertTrue("Frame exceeded ATT payload for MTU $mtu", f.size <= (mtu - 3).coerceIn(20, 512))
+                assertEquals(
+                    "First byte of every v1 frame must be protocolVersion",
+                    HawkNetProtocol.PROTOCOL_VERSION.toByte(),
+                    f[0],
+                )
             }
 
             val reassembler = FrameReassembler()
@@ -65,6 +103,13 @@ class HawkNetProtocolTest {
             }
             assertEquals(HawkNetMessage.Record(env), result)
         }
+    }
+
+    @Test
+    fun frameReassemblerRejectsUnsupportedProtocolVersion() {
+        val doneFrames = FrameCodec.encode(HawkNetMessage.SyncDone, transferId = 2, mtu = 247)
+        val tampered = doneFrames[0].copyOf().apply { this[0] = 0x02 }
+        assertNull(FrameReassembler().onFrame(tampered))
     }
 
     @Test

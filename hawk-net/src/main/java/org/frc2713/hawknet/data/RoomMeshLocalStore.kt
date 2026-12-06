@@ -2,34 +2,49 @@ package org.frc2713.hawknet.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.engine.MeshLocalStore
+import org.frc2713.hawknet.engine.StoredChannel
+import org.frc2713.hawknet.engine.StoredEnvelope
 
 internal class RoomMeshLocalStore(
     private val recordDao: RecordDao,
+    private val channelDao: ChannelDao,
 ) : MeshLocalStore {
-    override fun observeAll(): Flow<List<HawkNetRecord>> {
-        return recordDao.observeAll().map { list -> list.map { it.toPublic() } }
+    override suspend fun getAllChannels(): List<StoredChannel> {
+        return channelDao.getAll().map { it.toStored() }
     }
 
-    override fun observeByType(recordType: String): Flow<List<HawkNetRecord>> {
-        return recordDao.observeByType(recordType).map { list -> list.map { it.toPublic() } }
+    override suspend fun upsertChannel(channel: StoredChannel) {
+        channelDao.upsert(channel.toEntity())
     }
 
-    override suspend fun getLatestByType(recordType: String): HawkNetRecord? {
-        return recordDao.getLatestByType(recordType)?.toPublic()
+    override suspend fun deleteChannel(channelIdHex: String) {
+        channelDao.deleteById(channelIdHex)
+    }
+
+    override fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>> {
+        return recordDao.observeByChannel(channelIdHex).map { list -> list.map { it.toStored() } }
+    }
+
+    override suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope> {
+        return recordDao.getByChannel(channelIdHex).map { it.toStored() }
     }
 
     override suspend fun getAllUuidsSorted(): List<String> {
         return recordDao.getAllUuidsSorted()
     }
 
-    override suspend fun getByUuids(uuids: List<String>): List<HawkNetRecord> {
-        return recordDao.getByUuids(uuids).map { it.toPublic() }
+    override suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope> {
+        if (uuids.isEmpty()) return emptyList()
+        return recordDao.getByUuids(uuids).map { it.toStored() }
     }
 
-    override suspend fun insertIgnore(record: HawkNetRecord): Boolean {
-        return recordDao.insertIgnore(record.toEntity()) != -1L
+    override suspend fun insertIgnore(envelope: StoredEnvelope): Boolean {
+        return recordDao.insertIgnore(envelope.toEntity()) != -1L
+    }
+
+    override suspend fun deleteByChannel(channelIdHex: String) {
+        recordDao.deleteByChannel(channelIdHex)
     }
 
     override suspend fun deleteAll() {
@@ -37,22 +52,42 @@ internal class RoomMeshLocalStore(
     }
 }
 
-private fun RecordEntity.toPublic(): HawkNetRecord = HawkNetRecord(
+private fun ChannelEntity.toStored(): StoredChannel = StoredChannel(
+    channelIdHex = channelIdHex,
+    keyBytes = keyBytes.copyOf(),
+    name = name,
+    joinedAtMs = joinedAtMs,
+)
+
+private fun StoredChannel.toEntity(): ChannelEntity = ChannelEntity(
+    channelIdHex = channelIdHex,
+    keyBytes = keyBytes.copyOf(),
+    name = name,
+    joinedAtMs = joinedAtMs,
+)
+
+private fun RecordEntity.toStored(): StoredEnvelope = StoredEnvelope(
     uuid = uuid,
-    recordType = recordType,
-    jsonPayload = jsonPayload,
-    originPeerId = originPeerId,
-    hopCount = hopCount,
+    channelIdHex = channelIdHex,
+    protocolVersion = protocolVersion,
+    flags = flags,
     createdAtMs = createdAtMs,
+    ttlSec = ttlSec,
+    hopCount = hopCount,
+    maxHops = maxHops,
+    payloadBytes = payloadBytes.copyOf(),
     receivedAtMs = receivedAtMs,
 )
 
-private fun HawkNetRecord.toEntity(): RecordEntity = RecordEntity(
+private fun StoredEnvelope.toEntity(): RecordEntity = RecordEntity(
     uuid = uuid,
-    recordType = recordType,
-    jsonPayload = jsonPayload,
-    originPeerId = originPeerId,
-    hopCount = hopCount,
+    channelIdHex = channelIdHex,
+    protocolVersion = protocolVersion,
+    flags = flags,
     createdAtMs = createdAtMs,
+    ttlSec = ttlSec,
+    hopCount = hopCount,
+    maxHops = maxHops,
+    payloadBytes = payloadBytes.copyOf(),
     receivedAtMs = receivedAtMs,
 )

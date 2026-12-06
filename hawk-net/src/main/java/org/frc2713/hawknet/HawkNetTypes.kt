@@ -3,8 +3,8 @@ package org.frc2713.hawknet
 import java.util.UUID
 
 /**
- * Common record type tags used across Team 2713 scouting apps.
- * The mesh transport accepts any non-blank string up to 64 characters.
+ * Common record type tags used across FRC scouting apps.
+ * The mesh transport accepts any non-blank string up to 64 UTF-8 bytes.
  */
 object RecordTypes {
     const val MATCH_REPORT = "match_report"
@@ -16,10 +16,11 @@ object RecordTypes {
 }
 
 /**
- * Immutable JSON record synced across the BLE mesh.
+ * Decrypted immutable JSON Record synced within an encrypted [HawkNetChannel].
  */
 data class HawkNetRecord(
     val uuid: String,
+    val channelIdHex: String,
     val recordType: String,
     val jsonPayload: String,
     val originPeerId: String,
@@ -29,7 +30,7 @@ data class HawkNetRecord(
 )
 
 /**
- * Snapshot of a nearby tablet discovered over BLE.
+ * Snapshot of a nearby Peer discovered over BLE.
  */
 data class HawkNetPeer(
     val peerIdHex: String,
@@ -43,7 +44,11 @@ data class HawkNetPeer(
 )
 
 /**
- * Optional configuration for isolating or tuning a BLE mesh instance.
+ * Optional configuration for tuning or isolating a BLE Mesh instance.
+ *
+ * All production HawkNet apps should keep [DEFAULT_SERVICE_UUID] so every Peer at an FRC
+ * venue participates in the same shared Mesh while Channels remain end-to-end encrypted.
+ * Custom [serviceUuid] overrides are intended solely for isolated lab or unit testing.
  */
 data class HawkNetConfig(
     val serviceUuid: UUID = DEFAULT_SERVICE_UUID,

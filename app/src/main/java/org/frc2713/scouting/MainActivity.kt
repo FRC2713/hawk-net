@@ -15,11 +15,14 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.RecordTypes
 import org.frc2713.scouting.data.SampleRecordFactory
@@ -28,6 +31,8 @@ import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private lateinit var mesh: HawkNetClient
+    @Volatile
+    private var defaultChannel: HawkNetChannel? = null
 
     private var hasBlePermissions by mutableStateOf(false)
     private var displayLabel by mutableStateOf("")
@@ -48,6 +53,13 @@ class MainActivity : ComponentActivity() {
         displayLabel = mesh.displayLabel
         hasBlePermissions = HawkNetClient.hasRequiredPermissions(this)
 
+        lifecycleScope.launch(Dispatchers.IO) {
+            defaultChannel = mesh.joinChannel(
+                passphrase = DEFAULT_DEMO_PASSPHRASE,
+                name = DEFAULT_DEMO_CHANNEL_NAME,
+            )
+        }
+
         val colorScheme = darkColorScheme(
             primary = Color(0xFFBA0C2F),
             onPrimary = Color.White,
@@ -64,12 +76,20 @@ class MainActivity : ComponentActivity() {
                 val localDigest by mesh.localDigestHex.collectAsState()
                 val peers by mesh.peers.collectAsState()
                 val logs by mesh.logs.collectAsState()
-                val records by mesh.observeRecords().collectAsState(initial = emptyList())
+                val channels by mesh.joinedChannels.collectAsState()
+                val activeChannel = channels.firstOrNull()
+                val recordsFlow = remember(activeChannel?.channelIdHex) {
+                    activeChannel?.observeRecords() ?: flowOf(emptyList())
+                }
+                val records by recordsFlow.collectAsState(initial = emptyList())
 
                 MeshPocScreen(
                     peerIdHex = mesh.peerIdHex,
                     displayLabel = displayLabel,
                     localDigestHex = localDigest,
+                    activeChannelLabel = activeChannel?.let {
+                        "${it.name ?: "Channel"} (${it.channelIdHex.take(8)})"
+                    } ?: "Joining...",
                     isRunning = isRunning,
                     hasBlePermissions = hasBlePermissions,
                     peers = peers,
@@ -84,11 +104,12 @@ class MainActivity : ComponentActivity() {
                     },
                     onCreateSampleRecord = {
                         lifecycleScope.launch(Dispatchers.IO) {
+                            val ch = activeChannel ?: defaultChannel ?: return@launch
                             val (uuid, json) = SampleRecordFactory.createSampleJson(
                                 originPeerId = mesh.peerIdHex,
                                 scouterLabel = mesh.displayLabel,
                             )
-                            mesh.publish(
+                            ch.publish(
                                 recordType = RecordTypes.MATCH_REPORT,
                                 jsonPayload = json,
                                 uuid = uuid,
@@ -97,7 +118,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onClearLocalRecords = {
                         lifecycleScope.launch(Dispatchers.IO) {
-                            mesh.clearLocalRecords()
+                            val ch = activeChannel ?: defaultChannel ?: return@launch
+                            ch.clearLocalRecords()
                         }
                     },
                 )
@@ -110,14 +132,19 @@ class MainActivity : ComponentActivity() {
             val cmd = intent.getStringExtra("cmd") ?: return
             when (cmd) {
                 "clear" -> lifecycleScope.launch(Dispatchers.IO) {
-                    mesh.clearLocalRecords()
-                    Log.i("HawkNet", "BENCH_CMD cleared local DB")
+                    val ch = defaultChannel ?: mesh.joinedChannels.value.firstOrNull() ?: return@launch
+                    ch.clearLocalRecords()
+                    Log.i("HawkNet", "BENCH_CMD cleared local DB for channel ${ch.channelIdHex.take(8)}")
                 }
                 "seed" -> {
                     val count = intent.getIntExtra("count", 1)
                     val padBytes = intent.getIntExtra("padBytes", 0)
                     val recordType = intent.getStringExtra("recordType") ?: RecordTypes.MATCH_REPORT
                     lifecycleScope.launch(Dispatchers.IO) {
+                        val ch = defaultChannel ?: mesh.joinChannel(
+                            passphrase = DEFAULT_DEMO_PASSPHRASE,
+                            name = DEFAULT_DEMO_CHANNEL_NAME,
+                        )
                         val t0 = System.currentTimeMillis()
                         repeat(count) { idx ->
                             val uuid = UUID.randomUUID().toString()
@@ -135,7 +162,7 @@ class MainActivity : ComponentActivity() {
                                     padBytes = padBytes,
                                 ).second
                             }
-                            mesh.publish(
+                            ch.publish(
                                 recordType = recordType,
                                 jsonPayload = payload,
                                 uuid = uuid,
@@ -171,5 +198,10 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
         }
         mesh.stop()
+    }
+
+    companion object {
+        private const val DEFAULT_DEMO_PASSPHRASE = "frc-2713-hawknet-demo"
+        private const val DEFAULT_DEMO_CHANNEL_NAME = "Team 2713 Demo"
     }
 }

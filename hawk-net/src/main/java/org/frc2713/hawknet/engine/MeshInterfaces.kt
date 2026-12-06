@@ -2,8 +2,8 @@ package org.frc2713.hawknet.engine
 
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
-import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.protocol.RecordEnvelope
 
 internal data class PeerIdentity(
     val peerIdBytes: ByteArray,
@@ -46,13 +46,109 @@ internal data class PeerIdentity(
     }
 }
 
+internal data class StoredChannel(
+    val channelIdHex: String,
+    val keyBytes: ByteArray,
+    val name: String?,
+    val joinedAtMs: Long,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is StoredChannel) return false
+        return channelIdHex == other.channelIdHex &&
+            keyBytes.contentEquals(other.keyBytes) &&
+            name == other.name &&
+            joinedAtMs == other.joinedAtMs
+    }
+
+    override fun hashCode(): Int {
+        var result = channelIdHex.hashCode()
+        result = 31 * result + keyBytes.contentHashCode()
+        result = 31 * result + (name?.hashCode() ?: 0)
+        result = 31 * result + joinedAtMs.hashCode()
+        return result
+    }
+}
+
+internal data class StoredEnvelope(
+    val uuid: String,
+    val channelIdHex: String,
+    val protocolVersion: Int,
+    val flags: Int,
+    val createdAtMs: Long,
+    val ttlSec: Int,
+    val hopCount: Int,
+    val maxHops: Int,
+    val payloadBytes: ByteArray,
+    val receivedAtMs: Long,
+) {
+    fun toRecordEnvelope(): RecordEnvelope = RecordEnvelope(
+        protocolVersion = protocolVersion,
+        flags = flags,
+        channelId = HawkNetProtocol.fromHex(channelIdHex),
+        uuid = uuid,
+        createdAtMs = createdAtMs,
+        ttlSec = ttlSec,
+        maxHops = maxHops,
+        hopCount = hopCount,
+        payloadBytes = payloadBytes.copyOf(),
+    )
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is StoredEnvelope) return false
+        return uuid == other.uuid &&
+            channelIdHex == other.channelIdHex &&
+            protocolVersion == other.protocolVersion &&
+            flags == other.flags &&
+            createdAtMs == other.createdAtMs &&
+            ttlSec == other.ttlSec &&
+            hopCount == other.hopCount &&
+            maxHops == other.maxHops &&
+            payloadBytes.contentEquals(other.payloadBytes) &&
+            receivedAtMs == other.receivedAtMs
+    }
+
+    override fun hashCode(): Int {
+        var result = uuid.hashCode()
+        result = 31 * result + channelIdHex.hashCode()
+        result = 31 * result + protocolVersion
+        result = 31 * result + flags
+        result = 31 * result + createdAtMs.hashCode()
+        result = 31 * result + ttlSec
+        result = 31 * result + hopCount
+        result = 31 * result + maxHops
+        result = 31 * result + payloadBytes.contentHashCode()
+        result = 31 * result + receivedAtMs.hashCode()
+        return result
+    }
+}
+
+internal fun RecordEnvelope.toStored(receivedAtMs: Long, hopCountOverride: Int = hopCount): StoredEnvelope =
+    StoredEnvelope(
+        uuid = uuid,
+        channelIdHex = channelIdHex,
+        protocolVersion = protocolVersion,
+        flags = flags,
+        createdAtMs = createdAtMs,
+        ttlSec = ttlSec,
+        hopCount = hopCountOverride,
+        maxHops = maxHops,
+        payloadBytes = payloadBytes.copyOf(),
+        receivedAtMs = receivedAtMs,
+    )
+
 internal interface MeshLocalStore {
-    fun observeAll(): Flow<List<HawkNetRecord>>
-    fun observeByType(recordType: String): Flow<List<HawkNetRecord>>
-    suspend fun getLatestByType(recordType: String): HawkNetRecord?
+    suspend fun getAllChannels(): List<StoredChannel>
+    suspend fun upsertChannel(channel: StoredChannel)
+    suspend fun deleteChannel(channelIdHex: String)
+
+    fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>>
+    suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope>
     suspend fun getAllUuidsSorted(): List<String>
-    suspend fun getByUuids(uuids: List<String>): List<HawkNetRecord>
-    suspend fun insertIgnore(record: HawkNetRecord): Boolean
+    suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope>
+    suspend fun insertIgnore(envelope: StoredEnvelope): Boolean
+    suspend fun deleteByChannel(channelIdHex: String)
     suspend fun deleteAll()
 }
 

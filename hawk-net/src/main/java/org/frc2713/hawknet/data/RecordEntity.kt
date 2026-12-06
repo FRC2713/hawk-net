@@ -6,14 +6,46 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "records",
-    indices = [Index(value = ["recordType", "createdAtMs"])],
+    indices = [Index(value = ["channelIdHex", "receivedAtMs"])],
 )
 internal data class RecordEntity(
     @PrimaryKey val uuid: String,
-    val recordType: String,
-    val jsonPayload: String,
-    val originPeerId: String,
-    val hopCount: Int,
+    val channelIdHex: String,
+    val protocolVersion: Int,
+    val flags: Int,
     val createdAtMs: Long,
+    val ttlSec: Int,
+    val hopCount: Int,
+    val maxHops: Int,
+    val payloadBytes: ByteArray,
     val receivedAtMs: Long,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is RecordEntity) return false
+        return uuid == other.uuid &&
+            channelIdHex == other.channelIdHex &&
+            protocolVersion == other.protocolVersion &&
+            flags == other.flags &&
+            createdAtMs == other.createdAtMs &&
+            ttlSec == other.ttlSec &&
+            hopCount == other.hopCount &&
+            maxHops == other.maxHops &&
+            payloadBytes.contentEquals(other.payloadBytes) &&
+            receivedAtMs == other.receivedAtMs
+    }
+
+    override fun hashCode(): Int {
+        var result = uuid.hashCode()
+        result = 31 * result + channelIdHex.hashCode()
+        result = 31 * result + protocolVersion
+        result = 31 * result + flags
+        result = 31 * result + createdAtMs.hashCode()
+        result = 31 * result + ttlSec
+        result = 31 * result + hopCount
+        result = 31 * result + maxHops
+        result = 31 * result + payloadBytes.contentHashCode()
+        result = 31 * result + receivedAtMs.hashCode()
+        return result
+    }
+}

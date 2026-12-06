@@ -6,7 +6,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.protocol.FrameCodec
 import org.frc2713.hawknet.protocol.FrameReassembler
 import org.frc2713.hawknet.protocol.HawkNetMessage
@@ -19,7 +18,7 @@ internal object MeshSyncSession {
         connection: MeshConnection,
         peerIdHex: String,
         getLocalUuids: suspend () -> List<String>,
-        getRecordsByUuids: suspend (List<String>) -> List<HawkNetRecord>,
+        getEnvelopesByUuids: suspend (List<String>) -> List<StoredEnvelope>,
         onRecordReceived: suspend (RecordEnvelope) -> Boolean,
         timeoutMs: Long,
         clock: () -> Long,
@@ -63,9 +62,9 @@ internal object MeshSyncSession {
                             log("Client: $peerIdHex wants ${message.uuids.size} records")
                             try {
                                 if (message.uuids.isNotEmpty()) {
-                                    val records = getRecordsByUuids(message.uuids)
-                                    for (rec in records) {
-                                        sendMessage(HawkNetMessage.Record(rec.toEnvelope()))
+                                    val envelopes = getEnvelopesByUuids(message.uuids)
+                                    for (env in envelopes) {
+                                        sendMessage(HawkNetMessage.Record(env.toRecordEnvelope()))
                                         recordsSent++
                                     }
                                 }
@@ -134,7 +133,7 @@ internal object MeshSyncSession {
     suspend fun runServer(
         connection: MeshConnection,
         getLocalUuids: suspend () -> List<String>,
-        getRecordsByUuids: suspend (List<String>) -> List<HawkNetRecord>,
+        getEnvelopesByUuids: suspend (List<String>) -> List<StoredEnvelope>,
         onRecordReceived: suspend (RecordEnvelope) -> Boolean,
         log: (String) -> Unit,
     ) {
@@ -176,9 +175,9 @@ internal object MeshSyncSession {
                         sendMessage(HawkNetMessage.Want(wantFromRemote))
 
                         if (toSendToRemote.isNotEmpty()) {
-                            val records = getRecordsByUuids(toSendToRemote)
-                            for (rec in records) {
-                                sendMessage(HawkNetMessage.Record(rec.toEnvelope()))
+                            val envelopes = getEnvelopesByUuids(toSendToRemote)
+                            for (env in envelopes) {
+                                sendMessage(HawkNetMessage.Record(env.toRecordEnvelope()))
                             }
                         }
                         sendMessage(HawkNetMessage.SyncDone)
@@ -204,13 +203,4 @@ internal object MeshSyncSession {
             connection.close()
         }
     }
-
-    private fun HawkNetRecord.toEnvelope(): RecordEnvelope = RecordEnvelope(
-        uuid = uuid,
-        recordType = recordType,
-        originPeerId = originPeerId,
-        hopCount = hopCount,
-        createdAtMs = createdAtMs,
-        jsonPayload = jsonPayload,
-    )
 }

@@ -4,7 +4,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.frc2713.hawknet.RecordTypes
+import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.protocol.RecordPlaintext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -15,63 +17,75 @@ import java.util.concurrent.atomic.AtomicLong
 class MeshEngineTest {
 
     @Test
-    fun startPublishAndClearUpdatesLocalStoreDigestAndAdvertisement() = runBlocking {
+    fun channelLifecyclePersistsAcrossRestartAndSupportsInviteAndPassphrase() = runBlocking {
         val bus = SimulatedMeshBus()
-        val store = InMemoryMeshLocalStore()
-        val identity = PeerIdentity.fromHex("a1b2c3d4")
-        val transport = bus.registerPeer(identity.peerIdHex, address = "SIM:A1")
-        val engine = MeshEngine(
-            identity = identity,
-            store = store,
-            transport = transport,
-            config = fastTestConfig(),
-        )
+        val storeA = InMemoryMeshLocalStore()
+        val idA = PeerIdentity.fromHex("a1b2c3d4")
+        val transportA = bus.registerPeer(idA.peerIdHex, address = "SIM:A1")
+        val engineA = MeshEngine(idA, storeA, transportA, config = fastTestConfig())
 
-        val emptyDigestHex = HawkNetProtocol.toHex(HawkNetProtocol.computeStateDigest(emptyList()))
+        val idB = PeerIdentity.fromHex("b1b2c3d4")
+        val transportB = bus.registerPeer(idB.peerIdHex, address = "SIM:B1")
+        val engineB = MeshEngine(idB, InMemoryMeshLocalStore(), transportB, config = fastTestConfig())
 
         try {
-            assertFalse(engine.isRunning.value)
-            engine.start()
-            awaitUntil { engine.isRunning.value && engine.localDigestHex.value == emptyDigestHex }
+            val created = engineA.createChannel(name = "Team 2713 Scouting")
+            assertEquals("Team 2713 Scouting", created.name)
+            assertEquals(16, created.channelIdHex.length)
+            assertEquals(listOf(created.channelIdHex), engineA.joinedChannels.value.map { it.channelIdHex })
 
-            val initialAd = transport.lastAdvertisedServiceData
-            assertEquals(identity.peerIdHex to emptyDigestHex, initialAd?.let(HawkNetProtocol::decodeServiceData))
+            // Round-trip via hawknet://v1/channel?... invite URI
+            val inviteUri = created.toInviteUri()
+            assertTrue(inviteUri.startsWith("hawknet://v1/channel?k="))
+            val joinedFromInvite = engineB.joinFromUri(inviteUri)
+            assertEquals(created.channelIdHex, joinedFromInvite.channelIdHex)
+            assertEquals("Team 2713 Scouting", joinedFromInvite.name)
 
-            val published = engine.publish(
+            // Passphrase-derived channels match across Peers
+            val passA = engineA.joinChannel(passphrase = "alliance-blue-2026", name = "Alliance")
+            val passB = engineB.joinChannel(passphrase = "alliance-blue-2026", name = "Alliance")
+            assertEquals(passA.channelIdHex, passB.channelIdHex)
+            assertNotEquals(created.channelIdHex, passA.channelIdHex)
+
+            // Publish on created channel, then simulate app restart with a fresh MeshEngine on the same store
+            val pub = created.publish(
                 recordType = RecordTypes.MATCH_REPORT,
                 jsonPayload = """{"match":1,"team":2713}""",
                 uuid = "11111111-1111-1111-1111-111111111111",
             )
-            assertEquals("11111111-1111-1111-1111-111111111111", published.uuid)
-            assertEquals(identity.peerIdHex, published.originPeerId)
-            assertEquals(0, published.hopCount)
+            assertEquals(created.channelIdHex, pub.channelIdHex)
+            assertEquals(idA.peerIdHex, pub.originPeerId)
+            assertEquals(0, pub.hopCount)
+            engineA.stop()
 
-            val expectedDigestHex = HawkNetProtocol.toHex(
-                HawkNetProtocol.computeStateDigest(listOf(published.uuid)),
-            )
-            awaitUntil { engine.localDigestHex.value == expectedDigestHex }
-            assertNotEquals(emptyDigestHex, engine.localDigestHex.value)
-            assertEquals(
-                identity.peerIdHex to expectedDigestHex,
-                transport.lastAdvertisedServiceData?.let(HawkNetProtocol::decodeServiceData),
-            )
-            assertEquals(listOf(published), engine.observeRecords().first())
-            assertEquals(published, engine.getLatestByType(RecordTypes.MATCH_REPORT))
+            val restartedA = MeshEngine(idA, storeA, transportA, config = fastTestConfig())
+            awaitUntil { restartedA.joinedChannels.value.size == 2 }
+            val restored = restartedA.getChannel(created.channelIdHex)!!
+            assertEquals("Team 2713 Scouting", restored.name)
+            assertEquals(listOf(pub), restored.observeRecords().first())
+            assertEquals(pub, restored.getLatestByType(RecordTypes.MATCH_REPORT))
 
-            engine.clearLocalRecords()
-            awaitUntil { engine.localDigestHex.value == emptyDigestHex }
-            assertTrue(engine.observeRecords().first().isEmpty())
-            assertEquals(
-                identity.peerIdHex to emptyDigestHex,
-                transport.lastAdvertisedServiceData?.let(HawkNetProtocol::decodeServiceData),
-            )
+            // Leaving removes channel from joinedChannels and persistence
+            restored.leave()
+            assertEquals(listOf(passA.channelIdHex), restartedA.joinedChannels.value.map { it.channelIdHex })
+            val publishAfterLeaveFailed = runCatching {
+                restored.publish(RecordTypes.HEARTBEAT, """{"ok":true}""")
+            }.isFailure
+            assertTrue("Publishing on a left channel must fail", publishAfterLeaveFailed)
+
+            // Restart again to verify leave() persisted
+            val restartedAgain = MeshEngine(idA, storeA, transportA, config = fastTestConfig())
+            awaitUntil { restartedAgain.joinedChannels.value.map { it.channelIdHex } == listOf(passA.channelIdHex) }
+            restartedAgain.stop()
+            restartedA.stop()
         } finally {
-            engine.stop()
+            engineA.stop()
+            engineB.stop()
         }
     }
 
     @Test
-    fun twoPeersDiscoverAndSyncBidirectionallyWithHigherPeerIdInitiating() = runBlocking {
+    fun twoPeersInSameChannelSyncEncryptedRecordsWithHigherPeerIdInitiating() = runBlocking {
         val bus = SimulatedMeshBus()
         val idA = PeerIdentity.fromHex("00000001")
         val idB = PeerIdentity.fromHex("00000002")
@@ -82,12 +96,15 @@ class MeshEngineTest {
         val engineB = MeshEngine(idB, InMemoryMeshLocalStore(), transportB, config = fastTestConfig())
 
         try {
-            val recA = engineA.publish(
+            val chA = engineA.createChannel(name = "2713")
+            val chB = engineB.joinFromUri(chA.toInviteUri())
+
+            val recA = chA.publish(
                 recordType = RecordTypes.MATCH_REPORT,
                 jsonPayload = """{"from":"A","match":12}""",
                 uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
             )
-            val recB = engineB.publish(
+            val recB = chB.publish(
                 recordType = RecordTypes.SUPER_SCOUT_NOTE,
                 jsonPayload = """{"from":"B","note":"fast cycle"}""",
                 uuid = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
@@ -109,25 +126,34 @@ class MeshEngineTest {
             assertEquals(0, transportA.initiatedSessions)
             assertTrue("Higher peer ID should initiate", transportB.initiatedSessions >= 1)
 
-            val recordsOnA = engineA.observeRecords().first().associateBy { it.uuid }
-            val recordsOnB = engineB.observeRecords().first().associateBy { it.uuid }
+            // Verify v1 12-byte Scan Response advertisement
+            val adA = HawkNetProtocol.decodeServiceData(transportA.lastAdvertisedServiceData!!)!!
+            assertEquals(HawkNetProtocol.PROTOCOL_VERSION, adA.protocolVersion)
+            assertEquals(idA.peerIdHex, adA.peerIdHex)
+            assertEquals(expectedDigest, adA.digestHex)
+
+            val recordsOnA = chA.observeRecords().first().associateBy { it.uuid }
+            val recordsOnB = chB.observeRecords().first().associateBy { it.uuid }
             assertEquals(2, recordsOnA.size)
             assertEquals(2, recordsOnB.size)
 
             assertEquals(0, recordsOnA.getValue(recA.uuid).hopCount)
             assertEquals(1, recordsOnA.getValue(recB.uuid).hopCount)
             assertEquals(idB.peerIdHex, recordsOnA.getValue(recB.uuid).originPeerId)
+            assertEquals(RecordTypes.SUPER_SCOUT_NOTE, recordsOnA.getValue(recB.uuid).recordType)
             assertEquals(recB.jsonPayload, recordsOnA.getValue(recB.uuid).jsonPayload)
 
             assertEquals(0, recordsOnB.getValue(recB.uuid).hopCount)
             assertEquals(1, recordsOnB.getValue(recA.uuid).hopCount)
             assertEquals(idA.peerIdHex, recordsOnB.getValue(recA.uuid).originPeerId)
+            assertEquals(RecordTypes.MATCH_REPORT, recordsOnB.getValue(recA.uuid).recordType)
             assertEquals(recA.jsonPayload, recordsOnB.getValue(recA.uuid).jsonPayload)
 
-            val peerBonA = engineA.peers.value.single { it.peerIdHex == idB.peerIdHex }
-            val peerAonB = engineB.peers.value.single { it.peerIdHex == idA.peerIdHex }
-            assertFalse(peerBonA.weInitiate)
-            assertTrue(peerAonB.weInitiate)
+            // Clearing local records on A's channel triggers re-sync back from B
+            val sessionsBeforeClear = transportB.initiatedSessions
+            chA.clearLocalRecords()
+            awaitUntil { chA.observeRecords().first().size == 2 }
+            assertTrue(transportB.initiatedSessions > sessionsBeforeClear)
         } finally {
             engineA.stop()
             engineB.stop()
@@ -135,7 +161,7 @@ class MeshEngineTest {
     }
 
     @Test
-    fun recordRelaysAcrossMultipleHopsInIndirectTopology() = runBlocking {
+    fun encryptedRecordRelaysAcrossNonMemberPeerWithoutExposingPlaintext() = runBlocking {
         val bus = SimulatedMeshBus()
         val idA = PeerIdentity.fromHex("00000001")
         val idB = PeerIdentity.fromHex("00000002")
@@ -146,31 +172,44 @@ class MeshEngineTest {
         bus.setLink(transportA.address, transportB.address, rssi = -50)
         bus.setLink(transportB.address, transportC.address, rssi = -50)
 
+        val storeB = InMemoryMeshLocalStore()
         val engineA = MeshEngine(idA, InMemoryMeshLocalStore(), transportA, config = fastTestConfig())
-        val engineB = MeshEngine(idB, InMemoryMeshLocalStore(), transportB, config = fastTestConfig())
+        val engineB = MeshEngine(idB, storeB, transportB, config = fastTestConfig())
         val engineC = MeshEngine(idC, InMemoryMeshLocalStore(), transportC, config = fastTestConfig())
 
         try {
+            val teamAChannelOnA = engineA.joinChannel("team-2713-secret", name = "2713")
+            val teamBChannelOnB = engineB.joinChannel("team-9999-other", name = "9999")
+            val teamAChannelOnC = engineC.joinChannel("team-2713-secret", name = "2713")
+
             engineA.start()
             engineB.start()
             engineC.start()
 
-            val recA = engineA.publish(
-                recordType = RecordTypes.MATCH_REPORT,
-                jsonPayload = """{"match":42,"team":2713}""",
+            val recA = teamAChannelOnA.publish(
+                recordType = RecordTypes.SUPER_SCOUT_NOTE,
+                jsonPayload = """{"secret":"autonomous left-side 5-piece"}""",
                 uuid = "11111111-2222-3333-4444-555555555555",
             )
 
             awaitUntil {
-                engineC.observeRecords().first().any { it.uuid == recA.uuid }
+                teamAChannelOnC.observeRecords().first().any { it.uuid == recA.uuid }
             }
 
-            val recOnB = engineB.observeRecords().first().single { it.uuid == recA.uuid }
-            val recOnC = engineC.observeRecords().first().single { it.uuid == recA.uuid }
-            assertEquals(1, recOnB.hopCount)
+            // Peer C (member of Team A's Channel) decrypts the Record intact with hopCount=2
+            val recOnC = teamAChannelOnC.observeRecords().first().single { it.uuid == recA.uuid }
             assertEquals(2, recOnC.hopCount)
             assertEquals(idA.peerIdHex, recOnC.originPeerId)
+            assertEquals(RecordTypes.SUPER_SCOUT_NOTE, recOnC.recordType)
             assertEquals(recA.jsonPayload, recOnC.jsonPayload)
+
+            // Peer B (non-member) relayed the opaque Envelope without exposing plaintext or leaking into its own Channel
+            assertTrue(teamBChannelOnB.observeRecords().first().isEmpty())
+            val rawRelayedOnB = storeB.getByUuids(listOf(recA.uuid)).single()
+            assertEquals(1, rawRelayedOnB.hopCount)
+            val rawBytesStr = String(rawRelayedOnB.payloadBytes, Charsets.ISO_8859_1)
+            assertFalse("Non-member relay must not see plaintext payload", rawBytesStr.contains("5-piece"))
+            assertFalse("Non-member relay must not see plaintext recordType", rawBytesStr.contains("super_scout_note"))
 
             assertFalse("A and C should not directly see each other", engineA.peers.value.any { it.peerIdHex == idC.peerIdHex })
             assertFalse("C and A should not directly see each other", engineC.peers.value.any { it.peerIdHex == idA.peerIdHex })
@@ -182,43 +221,64 @@ class MeshEngineTest {
     }
 
     @Test
-    fun idleSyncedPeersStaySilentAndClearingLocalRecordsTriggersResync() = runBlocking {
+    fun memberPeerRejectsTamperedAndTransplantedEnvelopesViaAadVerification() = runBlocking {
         val bus = SimulatedMeshBus()
-        val idA = PeerIdentity.fromHex("00000001")
-        val idB = PeerIdentity.fromHex("00000002")
-        val transportA = bus.registerPeer(idA.peerIdHex, address = "SIM:A")
-        val transportB = bus.registerPeer(idB.peerIdHex, address = "SIM:B")
+        val idRogue = PeerIdentity.fromHex("00000001")
+        val idMember = PeerIdentity.fromHex("00000002")
+        val transportRogue = bus.registerPeer(idRogue.peerIdHex, address = "SIM:ROGUE")
+        val transportMember = bus.registerPeer(idMember.peerIdHex, address = "SIM:MEMBER")
 
-        val engineA = MeshEngine(idA, InMemoryMeshLocalStore(), transportA, config = fastTestConfig())
-        val engineB = MeshEngine(idB, InMemoryMeshLocalStore(), transportB, config = fastTestConfig())
+        val rogueStore = InMemoryMeshLocalStore()
+        val memberStore = InMemoryMeshLocalStore()
+        val engineRogue = MeshEngine(idRogue, rogueStore, transportRogue, config = fastTestConfig())
+        val engineMember = MeshEngine(idMember, memberStore, transportMember, config = fastTestConfig())
 
         try {
-            val rec = engineB.publish(
-                recordType = RecordTypes.SCHEDULE,
-                jsonPayload = """{"event":"2026mawor"}""",
-                uuid = "cccccccc-cccc-cccc-cccc-cccccccccccc",
+            val ch1 = engineMember.createChannel(name = "Team 2713")
+            val ch2 = engineMember.createChannel(name = "Alliance")
+            val ch1Key = memberStore.getAllChannels().single { it.channelIdHex == ch1.channelIdHex }.keyBytes
+            val ch1Id = HawkNetCrypto.deriveChannelId(ch1Key)
+            val ch2Id = HawkNetProtocol.fromHex(ch2.channelIdHex)
+
+            // 1. Valid envelope for ch1
+            val validEnv = HawkNetCrypto.sealEnvelope(
+                keyBytes = ch1Key,
+                uuid = "11111111-1111-1111-1111-111111111111",
+                channelId = ch1Id,
+                createdAtMs = 1_000_000L,
+                plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, idRogue.peerIdHex, """{"valid":true}"""),
             )
-            engineA.start()
-            engineB.start()
+            // 2. Tampered AAD field (createdAtMs modified after sealing)
+            val tamperedEnv = HawkNetCrypto.sealEnvelope(
+                keyBytes = ch1Key,
+                uuid = "22222222-2222-2222-2222-222222222222",
+                channelId = ch1Id,
+                createdAtMs = 1_000_000L,
+                plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, idRogue.peerIdHex, """{"tampered":true}"""),
+            ).copy(createdAtMs = 9_999_999L)
+            // 3. Transplanted ciphertext from ch1 into ch2's channelId
+            val transplantedEnv = validEnv.copy(
+                uuid = "33333333-3333-3333-3333-333333333333",
+                channelId = ch2Id,
+            )
 
-            awaitUntil {
-                engineA.observeRecords().first().any { it.uuid == rec.uuid } &&
-                    engineB.peers.value.any { it.peerIdHex == idA.peerIdHex && it.isInSync }
-            }
+            rogueStore.insertIgnore(validEnv.toStored(receivedAtMs = 1_000L))
+            rogueStore.insertIgnore(tamperedEnv.toStored(receivedAtMs = 1_001L))
+            rogueStore.insertIgnore(transplantedEnv.toStored(receivedAtMs = 1_002L))
 
-            val sessionsAfterConverge = transportB.initiatedSessions
-            delay(120L)
-            assertEquals("Idle synced peers must not reopen sessions", sessionsAfterConverge, transportB.initiatedSessions)
+            engineRogue.start()
+            engineMember.start()
 
-            // Wipe A locally; B should detect digest change and re-sync the record back to A.
-            engineA.clearLocalRecords()
-            awaitUntil {
-                engineA.observeRecords().first().any { it.uuid == rec.uuid }
-            }
-            assertTrue("B should have initiated a new session after A cleared", transportB.initiatedSessions > sessionsAfterConverge)
+            awaitUntil { ch1.observeRecords().first().any { it.uuid == validEnv.uuid } }
+            delay(80L)
+
+            // Only the valid record is accepted; tampered and transplanted envelopes are rejected and not stored
+            assertEquals(listOf(validEnv.uuid), ch1.observeRecords().first().map { it.uuid })
+            assertTrue(ch2.observeRecords().first().isEmpty())
+            assertEquals(listOf(validEnv.uuid), memberStore.getAllUuidsSorted())
         } finally {
-            engineA.stop()
-            engineB.stop()
+            engineRogue.stop()
+            engineMember.stop()
         }
     }
 
@@ -243,24 +303,26 @@ class MeshEngineTest {
         val engineInit = MeshEngine(idInitiator, InMemoryMeshLocalStore(), transportInit, config = config, clock = nowMs::get)
 
         try {
-            engineWeak.publish(RecordTypes.HEARTBEAT, """{"peer":"weak"}""", uuid = "11111111-0000-0000-0000-000000000001")
-            engineStrong.publish(RecordTypes.HEARTBEAT, """{"peer":"strong"}""", uuid = "22222222-0000-0000-0000-000000000002")
+            val chWeak = engineWeak.joinChannel("shared-rssi-test")
+            val chStrong = engineStrong.joinChannel("shared-rssi-test")
+            val chInit = engineInit.joinChannel("shared-rssi-test")
+
+            chWeak.publish(RecordTypes.HEARTBEAT, """{"peer":"weak"}""", uuid = "11111111-0000-0000-0000-000000000001")
+            chStrong.publish(RecordTypes.HEARTBEAT, """{"peer":"strong"}""", uuid = "22222222-0000-0000-0000-000000000002")
 
             engineWeak.start()
             engineStrong.start()
-            // Wait until both non-initiators have published their advertisements before starting initiator.
             awaitUntil {
                 transportWeak.lastAdvertisedServiceData != null &&
                     transportStrong.lastAdvertisedServiceData != null
             }
 
             engineInit.start()
-            awaitUntil { engineInit.observeRecords().first().size == 2 }
+            awaitUntil { chInit.observeRecords().first().size == 2 }
 
             assertTrue("Expected at least 2 sessions initiated", transportInit.initiatedPeerIds.size >= 2)
             assertEquals("Stronger RSSI peer must be synced first", idStrong.peerIdHex, transportInit.initiatedPeerIds.first())
 
-            // Peers leave BLE range (stop advertising), then virtual clock advances past stalePeerTimeoutMs.
             engineWeak.stop()
             engineStrong.stop()
             nowMs.addAndGet(2_000L)
@@ -273,7 +335,7 @@ class MeshEngineTest {
     }
 
     @Test
-    fun syncsMultiKilobyteRecordOverMinimumBleMtu23() = runBlocking {
+    fun syncsMultiKilobyteEncryptedRecordOverMinimumBleMtu23() = runBlocking {
         val bus = SimulatedMeshBus(defaultMtu = HawkNetProtocol.DEFAULT_MTU)
         val idA = PeerIdentity.fromHex("00000010")
         val idB = PeerIdentity.fromHex("00000020")
@@ -284,8 +346,11 @@ class MeshEngineTest {
         val engineB = MeshEngine(idB, InMemoryMeshLocalStore(), transportB, config = fastTestConfig())
 
         try {
+            val chA = engineA.createChannel(name = "MTU Test")
+            val chB = engineB.joinFromUri(chA.toInviteUri())
+
             val largePayload = """{"notes":"${"z".repeat(4096)}"}"""
-            val rec = engineA.publish(
+            val rec = chA.publish(
                 recordType = RecordTypes.SUPER_SCOUT_NOTE,
                 jsonPayload = largePayload,
                 uuid = "dddddddd-dddd-dddd-dddd-dddddddddddd",
@@ -293,8 +358,8 @@ class MeshEngineTest {
             engineA.start()
             engineB.start()
 
-            awaitUntil { engineB.observeRecords().first().any { it.uuid == rec.uuid } }
-            val received = engineB.observeRecords().first().single { it.uuid == rec.uuid }
+            awaitUntil { chB.observeRecords().first().any { it.uuid == rec.uuid } }
+            val received = chB.observeRecords().first().single { it.uuid == rec.uuid }
             assertEquals(largePayload, received.jsonPayload)
             assertEquals(1, received.hopCount)
         } finally {

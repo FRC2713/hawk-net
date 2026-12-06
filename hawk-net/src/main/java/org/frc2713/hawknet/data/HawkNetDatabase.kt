@@ -6,9 +6,14 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import java.util.concurrent.ConcurrentHashMap
 
-@Database(entities = [RecordEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [RecordEntity::class, ChannelEntity::class],
+    version = 2,
+    exportSchema = false,
+)
 internal abstract class HawkNetDatabase : RoomDatabase() {
     abstract fun recordDao(): RecordDao
+    abstract fun channelDao(): ChannelDao
 
     companion object {
         private val instances = ConcurrentHashMap<String, HawkNetDatabase>()

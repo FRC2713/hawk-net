@@ -104,7 +104,7 @@ internal class AndroidBleTransport(
             .addServiceData(serviceParcelUuid, serviceData)
             .build()
 
-        lastAdvertisedDigestPreview = HawkNetProtocol.decodeServiceData(serviceData)?.second?.take(8) ?: ""
+        lastAdvertisedDigestPreview = HawkNetProtocol.decodeServiceData(serviceData)?.digestHex?.take(8) ?: ""
         try {
             adv.startAdvertising(settings, advData, scanResponse, advertiseCallback)
             isAdvertising = true
