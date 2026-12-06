@@ -41,6 +41,11 @@ class HawkNetChannel internal constructor(
     fun observeRecordsByType(recordType: String): Flow<List<HawkNetRecord>> =
         engine.observeRecordsByType(channelIdHex, recordType)
 
+    /**
+     * Observes raw encrypted [HawkNetEnvelope]s stored locally for this Channel without decrypting them.
+     */
+    fun observeRawEnvelopes(): Flow<List<HawkNetEnvelope>> = engine.observeRawEnvelopes(channelIdHex)
+
     suspend fun getLatestByType(recordType: String): HawkNetRecord? =
         engine.getLatestByType(channelIdHex, recordType)
 

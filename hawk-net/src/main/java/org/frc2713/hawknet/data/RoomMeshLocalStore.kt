@@ -22,6 +22,10 @@ internal class RoomMeshLocalStore(
         channelDao.deleteById(channelIdHex)
     }
 
+    override fun observeAllEnvelopes(): Flow<List<StoredEnvelope>> {
+        return recordDao.observeAll().map { list -> list.map { it.toStored() } }
+    }
+
     override fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>> {
         return recordDao.observeByChannel(channelIdHex).map { list -> list.map { it.toStored() } }
     }

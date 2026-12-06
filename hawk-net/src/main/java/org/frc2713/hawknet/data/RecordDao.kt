@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 internal interface RecordDao {
+    @Query("SELECT * FROM records ORDER BY receivedAtMs DESC")
+    fun observeAll(): Flow<List<RecordEntity>>
+
     @Query("SELECT * FROM records WHERE channelIdHex = :channelIdHex ORDER BY receivedAtMs DESC")
     fun observeByChannel(channelIdHex: String): Flow<List<RecordEntity>>
 

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import org.frc2713.hawknet.ble.AndroidBleTransport
 import org.frc2713.hawknet.data.HawkNetDatabase
@@ -88,6 +89,20 @@ class HawkNetClient private constructor(
      */
     fun getChannel(channelIdHex: String): HawkNetChannel? =
         engine.getChannel(channelIdHex)
+
+    /**
+     * Observes all raw encrypted [HawkNetEnvelope]s stored locally across both Subscribed
+     * Channels and the foreign Relay Buffer without decrypting payloads.
+     */
+    fun observeRawEnvelopes(): Flow<List<HawkNetEnvelope>> =
+        engine.observeRawEnvelopes()
+
+    /**
+     * Observes raw encrypted [HawkNetEnvelope]s stored locally for a specific [channelIdHex]
+     * (whether subscribed or buffered in the Relay Buffer).
+     */
+    fun observeRawEnvelopes(channelIdHex: String): Flow<List<HawkNetEnvelope>> =
+        engine.observeRawEnvelopes(channelIdHex)
 
     companion object {
         private const val TAG = "HawkNet"

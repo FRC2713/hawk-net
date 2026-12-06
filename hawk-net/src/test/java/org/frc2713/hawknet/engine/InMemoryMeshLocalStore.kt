@@ -22,6 +22,8 @@ internal class InMemoryMeshLocalStore : MeshLocalStore {
         channels.remove(channelIdHex)
     }
 
+    override fun observeAllEnvelopes(): Flow<List<StoredEnvelope>> = snapshot
+
     override fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>> {
         return snapshot.map { list -> list.filter { it.channelIdHex == channelIdHex } }
     }

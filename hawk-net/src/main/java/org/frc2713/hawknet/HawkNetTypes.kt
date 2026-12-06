@@ -30,6 +30,57 @@ data class HawkNetRecord(
 )
 
 /**
+ * Raw wire-level Envelope carrying an encrypted Record payload and cleartext routing metadata.
+ *
+ * Exposed for blind encrypted export (such as via `:hawk-net-bridge`) without decrypting
+ * the payload or requiring Channel membership.
+ */
+data class HawkNetEnvelope(
+    val uuid: String,
+    val channelIdHex: String,
+    val protocolVersion: Int,
+    val flags: Int,
+    val createdAtMs: Long,
+    val ttlSec: Int,
+    val hopCount: Int,
+    val maxHops: Int,
+    val payloadBytes: ByteArray,
+    val receivedAtMs: Long,
+    val isRelayBuffer: Boolean,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is HawkNetEnvelope) return false
+        return uuid == other.uuid &&
+            channelIdHex == other.channelIdHex &&
+            protocolVersion == other.protocolVersion &&
+            flags == other.flags &&
+            createdAtMs == other.createdAtMs &&
+            ttlSec == other.ttlSec &&
+            hopCount == other.hopCount &&
+            maxHops == other.maxHops &&
+            payloadBytes.contentEquals(other.payloadBytes) &&
+            receivedAtMs == other.receivedAtMs &&
+            isRelayBuffer == other.isRelayBuffer
+    }
+
+    override fun hashCode(): Int {
+        var result = uuid.hashCode()
+        result = 31 * result + channelIdHex.hashCode()
+        result = 31 * result + protocolVersion
+        result = 31 * result + flags
+        result = 31 * result + createdAtMs.hashCode()
+        result = 31 * result + ttlSec
+        result = 31 * result + hopCount
+        result = 31 * result + maxHops
+        result = 31 * result + payloadBytes.contentHashCode()
+        result = 31 * result + receivedAtMs.hashCode()
+        result = 31 * result + isRelayBuffer.hashCode()
+        return result
+    }
+}
+
+/**
  * Snapshot of a nearby Peer discovered over BLE.
  */
 data class HawkNetPeer(
