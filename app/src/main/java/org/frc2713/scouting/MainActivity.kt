@@ -25,6 +25,9 @@ import kotlinx.coroutines.launch
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.RecordTypes
+import org.frc2713.hawknet.ui.ChannelInviteJoinDialog
+import org.frc2713.hawknet.ui.ChannelInviteQrDialog
+import org.frc2713.hawknet.ui.HawkNetInspectorSheet
 import org.frc2713.scouting.data.SampleRecordFactory
 import org.frc2713.scouting.ui.MeshPocScreen
 import java.util.UUID
@@ -78,11 +81,17 @@ class MainActivity : ComponentActivity() {
                 val stats by mesh.stats.collectAsState()
                 val logs by mesh.logs.collectAsState()
                 val channels by mesh.joinedChannels.collectAsState()
-                val activeChannel = channels.firstOrNull()
+                var selectedChannelId by remember { mutableStateOf<String?>(null) }
+                val activeChannel = channels.firstOrNull { it.channelIdHex == selectedChannelId }
+                    ?: channels.firstOrNull()
                 val recordsFlow = remember(activeChannel?.channelIdHex) {
                     activeChannel?.observeRecords() ?: flowOf(emptyList())
                 }
                 val records by recordsFlow.collectAsState(initial = emptyList())
+
+                var showInspectorSheet by remember { mutableStateOf(false) }
+                var qrChannel by remember { mutableStateOf<HawkNetChannel?>(null) }
+                var showJoinDialog by remember { mutableStateOf(false) }
 
                 MeshPocScreen(
                     peerIdHex = mesh.peerIdHex,
@@ -124,7 +133,42 @@ class MainActivity : ComponentActivity() {
                             ch.clearLocalRecords()
                         }
                     },
+                    onOpenInspector = { showInspectorSheet = true },
+                    onShareChannelQr = activeChannel?.let { ch -> { qrChannel = ch } },
+                    onOpenJoinInvite = { showJoinDialog = true },
                 )
+
+                if (showInspectorSheet) {
+                    HawkNetInspectorSheet(
+                        client = mesh,
+                        onDismissRequest = { showInspectorSheet = false },
+                        onShareChannel = { ch ->
+                            showInspectorSheet = false
+                            qrChannel = ch
+                        },
+                        onJoinChannelClick = {
+                            showInspectorSheet = false
+                            showJoinDialog = true
+                        },
+                    )
+                }
+
+                qrChannel?.let { ch ->
+                    ChannelInviteQrDialog(
+                        channel = ch,
+                        onDismissRequest = { qrChannel = null },
+                    )
+                }
+
+                if (showJoinDialog) {
+                    ChannelInviteJoinDialog(
+                        client = mesh,
+                        onDismissRequest = { showJoinDialog = false },
+                        onJoined = { joined ->
+                            selectedChannelId = joined.channelIdHex
+                        },
+                    )
+                }
             }
         }
     }

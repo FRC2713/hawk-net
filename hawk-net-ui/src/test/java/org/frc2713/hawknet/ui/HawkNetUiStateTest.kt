@@ -1,0 +1,106 @@
+package org.frc2713.hawknet.ui
+
+import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetStats
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HawkNetUiStateTest {
+
+    private fun peer(
+        peerIdHex: String = "01020304",
+        isInSync: Boolean = false,
+        isSyncing: Boolean = false,
+    ) = HawkNetPeer(
+        peerIdHex = peerIdHex,
+        address = "00:11:22:33:44:55",
+        rssi = -62,
+        digestHex = "abcdef01234567",
+        isInSync = isInSync,
+        isSyncing = isSyncing,
+        weInitiate = true,
+        lastSeenMs = 1_000L,
+    )
+
+    @Test
+    fun `derives STOPPED status when Mesh is not running`() {
+        val state = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = false,
+            stats = HawkNetStats(nearbyPeersTotal = 3, nearbySameChannelPeers = 2),
+            peers = listOf(peer(isSyncing = true)),
+        )
+
+        assertEquals(HawkNetBadgeStatus.STOPPED, state.status)
+        assertEquals("Mesh Off", state.label)
+        assertFalse(state.isSyncing)
+    }
+
+    @Test
+    fun `derives SCANNING status when running with zero nearby Peers`() {
+        val state = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = true,
+            stats = HawkNetStats(nearbyPeersTotal = 0, nearbySameChannelPeers = 0),
+            peers = emptyList(),
+        )
+
+        assertEquals(HawkNetBadgeStatus.SCANNING, state.status)
+        assertEquals("Scanning", state.label)
+        assertEquals(0, state.peerCount)
+        assertFalse(state.isSyncing)
+    }
+
+    @Test
+    fun `derives ACTIVE status with singular and plural Peer labels`() {
+        val onePeer = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = true,
+            stats = HawkNetStats(nearbyPeersTotal = 1, nearbySameChannelPeers = 1),
+            peers = listOf(peer(isInSync = true)),
+        )
+        assertEquals(HawkNetBadgeStatus.ACTIVE, onePeer.status)
+        assertEquals("Mesh · 1 peer", onePeer.label)
+        assertEquals(1, onePeer.sameChannelPeerCount)
+
+        val threePeers = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = true,
+            stats = HawkNetStats(nearbyPeersTotal = 3, nearbySameChannelPeers = 2),
+            peers = listOf(peer(isInSync = true)),
+        )
+        assertEquals(HawkNetBadgeStatus.ACTIVE, threePeers.status)
+        assertEquals("Mesh · 3 peers", threePeers.label)
+        assertEquals(2, threePeers.sameChannelPeerCount)
+    }
+
+    @Test
+    fun `derives SYNCING status when any Peer is actively syncing`() {
+        val state = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = true,
+            stats = HawkNetStats(nearbyPeersTotal = 2, nearbySameChannelPeers = 1),
+            peers = listOf(peer(peerIdHex = "01020304", isSyncing = true)),
+        )
+
+        assertEquals(HawkNetBadgeStatus.SYNCING, state.status)
+        assertEquals("Syncing · 2 peers", state.label)
+        assertTrue(state.isSyncing)
+    }
+
+    @Test
+    fun `formats byte counts and clamps Relay Buffer fraction`() {
+        assertEquals("0 B", HawkNetUiFormatter.formatBytes(0L))
+        assertEquals("512 B", HawkNetUiFormatter.formatBytes(512L))
+        assertEquals("1.5 KB", HawkNetUiFormatter.formatBytes(1536L))
+        assertEquals("2.0 MB", HawkNetUiFormatter.formatBytes(2L * 1024L * 1024L))
+
+        assertEquals(0f, HawkNetUiFormatter.relayBufferFraction(0L, 4L * 1024L * 1024L), 0.0001f)
+        assertEquals(0.5f, HawkNetUiFormatter.relayBufferFraction(2L * 1024L * 1024L, 4L * 1024L * 1024L), 0.0001f)
+        assertEquals(1f, HawkNetUiFormatter.relayBufferFraction(8L * 1024L * 1024L, 4L * 1024L * 1024L), 0.0001f)
+    }
+
+    @Test
+    fun `formats Peer sync status labels`() {
+        assertEquals("Syncing", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = true, isInSync = false)))
+        assertEquals("In Sync", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = false, isInSync = true)))
+        assertEquals("Needs Sync", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = false, isInSync = false)))
+    }
+}

@@ -11,11 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,6 +36,8 @@ import androidx.compose.ui.unit.sp
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.HawkNetStats
+import org.frc2713.hawknet.ui.HawkNetStatusBadge
+import org.frc2713.hawknet.ui.HawkNetUiFormatter
 import org.frc2713.scouting.data.SampleRecordFactory
 
 @Composable
@@ -56,6 +56,9 @@ fun MeshPocScreen(
     onRequestPermissions: () -> Unit,
     onCreateSampleRecord: () -> Unit,
     onClearLocalRecords: () -> Unit,
+    onOpenInspector: () -> Unit = {},
+    onShareChannelQr: (() -> Unit)? = null,
+    onOpenJoinInvite: () -> Unit = {},
 ) {
     Surface(
         modifier = Modifier
@@ -95,22 +98,12 @@ fun MeshPocScreen(
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .background(
-                                color = if (isRunning) Color(0xFF2ECC71) else Color(0xFFE74C3C),
-                                shape = CircleShape,
-                            ),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isRunning) "Mesh Active" else "Stopped",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                    )
-                }
+                HawkNetStatusBadge(
+                    isRunning = isRunning,
+                    stats = stats,
+                    peers = peers,
+                    onClick = onOpenInspector,
+                )
             }
 
             if (!hasBlePermissions) {
@@ -155,6 +148,14 @@ fun MeshPocScreen(
                 OutlinedButton(onClick = onClearLocalRecords) {
                     Text("Clear Local")
                 }
+                if (onShareChannelQr != null) {
+                    OutlinedButton(onClick = onShareChannelQr) {
+                        Text("Share QR")
+                    }
+                }
+                OutlinedButton(onClick = onOpenJoinInvite) {
+                    Text("Join Invite")
+                }
             }
 
             // Live Mesh Telemetry (HawkNetStats)
@@ -185,7 +186,7 @@ fun MeshPocScreen(
                         )
                         TelemetryStatItem(
                             label = "Relay Buffer",
-                            value = "${stats.relayBufferRecordCount} (${formatBytes(stats.relayBufferBytes)})",
+                            value = "${stats.relayBufferRecordCount} (${HawkNetUiFormatter.formatBytes(stats.relayBufferBytes)})",
                             modifier = Modifier.weight(1f),
                         )
                         TelemetryStatItem(
@@ -388,10 +389,4 @@ private fun TelemetryStatItem(
             fontSize = 13.sp,
         )
     }
-}
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
-    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
-    else -> "$bytes B"
 }

@@ -1,0 +1,104 @@
+package org.frc2713.hawknet.ui
+
+import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetStats
+import org.frc2713.hawknet.RelayBufferConfig
+import java.util.Locale
+
+/**
+ * High-level Mesh status displayed by [HawkNetStatusBadge].
+ */
+enum class HawkNetBadgeStatus {
+    STOPPED,
+    SCANNING,
+    ACTIVE,
+    SYNCING,
+}
+
+/**
+ * Pure presentation state derived from [HawkNetClient] flows for [HawkNetStatusBadge].
+ */
+data class HawkNetStatusUiState(
+    val status: HawkNetBadgeStatus,
+    val label: String,
+    val peerCount: Int,
+    val sameChannelPeerCount: Int,
+    val isSyncing: Boolean,
+)
+
+/**
+ * Pure-JVM presentation formatters for HawkNet UI components.
+ */
+object HawkNetUiFormatter {
+
+    fun deriveBadgeState(
+        isRunning: Boolean,
+        stats: HawkNetStats,
+        peers: List<HawkNetPeer> = emptyList(),
+    ): HawkNetStatusUiState {
+        if (!isRunning) {
+            return HawkNetStatusUiState(
+                status = HawkNetBadgeStatus.STOPPED,
+                label = "Mesh Off",
+                peerCount = 0,
+                sameChannelPeerCount = 0,
+                isSyncing = false,
+            )
+        }
+
+        val peerCount = maxOf(stats.nearbyPeersTotal, peers.size)
+        val sameChannelCount = stats.nearbySameChannelPeers
+        val isSyncing = peers.any { it.isSyncing }
+
+        return when {
+            isSyncing -> HawkNetStatusUiState(
+                status = HawkNetBadgeStatus.SYNCING,
+                label = if (peerCount > 0) "Syncing · ${formatPeerCount(peerCount)}" else "Syncing",
+                peerCount = peerCount,
+                sameChannelPeerCount = sameChannelCount,
+                isSyncing = true,
+            )
+
+            peerCount > 0 -> HawkNetStatusUiState(
+                status = HawkNetBadgeStatus.ACTIVE,
+                label = "Mesh · ${formatPeerCount(peerCount)}",
+                peerCount = peerCount,
+                sameChannelPeerCount = sameChannelCount,
+                isSyncing = false,
+            )
+
+            else -> HawkNetStatusUiState(
+                status = HawkNetBadgeStatus.SCANNING,
+                label = "Scanning",
+                peerCount = 0,
+                sameChannelPeerCount = 0,
+                isSyncing = false,
+            )
+        }
+    }
+
+    fun formatPeerCount(count: Int): String = if (count == 1) "1 peer" else "$count peers"
+
+    fun formatBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+            safe >= 1024L -> String.format(Locale.US, "%.1f KB", safe / 1024.0)
+            else -> "$safe B"
+        }
+    }
+
+    fun relayBufferFraction(
+        relayBufferBytes: Long,
+        maxBytes: Long = RelayBufferConfig.DEFAULT_MAX_TOTAL_BYTES,
+    ): Float {
+        if (maxBytes <= 0L) return 0f
+        return (relayBufferBytes.toFloat() / maxBytes.toFloat()).coerceIn(0f, 1f)
+    }
+
+    fun peerStatusLabel(peer: HawkNetPeer): String = when {
+        peer.isSyncing -> "Syncing"
+        peer.isInSync -> "In Sync"
+        else -> "Needs Sync"
+    }
+}

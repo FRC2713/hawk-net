@@ -40,6 +40,7 @@ android {
 
 dependencies {
     implementation(project(":hawk-net"))
+    implementation(project(":hawk-net-ui"))
 
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)
