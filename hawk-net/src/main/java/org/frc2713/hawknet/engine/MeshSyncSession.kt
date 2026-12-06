@@ -24,6 +24,22 @@ internal data class MeshSyncCallbacks(
     val log: (String) -> Unit,
 )
 
+internal data class SyncSessionResult(
+    val completed: Boolean,
+    val recordsSent: Int = 0,
+    val recordsReceived: Int = 0,
+    val totalWireBytes: Int = 0,
+    val transferDurationMs: Long = 0L,
+) {
+    val throughputKBps: Double?
+        get() = if (completed && (recordsSent + recordsReceived) > 0 && totalWireBytes > 0) {
+            val effectiveMs = transferDurationMs.coerceAtLeast(1L)
+            (totalWireBytes * 1000.0 / effectiveMs) / 1024.0
+        } else {
+            null
+        }
+}
+
 internal object MeshSyncSession {
     suspend fun runClient(
         scope: CoroutineScope,
@@ -32,7 +48,7 @@ internal object MeshSyncSession {
         callbacks: MeshSyncCallbacks,
         timeoutMs: Long,
         clock: () -> Long,
-    ): Boolean {
+    ): SyncSessionResult {
         val tStart = clock()
         val transferCounter = AtomicInteger(1)
         val writeMutex = Mutex()
@@ -192,11 +208,17 @@ internal object MeshSyncSession {
                         "setupMs=${tReady - tStart} xferMs=$xferMs totalMs=${tEnd - tStart} " +
                         "wireBytes=$totalWireBytes rateKBps=${"%.2f".format(kbps)}",
                 )
-                true
+                SyncSessionResult(
+                    completed = true,
+                    recordsSent = recordsSent,
+                    recordsReceived = recordsReceived,
+                    totalWireBytes = totalWireBytes,
+                    transferDurationMs = xferMs,
+                )
             }
         } catch (e: Exception) {
             callbacks.log("Client: sync aborted with $peerIdHex (${e.message})")
-            false
+            SyncSessionResult(completed = false)
         } finally {
             inboundJob?.cancel()
             connection.close()
