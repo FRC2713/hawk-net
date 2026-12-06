@@ -5,11 +5,14 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import org.frc2713.hawknet.HawkNetRadioMode
+import org.frc2713.hawknet.protocol.FrameReassembler
+import org.frc2713.hawknet.protocol.HawkNetMessage
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 internal class SimulatedMeshBus(
     private val defaultRssi: Int = -55,
@@ -19,10 +22,42 @@ internal class SimulatedMeshBus(
     private val links = ConcurrentHashMap<Pair<String, String>, Int>()
     private val activeEdges = ConcurrentHashMap<Pair<String, String>, AtomicInteger>()
     private val dualInitCollisions = AtomicInteger(0)
+    private val _frameCountsByType = ConcurrentHashMap<Byte, AtomicInteger>()
+    private val _wireBytesByFrameType = ConcurrentHashMap<Byte, AtomicLong>()
+    private val _decodedMessages = CopyOnWriteArrayList<HawkNetMessage>()
     private var explicitTopology = false
 
     val simultaneousDualInitCollisions: Int
         get() = dualInitCollisions.get()
+
+    val frameCountsByType: Map<Byte, Int>
+        get() = _frameCountsByType.mapValues { it.value.get() }
+
+    val wireBytesByFrameType: Map<Byte, Long>
+        get() = _wireBytesByFrameType.mapValues { it.value.get() }
+
+    val totalWireBytes: Long
+        get() = _wireBytesByFrameType.values.sumOf { it.get() }
+
+    val decodedMessages: List<HawkNetMessage>
+        get() = _decodedMessages.toList()
+
+    fun resetTelemetry() {
+        _frameCountsByType.clear()
+        _wireBytesByFrameType.clear()
+        _decodedMessages.clear()
+    }
+
+    internal fun recordFrame(frame: ByteArray, reassembler: FrameReassembler) {
+        if (frame.size >= HawkNetProtocol.FRAME_HEADER_BYTES) {
+            val frameType = frame[1]
+            _frameCountsByType.computeIfAbsent(frameType) { AtomicInteger(0) }.incrementAndGet()
+            _wireBytesByFrameType.computeIfAbsent(frameType) { AtomicLong(0L) }.addAndGet(frame.size.toLong())
+            runCatching { reassembler.onFrame(frame) }.getOrNull()?.let { msg ->
+                _decodedMessages.add(msg)
+            }
+        }
+    }
 
     fun registerPeer(peerIdHex: String, address: String = "SIM:$peerIdHex"): SimulatedMeshTransport {
         val transport = SimulatedMeshTransport(this, address)
@@ -82,6 +117,7 @@ internal class SimulatedMeshBus(
             mtu = mtu,
             outbound = clientToServer,
             inbound = serverToClient,
+            onFrameSent = { frame, reassembler -> recordFrame(frame, reassembler) },
             onClose = releaseEdge,
         )
         val serverConn = SimulatedMeshConnection(
@@ -89,6 +125,7 @@ internal class SimulatedMeshBus(
             mtu = mtu,
             outbound = serverToClient,
             inbound = clientToServer,
+            onFrameSent = { frame, reassembler -> recordFrame(frame, reassembler) },
             onClose = releaseEdge,
         )
         server.deliverIncomingConnection(serverConn)
@@ -198,12 +235,16 @@ private class SimulatedMeshConnection(
     override val mtu: Int,
     private val outbound: Channel<ByteArray>,
     private val inbound: Channel<ByteArray>,
+    private val onFrameSent: (ByteArray, FrameReassembler) -> Unit = { _, _ -> },
     private val onClose: () -> Unit = {},
 ) : MeshConnection {
+    private val outboundReassembler = FrameReassembler()
     override val incomingFrames: ReceiveChannel<ByteArray> = inbound
 
     override suspend fun sendFrame(frame: ByteArray) {
-        outbound.send(frame.copyOf())
+        val copy = frame.copyOf()
+        onFrameSent(copy, outboundReassembler)
+        outbound.send(copy)
     }
 
     override fun close() {
