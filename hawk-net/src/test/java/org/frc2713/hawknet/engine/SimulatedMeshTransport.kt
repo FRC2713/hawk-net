@@ -17,9 +17,14 @@ internal class SimulatedMeshBus(
 ) {
     private val peersByAddress = ConcurrentHashMap<String, SimulatedMeshTransport>()
     private val links = ConcurrentHashMap<Pair<String, String>, Int>()
+    private val failingLinks = ConcurrentHashMap<Pair<String, String>, Boolean>()
+    private val frameSendHooks = ConcurrentHashMap<Pair<String, String>, () -> Unit>()
     private val activeEdges = ConcurrentHashMap<Pair<String, String>, AtomicInteger>()
     private val dualInitCollisions = AtomicInteger(0)
     private var explicitTopology = false
+    private val adHoldLock = Any()
+    private var holdAdvertisements: Boolean = false
+    private val heldAdvertisements = mutableListOf<() -> Unit>()
 
     val simultaneousDualInitCollisions: Int
         get() = dualInitCollisions.get()
@@ -36,6 +41,26 @@ internal class SimulatedMeshBus(
         links[addressB to addressA] = rssi
     }
 
+    fun setLinkConnectFailure(addressA: String, addressB: String, fail: Boolean) {
+        if (fail) {
+            failingLinks[addressA to addressB] = true
+            failingLinks[addressB to addressA] = true
+        } else {
+            failingLinks.remove(addressA to addressB)
+            failingLinks.remove(addressB to addressA)
+        }
+    }
+
+    fun setLinkFrameHook(addressA: String, addressB: String, onFrameSent: (() -> Unit)?) {
+        if (onFrameSent != null) {
+            frameSendHooks[addressA to addressB] = onFrameSent
+            frameSendHooks[addressB to addressA] = onFrameSent
+        } else {
+            frameSendHooks.remove(addressA to addressB)
+            frameSendHooks.remove(addressB to addressA)
+        }
+    }
+
     internal fun onPeerStarted(peer: SimulatedMeshTransport) {
         // Deliver existing advertisements from reachable peers to the newly started peer.
         for (other in peersByAddress.values) {
@@ -46,18 +71,45 @@ internal class SimulatedMeshBus(
         }
     }
 
+    fun holdAdvertisements() {
+        synchronized(adHoldLock) {
+            holdAdvertisements = true
+        }
+    }
+
+    fun flushHeldAdvertisements() {
+        val pending = synchronized(adHoldLock) {
+            holdAdvertisements = false
+            val copy = heldAdvertisements.toList()
+            heldAdvertisements.clear()
+            copy
+        }
+        pending.forEach { it() }
+    }
+
     internal fun broadcastAdvertisement(sender: SimulatedMeshTransport, serviceData: ByteArray) {
+        val toDeliverNow = mutableListOf<() -> Unit>()
         for (other in peersByAddress.values) {
             if (other.address == sender.address) continue
             val rssi = rssiBetween(sender.address, other.address) ?: continue
-            other.deliverAdvertisement(sender.address, rssi, serviceData.copyOf())
+            val copy = serviceData.copyOf()
+            val action = { other.deliverAdvertisement(sender.address, rssi, copy) }
+            synchronized(adHoldLock) {
+                if (holdAdvertisements) {
+                    heldAdvertisements.add(action)
+                } else {
+                    toDeliverNow.add(action)
+                }
+            }
         }
+        toDeliverNow.forEach { it() }
     }
 
     internal fun openConnection(client: SimulatedMeshTransport, targetAddress: String): MeshConnection? {
         val server = peersByAddress[targetAddress] ?: return null
         if (!server.isStarted) return null
         if (rssiBetween(client.address, server.address) == null) return null
+        if (failingLinks[client.address to server.address] == true) return null
 
         val edge = client.address to server.address
         val reverseEdge = server.address to client.address
@@ -82,6 +134,7 @@ internal class SimulatedMeshBus(
             mtu = mtu,
             outbound = clientToServer,
             inbound = serverToClient,
+            onFrameSent = { frameSendHooks[edge]?.invoke() },
             onClose = releaseEdge,
         )
         val serverConn = SimulatedMeshConnection(
@@ -89,6 +142,7 @@ internal class SimulatedMeshBus(
             mtu = mtu,
             outbound = serverToClient,
             inbound = clientToServer,
+            onFrameSent = { frameSendHooks[reverseEdge]?.invoke() },
             onClose = releaseEdge,
         )
         server.deliverIncomingConnection(serverConn)
@@ -198,11 +252,13 @@ private class SimulatedMeshConnection(
     override val mtu: Int,
     private val outbound: Channel<ByteArray>,
     private val inbound: Channel<ByteArray>,
+    private val onFrameSent: () -> Unit = {},
     private val onClose: () -> Unit = {},
 ) : MeshConnection {
     override val incomingFrames: ReceiveChannel<ByteArray> = inbound
 
     override suspend fun sendFrame(frame: ByteArray) {
+        onFrameSent()
         outbound.send(frame.copyOf())
     }
 

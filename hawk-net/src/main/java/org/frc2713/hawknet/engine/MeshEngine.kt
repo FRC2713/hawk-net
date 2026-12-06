@@ -43,6 +43,7 @@ internal class MeshEngine(
     private val clock: () -> Long = System::currentTimeMillis,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val onLog: (String) -> Unit = {},
+    private val candidateScorer: SyncCandidateScorer = LinkQualityCandidateScorer(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val advMutex = Mutex()
@@ -85,6 +86,7 @@ internal class MeshEngine(
         var lastSyncedRemoteDigestHex: String? = null,
         var isSyncing: Boolean = false,
         @Volatile var remoteSubscribedChannelIds: Set<String> = emptySet(),
+        @Volatile var linkHealth: PeerLinkHealth = PeerLinkHealth(),
     )
 
     private val trackedPeers = ConcurrentHashMap<String, TrackedPeer>()
@@ -365,7 +367,11 @@ internal class MeshEngine(
         val localDigest = _localDigestHex.value
         trackedPeers.values.forEach { peer ->
             if (peer.digestHex != localDigest && !peer.isSyncing) {
-                peer.lastSyncAttemptMs = 0L
+                val updatedHealth = peer.linkHealth.halveBackoff()
+                peer.linkHealth = updatedHealth
+                if (updatedHealth.consecutiveFailures == 0) {
+                    peer.lastSyncAttemptMs = 0L
+                }
                 peer.lastSyncedRemoteDigestHex = null
             }
         }
@@ -467,7 +473,9 @@ internal class MeshEngine(
             }
             trackedPeers.values.forEach { peer ->
                 if (!peer.isSyncing) {
-                    peer.lastSyncAttemptMs = 0L
+                    if (peer.linkHealth.consecutiveFailures == 0) {
+                        peer.lastSyncAttemptMs = 0L
+                    }
                     peer.lastSyncedRemoteDigestHex = null
                 }
             }
@@ -583,6 +591,7 @@ internal class MeshEngine(
             existing.lastSeenMs = now
             if (digestChanged) {
                 existing.lastSyncAttemptMs = 0L
+                existing.linkHealth = existing.linkHealth.resetBackoff()
                 appendLog("Peer $peerIdHex digest -> ${digestHex.take(8)}")
                 if (localDigest.isNotEmpty() && digestHex != localDigest) {
                     recordTrickleActivity("peer $peerIdHex digest mismatch")
@@ -622,15 +631,31 @@ internal class MeshEngine(
                 if (activeSyncPeerId != null) continue
 
                 val localDigest = _localDigestHex.value
-                val candidate = trackedPeers.values
+                val localSubscribedIds = channelsById.keys.toSet()
+                val eligibleCandidates = trackedPeers.values
                     .filter { peer ->
+                        val cooldownMs = LinkQualityCandidateScorer.retryCooldownMs(
+                            consecutiveFailures = peer.linkHealth.consecutiveFailures,
+                            baseCooldownMs = config.syncRetryCooldownMs,
+                            maxBackoffMs = config.maxSyncRetryBackoffMs,
+                        )
+                        val pastCooldown = peer.lastSyncAttemptMs == 0L || (now - peer.lastSyncAttemptMs) >= cooldownMs
                         peer.digestHex != localDigest &&
                             peer.digestHex != peer.lastSyncedRemoteDigestHex &&
                             HawkNetProtocol.shouldInitiate(identity.peerIdHex, peer.peerIdHex) &&
-                            (now - peer.lastSyncAttemptMs) >= config.syncRetryCooldownMs
+                            pastCooldown
                     }
-                    .sortedWith(compareByDescending<TrackedPeer> { it.rssi }.thenBy { it.lastSyncAttemptMs })
-                    .firstOrNull()
+                    .map { peer ->
+                        SyncCandidate(
+                            peerIdHex = peer.peerIdHex,
+                            rssi = peer.rssi,
+                            sharesSubscribedChannel = peer.remoteSubscribedChannelIds.any { it in localSubscribedIds },
+                            lastSyncAttemptMs = peer.lastSyncAttemptMs,
+                            linkHealth = peer.linkHealth,
+                        )
+                    }
+                val selected = candidateScorer.selectBest(eligibleCandidates)
+                val candidate = selected?.let { trackedPeers[it.peerIdHex] }
 
                 if (candidate != null) {
                     val targetDigestAtStart = candidate.digestHex
@@ -639,10 +664,11 @@ internal class MeshEngine(
                     candidate.lastSyncAttemptMs = now
                     publishPeerList()
 
+                    var sessionResult = SyncSessionResult(completed = false)
                     try {
                         val connection = transport.openSession(candidate.address, candidate.peerIdHex)
                         if (connection != null) {
-                            val completed = MeshSyncSession.runClient(
+                            sessionResult = MeshSyncSession.runClient(
                                 scope = scope,
                                 connection = connection,
                                 peerIdHex = candidate.peerIdHex,
@@ -653,11 +679,16 @@ internal class MeshEngine(
                                 timeoutMs = config.sessionTimeoutMs,
                                 clock = clock,
                             )
-                            if (completed) {
+                            if (sessionResult.completed) {
                                 candidate.lastSyncedRemoteDigestHex = targetDigestAtStart
                             }
                         }
                     } finally {
+                        candidate.linkHealth = if (sessionResult.completed) {
+                            candidate.linkHealth.recordSuccess(observedThroughputKBps = sessionResult.throughputKBps)
+                        } else {
+                            candidate.linkHealth.recordFailure()
+                        }
                         candidate.isSyncing = false
                         candidate.lastSyncAttemptMs = clock()
                         activeSyncPeerId = null

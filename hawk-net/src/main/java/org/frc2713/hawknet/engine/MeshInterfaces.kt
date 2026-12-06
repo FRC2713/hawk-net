@@ -204,6 +204,7 @@ internal data class MeshEngineConfig(
     val stalePeerTimeoutMs: Long = 25_000L,
     val idleStalePeerTimeoutMs: Long = 30_000L,
     val syncRetryCooldownMs: Long = 4_000L,
+    val maxSyncRetryBackoffMs: Long = 30_000L,
     val digestDebounceMs: Long = 150L,
     val sessionTimeoutMs: Long = 90_000L,
     val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
