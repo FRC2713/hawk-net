@@ -4,6 +4,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -99,6 +100,22 @@ internal class SimulatedMeshTransport(
         get() = _initiatedPeerIds.toList()
     private val _initiatedPeerIds = CopyOnWriteArrayList<String>()
 
+    val radioModeUpdates: List<HawkNetRadioMode>
+        get() = _radioModeUpdates.toList()
+    private val _radioModeUpdates = CopyOnWriteArrayList<HawkNetRadioMode>()
+
+    val scanModeUpdates: List<MeshScanMode>
+        get() = _scanModeUpdates.toList()
+    private val _scanModeUpdates = CopyOnWriteArrayList<MeshScanMode>()
+
+    @Volatile
+    var currentRadioMode: HawkNetRadioMode = HawkNetRadioMode.ACTIVE
+        private set
+
+    @Volatile
+    var currentScanMode: MeshScanMode = MeshScanMode.LOW_LATENCY
+        private set
+
     @Volatile
     private var callbacks: MeshTransportCallbacks? = null
 
@@ -121,6 +138,16 @@ internal class SimulatedMeshTransport(
         if (isStarted) {
             bus.broadcastAdvertisement(this, copy)
         }
+    }
+
+    override fun updateRadioMode(radioMode: HawkNetRadioMode) {
+        currentRadioMode = radioMode
+        _radioModeUpdates.add(radioMode)
+    }
+
+    override fun updateScanMode(scanMode: MeshScanMode) {
+        currentScanMode = scanMode
+        _scanModeUpdates.add(scanMode)
     }
 
     override suspend fun openSession(peerAddress: String, peerIdHex: String): MeshConnection? {

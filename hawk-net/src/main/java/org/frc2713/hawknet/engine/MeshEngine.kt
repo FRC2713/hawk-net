@@ -18,6 +18,8 @@ import kotlinx.coroutines.sync.withLock
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetEnvelope
 import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetPowerMode
+import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.protocol.ChannelInvite
@@ -57,7 +59,7 @@ internal class MeshEngine(
     private val _peers = MutableStateFlow<List<HawkNetPeer>>(emptyList())
     val peers: StateFlow<List<HawkNetPeer>> = _peers.asStateFlow()
 
-    private val _stats = MutableStateFlow(HawkNetStats())
+    private val _stats = MutableStateFlow(HawkNetStats(radioMode = initialRadioMode(config.powerMode)))
     val stats: StateFlow<HawkNetStats> = _stats.asStateFlow()
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
@@ -94,6 +96,12 @@ internal class MeshEngine(
     @Volatile
     private var cachedRelayBufferBytes: Long = 0L
     private val recordsRelayedForOthers = AtomicLong(0L)
+    private val trickleLock = Any()
+    private var lastActivityMs: Long = clock()
+    private var lastScanStartMs: Long = clock()
+    @Volatile
+    private var currentRadioMode: HawkNetRadioMode = initialRadioMode(config.powerMode)
+    private var appliedScanMode: MeshScanMode = desiredScanModeFor(currentRadioMode)
     private var schedulerJob: Job? = null
     private var digestRefreshJob: Job? = null
     private var lastAdvertisedDigestHex: String? = null
@@ -142,10 +150,20 @@ internal class MeshEngine(
     fun start() {
         if (_isRunning.value) return
         _isRunning.value = true
+        synchronized(trickleLock) {
+            val now = clock()
+            lastActivityMs = if (config.powerMode == HawkNetPowerMode.BATTERY_SAVER) Long.MIN_VALUE else now
+            lastScanStartMs = now
+            currentRadioMode = initialRadioMode(config.powerMode)
+            appliedScanMode = desiredScanModeFor(currentRadioMode)
+            transport.updateRadioMode(currentRadioMode)
+            transport.updateScanMode(appliedScanMode)
+        }
         if (!transport.start(transportCallbacks)) {
             _isRunning.value = false
             return
         }
+        publishStats()
         scope.launch {
             ensureChannelsLoaded()
             refreshDigestAndAdvertising()
@@ -214,6 +232,7 @@ internal class MeshEngine(
         }
         refreshStorageStats()
         if (_isRunning.value) {
+            recordTrickleActivity("channel join")
             onLocalRecordsChanged()
         }
         return handle
@@ -246,6 +265,9 @@ internal class MeshEngine(
                 appendLog("Left channel ${channelIdHex.take(8)}")
             }
         }
+        if (_isRunning.value) {
+            recordTrickleActivity("channel leave")
+        }
         refreshDigestAndAdvertising()
         resetStalePeerSyncState()
     }
@@ -275,6 +297,9 @@ internal class MeshEngine(
         )
         store.insertIgnore(envelope.toStored(receivedAtMs = now))
         refreshStorageStats()
+        if (_isRunning.value) {
+            recordTrickleActivity("publish")
+        }
         onLocalRecordsChanged()
 
         return HawkNetRecord(
@@ -437,6 +462,9 @@ internal class MeshEngine(
         }
 
         if (inserted) {
+            if (_isRunning.value) {
+                recordTrickleActivity("incoming record")
+            }
             trackedPeers.values.forEach { peer ->
                 if (!peer.isSyncing) {
                     peer.lastSyncAttemptMs = 0L
@@ -531,6 +559,7 @@ internal class MeshEngine(
         if (peerIdHex == identity.peerIdHex) return
 
         val now = clock()
+        val localDigest = _localDigestHex.value
         val existing = trackedPeers[peerIdHex]
         if (existing == null) {
             trackedPeers[peerIdHex] = TrackedPeer(
@@ -542,6 +571,9 @@ internal class MeshEngine(
                 remoteSubscribedChannelIds = remoteSubscribedByAddress[address].orEmpty(),
             )
             appendLog("Discovered peer $peerIdHex (digest=${digestHex.take(8)}, rssi=$rssi)")
+            if (localDigest.isNotEmpty() && digestHex != localDigest) {
+                recordTrickleActivity("mismatched peer $peerIdHex")
+            }
             publishPeerList()
         } else {
             val digestChanged = existing.digestHex != digestHex
@@ -552,6 +584,9 @@ internal class MeshEngine(
             if (digestChanged) {
                 existing.lastSyncAttemptMs = 0L
                 appendLog("Peer $peerIdHex digest -> ${digestHex.take(8)}")
+                if (localDigest.isNotEmpty() && digestHex != localDigest) {
+                    recordTrickleActivity("peer $peerIdHex digest mismatch")
+                }
             }
             publishPeerList()
         }
@@ -563,12 +598,18 @@ internal class MeshEngine(
             while (isActive && _isRunning.value) {
                 delay(config.schedulerIntervalMs)
                 val now = clock()
+                evaluateTrickle(now)
                 val pruned = relayBuffer.pruneExpired(now)
                 if (pruned > 0) {
                     refreshDigestAndAdvertising()
                     publishPeerList()
                 }
-                val staleCutoff = now - config.stalePeerTimeoutMs
+                val effectiveStaleTimeoutMs = if (currentRadioMode == HawkNetRadioMode.IDLE) {
+                    maxOf(config.stalePeerTimeoutMs, config.idleStalePeerTimeoutMs)
+                } else {
+                    config.stalePeerTimeoutMs
+                }
+                val staleCutoff = now - effectiveStaleTimeoutMs
                 val removed = trackedPeers.entries.removeIf {
                     it.value.lastSeenMs < staleCutoff && !it.value.isSyncing
                 }
@@ -702,7 +743,93 @@ internal class MeshEngine(
             relayBufferRecordCount = cachedRelayBufferRecordCount,
             relayBufferBytes = cachedRelayBufferBytes,
             recordsRelayedForOthers = recordsRelayedForOthers.get(),
+            radioMode = currentRadioMode,
         )
+    }
+
+    private fun initialRadioMode(powerMode: HawkNetPowerMode): HawkNetRadioMode = when (powerMode) {
+        HawkNetPowerMode.ADAPTIVE -> HawkNetRadioMode.ACTIVE
+        HawkNetPowerMode.LOW_LATENCY -> HawkNetRadioMode.ACTIVE
+        HawkNetPowerMode.BATTERY_SAVER -> HawkNetRadioMode.IDLE
+    }
+
+    private fun desiredScanModeFor(radioMode: HawkNetRadioMode): MeshScanMode = when (radioMode) {
+        HawkNetRadioMode.ACTIVE, HawkNetRadioMode.QUIET -> MeshScanMode.LOW_LATENCY
+        HawkNetRadioMode.IDLE -> MeshScanMode.BALANCED
+    }
+
+    private fun desiredRadioModeLocked(nowMs: Long): HawkNetRadioMode = when (config.powerMode) {
+        HawkNetPowerMode.LOW_LATENCY -> HawkNetRadioMode.ACTIVE
+        HawkNetPowerMode.ADAPTIVE -> {
+            val elapsed = (nowMs - lastActivityMs).coerceAtLeast(0L)
+            when {
+                elapsed >= config.trickleIdleAfterMs -> HawkNetRadioMode.IDLE
+                elapsed >= config.trickleQuietAfterMs -> HawkNetRadioMode.QUIET
+                else -> HawkNetRadioMode.ACTIVE
+            }
+        }
+        HawkNetPowerMode.BATTERY_SAVER -> {
+            if (activeSyncPeerId != null) {
+                HawkNetRadioMode.QUIET
+            } else if (lastActivityMs != Long.MIN_VALUE && (nowMs - lastActivityMs).coerceAtLeast(0L) < config.trickleQuietAfterMs) {
+                HawkNetRadioMode.QUIET
+            } else {
+                HawkNetRadioMode.IDLE
+            }
+        }
+    }
+
+    private fun recordTrickleActivity(reason: String) {
+        val now = clock()
+        var transitionLog: String? = null
+        var statsChanged = false
+        synchronized(trickleLock) {
+            lastActivityMs = now
+            val targetRadioMode = desiredRadioModeLocked(now)
+            if (targetRadioMode != currentRadioMode) {
+                val previous = currentRadioMode
+                currentRadioMode = targetRadioMode
+                transport.updateRadioMode(targetRadioMode)
+                transitionLog = "Radio mode $previous -> $targetRadioMode ($reason)"
+                statsChanged = true
+            }
+            val targetScanMode = desiredScanModeFor(currentRadioMode)
+            if (targetScanMode != appliedScanMode && (now - lastScanStartMs) >= config.scanModeCooldownMs) {
+                appliedScanMode = targetScanMode
+                lastScanStartMs = now
+                transport.updateScanMode(targetScanMode)
+            }
+        }
+        transitionLog?.let { appendLog(it) }
+        if (statsChanged) {
+            publishStats()
+        }
+    }
+
+    private fun evaluateTrickle(nowMs: Long) {
+        if (!_isRunning.value) return
+        var transitionLog: String? = null
+        var statsChanged = false
+        synchronized(trickleLock) {
+            val targetRadioMode = desiredRadioModeLocked(nowMs)
+            if (targetRadioMode != currentRadioMode) {
+                val previous = currentRadioMode
+                currentRadioMode = targetRadioMode
+                transport.updateRadioMode(targetRadioMode)
+                transitionLog = "Radio mode $previous -> $targetRadioMode"
+                statsChanged = true
+            }
+            val targetScanMode = desiredScanModeFor(currentRadioMode)
+            if (targetScanMode != appliedScanMode && (nowMs - lastScanStartMs) >= config.scanModeCooldownMs) {
+                appliedScanMode = targetScanMode
+                lastScanStartMs = nowMs
+                transport.updateScanMode(targetScanMode)
+            }
+        }
+        transitionLog?.let { appendLog(it) }
+        if (statsChanged) {
+            publishStats()
+        }
     }
 
     private fun appendLog(message: String) {

@@ -138,7 +138,10 @@ class HawkNetClient private constructor(
                 identity = identityStore.toPeerIdentity(),
                 store = localStore,
                 transport = transport,
-                config = MeshEngineConfig(relayBuffer = config.relayBuffer),
+                config = MeshEngineConfig(
+                    relayBuffer = config.relayBuffer,
+                    powerMode = config.powerMode,
+                ),
                 onLog = { line -> Log.i(TAG, line) },
             )
             return HawkNetClient(identityStore, engine)

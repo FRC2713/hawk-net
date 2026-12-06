@@ -169,6 +169,12 @@ fun HawkNetInspectorContent(
                 modifier = Modifier.weight(1f),
             )
         }
+        InspectorMetricTile(
+            label = "Radio Mode",
+            value = HawkNetUiFormatter.radioModeLabel(stats.radioMode),
+            subtitle = HawkNetUiFormatter.radioModeDetail(stats.radioMode),
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(

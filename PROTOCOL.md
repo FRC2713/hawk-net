@@ -43,7 +43,8 @@ No team numbers, Channel names, or Channel IDs appear in BLE advertisements or S
 - Discard advertisements shorter than 12 bytes, where `(byte[0] >>> 4) != 1`, or where `peerId` equals the local `Peer ID`.
 - When two Peers advertise different `State Digest` values, only the Peer with the lexicographically higher lowercase hex `Peer ID` initiates the GATT connection (`localPeerIdHex > remotePeerIdHex`).
 - When multiple eligible Peers need sync, the initiator sorts candidates by strongest RSSI descending, breaking ties by oldest `lastSyncAttemptMs`.
-- Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `15 s` stale Peer expiry, `4 s` per-Peer retry cooldown, `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout.
+- Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `25 s` stale Peer expiry (`30 s` while in `IDLE` radio mode), `4 s` per-Peer retry cooldown, `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout.
+- Adaptive Trickle timing (local, 100% v1-wire-compatible): under the default `ADAPTIVE` power mode, Peers start in `ACTIVE` (`~100 ms` advertising, low-latency scanning), step down to `QUIET` (`~250 ms` advertising, low-latency scanning) after `15 s` idle, and `IDLE` (`~1000 ms` advertising, balanced scanning) after `60 s` idle, snapping back to `ACTIVE` on local publish, Channel join/leave, incoming new Record, or newly seen mismatched Peer. Scan-mode restarts enforce a minimum `15 s` cooldown to stay below Android's 5-scans-per-30s limit.
 
 ## 3. Framing and MTU chunking
 

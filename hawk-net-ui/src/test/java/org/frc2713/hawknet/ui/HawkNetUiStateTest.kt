@@ -1,6 +1,7 @@
 package org.frc2713.hawknet.ui
 
 import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetStats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,5 +103,16 @@ class HawkNetUiStateTest {
         assertEquals("Syncing", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = true, isInSync = false)))
         assertEquals("In Sync", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = false, isInSync = true)))
         assertEquals("Needs Sync", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = false, isInSync = false)))
+    }
+
+    @Test
+    fun `formats HawkNetRadioMode labels and details for inspector`() {
+        assertEquals("Active", HawkNetUiFormatter.radioModeLabel(HawkNetRadioMode.ACTIVE))
+        assertEquals("Quiet", HawkNetUiFormatter.radioModeLabel(HawkNetRadioMode.QUIET))
+        assertEquals("Idle", HawkNetUiFormatter.radioModeLabel(HawkNetRadioMode.IDLE))
+
+        assertTrue(HawkNetUiFormatter.radioModeDetail(HawkNetRadioMode.ACTIVE).contains("100 ms"))
+        assertTrue(HawkNetUiFormatter.radioModeDetail(HawkNetRadioMode.QUIET).contains("250 ms"))
+        assertTrue(HawkNetUiFormatter.radioModeDetail(HawkNetRadioMode.IDLE).contains("1000 ms"))
     }
 }
