@@ -8,10 +8,10 @@ It joins the shared FRC venue BLE Mesh as a pure Relay Peer (zero subscribed Cha
 
 - **Board:** Seeed Studio XIAO ESP32S3 (8 MB OPI PSRAM, 8 MB flash, u.FL connector)
 - **Antenna:** u.FL to RP-SMA bulkhead pigtail + 2.4 GHz 2 to 3 dBi whip antenna
-- **Power:** 18650 (3000 to 3500 mAh) or 2500+ mAh LiPo cell + external 500 mA to 1 A USB-C charger (the XIAO onboard charger is capped at 100 mA)
-- **Battery sense:** 1:1 resistor divider (2x 100k or 200k ohm + 0.1 uF cap) from `BAT+` to `GPIO1` (`ADC1_CH0`)
+- **Power:** protected 18650 (3000 to 3500 mAh) + bq24074 power-path USB-C charger (1 A); runs from USB while charging, from the cell otherwise
+- **Battery sense (optional):** 1:1 resistor divider (2x 100k + 0.1 uF cap) from the switched supply to `GPIO1` (`ADC1_CH0`)
 
-See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/build-guide.md) for assembly, and [docs/hardware.md](docs/hardware.md) for wiring and battery thresholds.
+See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/build-guide.md) for assembly, and [docs/hardware.md](docs/hardware.md) for wiring, runtime, and battery thresholds.
 
 ## Repository layout
 
