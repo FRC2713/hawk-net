@@ -6,6 +6,8 @@ FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the sta
 
 In `v1.0.0-alpha.1`, every team running a HawkNet-powered app shares one venue-wide BLE Mesh so neighboring teams' tablets relay traffic across the stands, while every team's Records stay end-to-end encrypted inside AES-256-GCM Channels.
 
+New to Bluetooth or mesh networks? Start with [HawkNet, explained](docs/explainer.md), a plain-language walkthrough with animations.
+
 ![Shared venue BLE Mesh — every Peer relays blindly, only your team decrypts](docs/images/shared-mesh-relay.jpg)
 
 ## Quickstart
