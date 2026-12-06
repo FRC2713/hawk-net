@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -287,6 +288,10 @@ fun MeshPocScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             items(records, key = { it.uuid }) { rec ->
+                                // Records are immutable per UUID: parse the JSON summary once, not on every recomposition.
+                                val summary = remember(rec.uuid) {
+                                    SampleRecordFactory.summarize(rec.recordType, rec.jsonPayload)
+                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -299,7 +304,7 @@ fun MeshPocScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = SampleRecordFactory.summarize(rec.recordType, rec.jsonPayload),
+                                            text = summary,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp,
                                             modifier = Modifier.weight(1f),

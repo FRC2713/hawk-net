@@ -14,7 +14,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetStats
@@ -43,9 +43,9 @@ fun HawkNetStatusBadge(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
-    val isRunning by client.isRunning.collectAsState()
-    val stats by client.stats.collectAsState()
-    val peers by client.peers.collectAsState()
+    val isRunning by client.isRunning.collectAsStateWithLifecycle()
+    val stats by client.stats.collectAsStateWithLifecycle()
+    val peers by client.peers.collectAsStateWithLifecycle()
     HawkNetStatusBadge(
         isRunning = isRunning,
         stats = stats,

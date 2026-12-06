@@ -21,7 +21,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +29,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetPeer
@@ -54,11 +54,11 @@ fun HawkNetInspectorSheet(
     onShareChannel: ((HawkNetChannel) -> Unit)? = null,
     onJoinChannelClick: (() -> Unit)? = null,
 ) {
-    val isRunning by client.isRunning.collectAsState()
-    val localDigestHex by client.localDigestHex.collectAsState()
-    val stats by client.stats.collectAsState()
-    val peers by client.peers.collectAsState()
-    val channels by client.joinedChannels.collectAsState()
+    val isRunning by client.isRunning.collectAsStateWithLifecycle()
+    val localDigestHex by client.localDigestHex.collectAsStateWithLifecycle()
+    val stats by client.stats.collectAsStateWithLifecycle()
+    val peers by client.peers.collectAsStateWithLifecycle()
+    val channels by client.joinedChannels.collectAsStateWithLifecycle()
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,

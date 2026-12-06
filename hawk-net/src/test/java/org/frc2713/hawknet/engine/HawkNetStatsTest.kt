@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.engine
 
+import org.frc2713.hawknet.incompressiblePad
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.frc2713.hawknet.HawkNetStats
@@ -240,7 +241,7 @@ class HawkNetStatsTest {
                 nowMs.addAndGet(50L)
                 chForeign.publish(
                     RecordTypes.MATCH_REPORT,
-                    """{"flood":$idx,"pad":"${"x".repeat(1400)}"}""",
+                    """{"flood":$idx,"pad":"${incompressiblePad(1400)}"}""",
                 )
             }
 

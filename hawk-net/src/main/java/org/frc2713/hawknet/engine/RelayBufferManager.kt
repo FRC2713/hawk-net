@@ -54,13 +54,13 @@ internal class RelayBufferManager(
             return false
         }
 
-        if (store.getByUuids(listOf(envelope.uuid)).isNotEmpty()) {
+        if (store.containsUuid(envelope.uuid)) {
             return false
         }
 
-        val existingRelay = store.getRelayBufferEnvelopes()
+        val existingRelay = store.getRelayBufferEntries()
         val expiredToDelete = ArrayList<String>()
-        val live = ArrayList<StoredEnvelope>(existingRelay.size)
+        val live = ArrayList<RelayBufferEntry>(existingRelay.size)
 
         for (item in existingRelay) {
             if (ManifestReconciler.isForeignExpired(
@@ -79,16 +79,16 @@ internal class RelayBufferManager(
 
         // Order oldest-first for per-channel LRU eviction (receivedAtMs ASC, createdAtMs ASC, uuid ASC)
         live.sortWith(
-            compareBy<StoredEnvelope> { it.receivedAtMs }
+            compareBy<RelayBufferEntry> { it.receivedAtMs }
                 .thenBy { it.createdAtMs }
                 .thenBy { it.uuid },
         )
 
         val evictionDeletes = ArrayList<String>()
-        var totalBytes = live.sumOf { it.wireSizeBytes().toLong() }
+        var totalBytes = live.sumOf { it.wireSizeBytes.toLong() }
         var channelBytes = live
             .filter { it.channelIdHex == envelope.channelIdHex }
-            .sumOf { it.wireSizeBytes().toLong() }
+            .sumOf { it.wireSizeBytes.toLong() }
 
         // 1. Enforce per-foreign-channel cap (evict oldest records from this channel only)
         if (channelBytes + incomingBytes > config.maxPerChannelBytes) {
@@ -96,7 +96,7 @@ internal class RelayBufferManager(
             while (iter.hasNext() && channelBytes + incomingBytes > config.maxPerChannelBytes) {
                 val victim = iter.next()
                 if (victim.channelIdHex == envelope.channelIdHex) {
-                    val sz = victim.wireSizeBytes().toLong()
+                    val sz = victim.wireSizeBytes.toLong()
                     evictionDeletes.add(victim.uuid)
                     iter.remove()
                     channelBytes -= sz
@@ -114,7 +114,7 @@ internal class RelayBufferManager(
                 scoreCache.getOrPut(channelIdHex) { encounterScoreProvider(channelIdHex, nowMs) }
 
             live.sortWith(
-                compareBy<StoredEnvelope> { scoreOf(it.channelIdHex) }
+                compareBy<RelayBufferEntry> { scoreOf(it.channelIdHex) }
                     .thenBy { it.receivedAtMs }
                     .thenBy { it.createdAtMs }
                     .thenBy { it.uuid },
@@ -126,7 +126,7 @@ internal class RelayBufferManager(
                 if (scoreOf(victim.channelIdHex) > incomingScore) {
                     break
                 }
-                val sz = victim.wireSizeBytes().toLong()
+                val sz = victim.wireSizeBytes.toLong()
                 evictionDeletes.add(victim.uuid)
                 iter.remove()
                 totalBytes -= sz
@@ -154,8 +154,7 @@ internal class RelayBufferManager(
      */
     suspend fun pruneExpired(nowMs: Long): Int = mutex.withLock {
         val config = configProvider()
-        val relayEnvelopes = store.getRelayBufferEnvelopes()
-        val expiredUuids = relayEnvelopes
+        val expiredUuids = store.getRelayBufferEntries()
             .filter { env ->
                 ManifestReconciler.isForeignExpired(
                     createdAtMs = env.createdAtMs,
@@ -172,11 +171,5 @@ internal class RelayBufferManager(
         expiredUuids.size
     }
 
-    suspend fun snapshot(): RelayBufferSnapshot {
-        val relayEnvelopes = store.getRelayBufferEnvelopes()
-        return RelayBufferSnapshot(
-            recordCount = relayEnvelopes.size,
-            totalBytes = relayEnvelopes.sumOf { it.wireSizeBytes().toLong() },
-        )
-    }
+    suspend fun snapshot(): RelayBufferSnapshot = store.getRelayBufferTotals()
 }

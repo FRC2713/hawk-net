@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.engine
 
+import org.frc2713.hawknet.incompressiblePad
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -111,16 +112,16 @@ class RelayBufferAndSyncTest {
             val chForeign2 = engineF2.joinChannel("team-9002-normal", name = "9002")
 
             // Publish 2 durable subscribed records on R (~1.5 KB each)
-            val sub1 = chSubR.publish(RecordTypes.MATCH_REPORT, """{"sub":1,"pad":"${"s".repeat(1400)}"}""", uuid = "00000000-0000-0000-0000-000000000001")
+            val sub1 = chSubR.publish(RecordTypes.MATCH_REPORT, """{"sub":1,"pad":"${incompressiblePad(1400)}"}""", uuid = "00000000-0000-0000-0000-000000000001")
             nowMs.addAndGet(100L)
-            val sub2 = chSubR.publish(RecordTypes.MATCH_REPORT, """{"sub":2,"pad":"${"s".repeat(1400)}"}""", uuid = "00000000-0000-0000-0000-000000000002")
+            val sub2 = chSubR.publish(RecordTypes.MATCH_REPORT, """{"sub":2,"pad":"${incompressiblePad(1400)}"}""", uuid = "00000000-0000-0000-0000-000000000002")
 
             // Peer F2 publishes 3 foreign records (~1.5 KB each = ~4.8 KB, fits within 5 KB per-channel cap)
             val f2Uuids = (1..3).map { idx ->
                 nowMs.addAndGet(100L)
                 chForeign2.publish(
                     RecordTypes.MATCH_REPORT,
-                    """{"f2":$idx,"pad":"${"b".repeat(1400)}"}""",
+                    """{"f2":$idx,"pad":"${incompressiblePad(1400)}"}""",
                     uuid = "22222222-0000-0000-0000-${"%012d".format(idx)}",
                 ).uuid
             }
@@ -130,7 +131,7 @@ class RelayBufferAndSyncTest {
                 nowMs.addAndGet(100L)
                 chForeign1.publish(
                     RecordTypes.MATCH_REPORT,
-                    """{"f1":$idx,"pad":"${"a".repeat(1400)}"}""",
+                    """{"f1":$idx,"pad":"${incompressiblePad(1400)}"}""",
                     uuid = "11111111-0000-0000-0000-${"%012d".format(idx)}",
                 ).uuid
             }
@@ -876,20 +877,20 @@ class RelayBufferAndSyncTest {
 
             val subRec = chSubR.publish(
                 RecordTypes.MATCH_REPORT,
-                """{"sub":true,"pad":"${"s".repeat(1400)}"}""",
+                """{"sub":true,"pad":"${incompressiblePad(1400)}"}""",
                 uuid = "eeeeeeee-0000-0000-0000-000000000001",
             )
 
             // 1. HighSub publishes 2 older records (~1.5 KB each = ~3.1 KB); Receiver syncs -> builds high encounterScore
             val high1 = chHigh.publish(
                 RecordTypes.MATCH_REPORT,
-                """{"high":1,"pad":"${"h".repeat(1400)}"}""",
+                """{"high":1,"pad":"${incompressiblePad(1400)}"}""",
                 uuid = "eeeeeeee-1111-0000-0000-000000000001",
             )
             nowMs.addAndGet(100L)
             val high2 = chHigh.publish(
                 RecordTypes.MATCH_REPORT,
-                """{"high":2,"pad":"${"h".repeat(1400)}"}""",
+                """{"high":2,"pad":"${incompressiblePad(1400)}"}""",
                 uuid = "eeeeeeee-1111-0000-0000-000000000002",
             )
 
@@ -913,7 +914,7 @@ class RelayBufferAndSyncTest {
                     uuid = uuid,
                     channelId = zeroChannelId,
                     createdAtMs = nowMs.get(),
-                    plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, "99887766", """{"zero":$idx,"pad":"${"z".repeat(1400)}"}"""),
+                    plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, "99887766", """{"zero":$idx,"pad":"${incompressiblePad(1400)}"}"""),
                 )
                 storeZeroRelay.insertIgnore(env.toStored(receivedAtMs = nowMs.get(), hopCountOverride = 1, isRelayBuffer = true))
                 uuid
@@ -934,7 +935,7 @@ class RelayBufferAndSyncTest {
             nowMs.addAndGet(500L)
             val high3 = chHigh.publish(
                 RecordTypes.MATCH_REPORT,
-                """{"high":3,"pad":"${"h".repeat(1400)}"}""",
+                """{"high":3,"pad":"${incompressiblePad(1400)}"}""",
                 uuid = "eeeeeeee-1111-0000-0000-000000000003",
             )
             awaitUntil { storeReceiver.getRelayBufferEnvelopes().any { it.uuid == high3.uuid } }

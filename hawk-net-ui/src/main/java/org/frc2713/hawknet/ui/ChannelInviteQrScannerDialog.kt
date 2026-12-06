@@ -2,12 +2,15 @@ package org.frc2713.hawknet.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border
@@ -45,32 +48,23 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Pure-JVM helper that extracts a tight `width * height` luminance plane from a CameraX
- * `YUV_420_888` Y-plane [ByteBuffer], stripping any row-stride padding.
+ * Copies a CameraX Y-plane [ByteBuffer] verbatim (row-stride padding included) into [reuse] when it is
+ * large enough, allocating only when the frame grows. Pair with the `rowStride` overload of
+ * [ChannelInviteQrCodec.decodeLuminance] to avoid per-row repacking.
+ *
+ * @return the array holding the plane; valid bytes are `[0, buffer.remaining())`.
  */
-internal fun extractLuminancePlane(
-    buffer: ByteBuffer,
-    width: Int,
-    height: Int,
-    rowStride: Int,
-): ByteArray {
-    require(width > 0 && height > 0) { "Image dimensions must be > 0" }
-    require(rowStride >= width) { "rowStride ($rowStride) must be >= width ($width)" }
+internal fun copyLuminancePlane(buffer: ByteBuffer, reuse: ByteArray?): ByteArray {
     val dup = buffer.duplicate()
     dup.rewind()
-    val out = ByteArray(width * height)
-    if (rowStride == width) {
-        dup.get(out, 0, out.size)
-        return out
-    }
-    val row = ByteArray(rowStride)
-    for (y in 0 until height) {
-        val toRead = if (y == height - 1) minOf(rowStride, dup.remaining()) else rowStride
-        dup.get(row, 0, toRead)
-        System.arraycopy(row, 0, out, y * width, width)
-    }
+    val size = dup.remaining()
+    val out = if (reuse != null && reuse.size >= size) reuse else ByteArray(size)
+    dup.get(out, 0, size)
     return out
 }
+
+/** QR modules are large; 640x480 decodes reliably while keeping per-frame CPU/GC low. */
+private val QR_ANALYSIS_TARGET_SIZE = Size(640, 480)
 
 /**
  * Drop-in live CameraX QR scanner dialog that decodes `hawknet://v1/channel?...` Channel Invite
@@ -182,17 +176,26 @@ private fun CameraQrPreviewBox(
                     }
                     val analysis = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .setResolutionSelector(
+                            ResolutionSelector.Builder()
+                                .setResolutionStrategy(
+                                    ResolutionStrategy(
+                                        QR_ANALYSIS_TARGET_SIZE,
+                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                                    ),
+                                )
+                                .build(),
+                        )
                         .build()
 
-                    analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                        analyzeQrFrame(
-                            imageProxy = imageProxy,
-                            delivered = delivered,
-                            onFound = { validUri ->
-                                mainExecutor.execute { onInviteScanned(validUri) }
-                            },
-                        )
-                    }
+                    // Confined to the single-thread analysisExecutor, so the scratch buffer needs no locking.
+                    val analyzer = QrFrameAnalyzer(
+                        delivered = delivered,
+                        onFound = { validUri ->
+                            mainExecutor.execute { onInviteScanned(validUri) }
+                        },
+                    )
+                    analysis.setAnalyzer(analysisExecutor, analyzer)
 
                     val selector = when {
                         provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
@@ -243,31 +246,30 @@ private fun CameraQrPreviewBox(
     }
 }
 
-private fun analyzeQrFrame(
-    imageProxy: ImageProxy,
-    delivered: AtomicBoolean,
-    onFound: (String) -> Unit,
-) {
-    try {
-        if (delivered.get()) return
-        val plane = imageProxy.planes.firstOrNull() ?: return
-        val luminance = extractLuminancePlane(
-            buffer = plane.buffer,
-            width = imageProxy.width,
-            height = imageProxy.height,
-            rowStride = plane.rowStride,
-        )
-        val decoded = ChannelInviteQrCodec.decodeLuminance(
-            luminance = luminance,
-            width = imageProxy.width,
-            height = imageProxy.height,
-        )
-        if (decoded is ChannelInviteValidationResult.Valid && delivered.compareAndSet(false, true)) {
-            onFound(decoded.uri)
+private class QrFrameAnalyzer(
+    private val delivered: AtomicBoolean,
+    private val onFound: (String) -> Unit,
+) : ImageAnalysis.Analyzer {
+    private var scratch: ByteArray? = null
+
+    override fun analyze(imageProxy: ImageProxy) {
+        try {
+            if (delivered.get()) return
+            val plane = imageProxy.planes.firstOrNull() ?: return
+            val luminance = copyLuminancePlane(plane.buffer, scratch).also { scratch = it }
+            val decoded = ChannelInviteQrCodec.decodeLuminance(
+                luminance = luminance,
+                width = imageProxy.width,
+                height = imageProxy.height,
+                rowStride = plane.rowStride,
+            )
+            if (decoded is ChannelInviteValidationResult.Valid && delivered.compareAndSet(false, true)) {
+                onFound(decoded.uri)
+            }
+        } catch (_: Exception) {
+            // Ignore single-frame decode failures and keep scanning.
+        } finally {
+            imageProxy.close()
         }
-    } catch (_: Exception) {
-        // Ignore single-frame decode failures and keep scanning.
-    } finally {
-        imageProxy.close()
     }
 }

@@ -12,12 +12,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -75,19 +75,19 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = colorScheme) {
-                val isRunning by mesh.isRunning.collectAsState()
-                val localDigest by mesh.localDigestHex.collectAsState()
-                val peers by mesh.peers.collectAsState()
-                val stats by mesh.stats.collectAsState()
-                val logs by mesh.logs.collectAsState()
-                val channels by mesh.joinedChannels.collectAsState()
+                val isRunning by mesh.isRunning.collectAsStateWithLifecycle()
+                val localDigest by mesh.localDigestHex.collectAsStateWithLifecycle()
+                val peers by mesh.peers.collectAsStateWithLifecycle()
+                val stats by mesh.stats.collectAsStateWithLifecycle()
+                val logs by mesh.logs.collectAsStateWithLifecycle()
+                val channels by mesh.joinedChannels.collectAsStateWithLifecycle()
                 var selectedChannelId by remember { mutableStateOf<String?>(null) }
                 val activeChannel = channels.firstOrNull { it.channelIdHex == selectedChannelId }
                     ?: channels.firstOrNull()
                 val recordsFlow = remember(activeChannel?.channelIdHex) {
                     activeChannel?.observeRecords() ?: flowOf(emptyList())
                 }
-                val records by recordsFlow.collectAsState(initial = emptyList())
+                val records by recordsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
                 var showInspectorSheet by remember { mutableStateOf(false) }
                 var qrChannel by remember { mutableStateOf<HawkNetChannel?>(null) }

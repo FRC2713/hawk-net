@@ -90,6 +90,7 @@ internal data class StoredEnvelope(
             8 + 4 + 1 + 1 + 4 + payloadBytes.size
     }
 
+    /** Shares [payloadBytes] with the returned Envelope: both are treated as immutable. */
     fun toRecordEnvelope(): RecordEnvelope = RecordEnvelope(
         protocolVersion = protocolVersion,
         flags = flags,
@@ -99,7 +100,16 @@ internal data class StoredEnvelope(
         ttlSec = ttlSec,
         maxHops = maxHops,
         hopCount = hopCount,
-        payloadBytes = payloadBytes.copyOf(),
+        payloadBytes = payloadBytes,
+    )
+
+    fun toRelayBufferEntry(): RelayBufferEntry = RelayBufferEntry(
+        uuid = uuid,
+        channelIdHex = channelIdHex,
+        createdAtMs = createdAtMs,
+        ttlSec = ttlSec,
+        receivedAtMs = receivedAtMs,
+        wireSizeBytes = wireSizeBytes(),
     )
 
     override fun equals(other: Any?): Boolean {
@@ -134,6 +144,19 @@ internal data class StoredEnvelope(
     }
 }
 
+/**
+ * Blob-free projection of a Relay Buffer row: everything eviction/TTL decisions need without
+ * loading `payloadBytes` into memory.
+ */
+internal data class RelayBufferEntry(
+    val uuid: String,
+    val channelIdHex: String,
+    val createdAtMs: Long,
+    val ttlSec: Int,
+    val receivedAtMs: Long,
+    val wireSizeBytes: Int,
+)
+
 internal fun RecordEnvelope.toStored(
     receivedAtMs: Long,
     hopCountOverride: Int = hopCount,
@@ -163,6 +186,22 @@ internal interface MeshLocalStore {
     suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope>
     suspend fun getAllEnvelopes(): List<StoredEnvelope>
     suspend fun getRelayBufferEnvelopes(): List<StoredEnvelope>
+
+    /** Relay Buffer metadata ordered oldest first (`receivedAtMs ASC, uuid ASC`), without payload blobs. */
+    suspend fun getRelayBufferEntries(): List<RelayBufferEntry> =
+        getRelayBufferEnvelopes().map { it.toRelayBufferEntry() }
+
+    /** Relay Buffer record count and total wire bytes, computed without loading payload blobs. */
+    suspend fun getRelayBufferTotals(): RelayBufferSnapshot {
+        val entries = getRelayBufferEntries()
+        return RelayBufferSnapshot(entries.size, entries.sumOf { it.wireSizeBytes.toLong() })
+    }
+
+    /** Number of non-Relay-Buffer Records whose Channel is in [subscribedChannelIds]. */
+    suspend fun countSubscribedRecords(subscribedChannelIds: Set<String>): Int =
+        getAllEnvelopes().count { !it.isRelayBuffer && it.channelIdHex in subscribedChannelIds }
+
+    suspend fun containsUuid(uuid: String): Boolean = getByUuids(listOf(uuid)).isNotEmpty()
     suspend fun getAllUuidsSorted(): List<String>
     suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope>
     suspend fun insertIgnore(envelope: StoredEnvelope): Boolean
@@ -215,4 +254,6 @@ internal data class MeshEngineConfig(
     val trickleQuietAfterMs: Long = 15_000L,
     val trickleIdleAfterMs: Long = 60_000L,
     val scanModeCooldownMs: Long = 15_000L,
+    /** Max rate at which RSSI/lastSeen-only scan updates are pushed to the `peers` / `stats` flows. */
+    val peerListPublishIntervalMs: Long = 1_000L,
 )

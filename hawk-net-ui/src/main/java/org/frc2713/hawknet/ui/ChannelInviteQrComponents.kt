@@ -1,6 +1,5 @@
 package org.frc2713.hawknet.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,9 +27,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -76,27 +78,34 @@ fun ChannelInviteQrCode(
         return
     }
 
-    Canvas(
+    Spacer(
         modifier = modifier
             .aspectRatio(1f)
             .background(backgroundColor, RoundedCornerShape(12.dp))
-            .padding(12.dp),
-    ) {
-        drawRect(color = backgroundColor)
-        val cellWidth = size.width / matrix.size.toFloat()
-        val cellHeight = size.height / matrix.size.toFloat()
-        for (y in 0 until matrix.size) {
-            for (x in 0 until matrix.size) {
-                if (matrix[x, y]) {
-                    drawRect(
-                        color = foregroundColor,
-                        topLeft = Offset(x * cellWidth, y * cellHeight),
-                        size = Size(cellWidth + 0.5f, cellHeight + 0.5f),
-                    )
+            .padding(12.dp)
+            .drawWithCache {
+                // Build one Path of all dark modules per (matrix, size) instead of ~1-2k drawRect calls per frame.
+                val cellWidth = size.width / matrix.size.toFloat()
+                val cellHeight = size.height / matrix.size.toFloat()
+                val modulesPath = Path()
+                for (y in 0 until matrix.size) {
+                    for (x in 0 until matrix.size) {
+                        if (matrix[x, y]) {
+                            modulesPath.addRect(
+                                Rect(
+                                    offset = Offset(x * cellWidth, y * cellHeight),
+                                    size = Size(cellWidth + 0.5f, cellHeight + 0.5f),
+                                ),
+                            )
+                        }
+                    }
                 }
-            }
-        }
-    }
+                onDrawBehind {
+                    drawRect(color = backgroundColor)
+                    drawPath(modulesPath, color = foregroundColor)
+                }
+            },
+    )
 }
 
 /**

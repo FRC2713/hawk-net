@@ -37,7 +37,7 @@ internal class BleGattClientSession(
     @Volatile
     private var writeWaiter: CompletableDeferred<Int>? = null
 
-    private val inbound = Channel<ByteArray>(Channel.UNLIMITED)
+    private val inbound = Channel<ByteArray>(INBOUND_FRAME_CAPACITY)
 
     @Volatile
     private var negotiatedMtu = HawkNetProtocol.DEFAULT_MTU
@@ -160,6 +160,15 @@ internal class BleGattClientSession(
         gatt = null
     }
 
+    private fun enqueueInbound(value: ByteArray) {
+        val result = inbound.trySend(value)
+        if (result.isFailure && !result.isClosed) {
+            // Dropping a chunk would silently corrupt reassembly; fail the Sync Session instead.
+            log("Client: inbound frame queue full for $peerIdHex; closing connection")
+            inbound.close()
+        }
+    }
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
@@ -198,7 +207,7 @@ internal class BleGattClientSession(
             value: ByteArray,
         ) {
             if (characteristic.uuid == HawkNetProtocol.TX_CHAR_UUID) {
-                inbound.trySend(value)
+                enqueueInbound(value)
             }
         }
 
@@ -207,8 +216,13 @@ internal class BleGattClientSession(
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && characteristic.uuid == HawkNetProtocol.TX_CHAR_UUID) {
                 @Suppress("DEPRECATION")
                 val value = characteristic.value ?: return
-                inbound.trySend(value)
+                enqueueInbound(value)
             }
         }
+    }
+
+    private companion object {
+        /** Bounded inbound queue (~512 KB worst case at the max 512-byte ATT payload). */
+        const val INBOUND_FRAME_CAPACITY = 1_024
     }
 }

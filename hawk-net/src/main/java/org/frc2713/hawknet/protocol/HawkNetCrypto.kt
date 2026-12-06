@@ -4,6 +4,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -28,7 +30,17 @@ internal object HawkNetCrypto {
     const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
     const val MIN_SEALED_PAYLOAD_BYTES = GCM_IV_BYTES + GCM_TAG_BYTES
 
+    /**
+     * Upper bound of an encoded Record plaintext:
+     * 1B typeLen + 64B type + 1B originLen + 32B origin + 32 KB JSON.
+     */
+    const val MAX_PLAINTEXT_BYTES = 1 + HawkNetProtocol.MAX_RECORD_TYPE_BYTES + 1 + 32 +
+        HawkNetProtocol.MAX_RECORD_JSON_BYTES
+
     private val secureRandom = SecureRandom()
+
+    private val deflaters = ThreadLocal.withInitial { Deflater(Deflater.BEST_COMPRESSION, true) }
+    private val inflaters = ThreadLocal.withInitial { Inflater(true) }
 
     fun generateChannelKey(): ByteArray {
         return ByteArray(HawkNetProtocol.CHANNEL_KEY_BYTES).also { secureRandom.nextBytes(it) }
@@ -74,12 +86,19 @@ internal object HawkNetCrypto {
         require(keyBytes.size == HawkNetProtocol.CHANNEL_KEY_BYTES) {
             "Channel key must be ${HawkNetProtocol.CHANNEL_KEY_BYTES} bytes"
         }
-        val plaintextBytes = encodePlaintext(plaintext)
+        val encodedPlaintext = encodePlaintext(plaintext)
+        val deflated = deflateIfSmaller(encodedPlaintext)
+        val plaintextBytes = deflated ?: encodedPlaintext
+        val effectiveFlags = if (deflated != null) {
+            flags or HawkNetProtocol.ENVELOPE_FLAG_DEFLATE
+        } else {
+            flags and HawkNetProtocol.ENVELOPE_FLAG_DEFLATE.inv()
+        }
         val iv = ByteArray(GCM_IV_BYTES).also { secureRandom.nextBytes(it) }
 
         val template = RecordEnvelope(
             protocolVersion = HawkNetProtocol.PROTOCOL_VERSION,
-            flags = flags,
+            flags = effectiveFlags,
             channelId = channelId.copyOf(),
             uuid = uuid,
             createdAtMs = createdAtMs,
@@ -96,13 +115,16 @@ internal object HawkNetCrypto {
             GCMParameterSpec(GCM_TAG_BITS, iv),
         )
         cipher.updateAAD(template.aadBytes())
-        val ciphertextAndTag = cipher.doFinal(plaintextBytes)
-
-        val sealedPayload = ByteArray(GCM_IV_BYTES + ciphertextAndTag.size)
+        val sealedPayload = ByteArray(GCM_IV_BYTES + cipher.getOutputSize(plaintextBytes.size))
         System.arraycopy(iv, 0, sealedPayload, 0, GCM_IV_BYTES)
-        System.arraycopy(ciphertextAndTag, 0, sealedPayload, GCM_IV_BYTES, ciphertextAndTag.size)
+        val written = cipher.doFinal(plaintextBytes, 0, plaintextBytes.size, sealedPayload, GCM_IV_BYTES)
+        val payload = if (GCM_IV_BYTES + written == sealedPayload.size) {
+            sealedPayload
+        } else {
+            sealedPayload.copyOf(GCM_IV_BYTES + written)
+        }
 
-        return template.copy(payloadBytes = sealedPayload)
+        return template.copy(payloadBytes = payload)
     }
 
     fun openEnvelope(keyBytes: ByteArray, envelope: RecordEnvelope): RecordPlaintext {
@@ -112,18 +134,59 @@ internal object HawkNetCrypto {
         require(envelope.payloadBytes.size >= MIN_SEALED_PAYLOAD_BYTES) {
             "Encrypted payload too short (${envelope.payloadBytes.size} bytes)"
         }
-        val iv = envelope.payloadBytes.copyOfRange(0, GCM_IV_BYTES)
-        val ciphertextAndTag = envelope.payloadBytes.copyOfRange(GCM_IV_BYTES, envelope.payloadBytes.size)
+        val payload = envelope.payloadBytes
 
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
             SecretKeySpec(keyBytes, "AES"),
-            GCMParameterSpec(GCM_TAG_BITS, iv),
+            GCMParameterSpec(GCM_TAG_BITS, payload, 0, GCM_IV_BYTES),
         )
         cipher.updateAAD(envelope.aadBytes())
-        val plaintextBytes = cipher.doFinal(ciphertextAndTag)
+        val decrypted = cipher.doFinal(payload, GCM_IV_BYTES, payload.size - GCM_IV_BYTES)
+        val plaintextBytes = if ((envelope.flags and HawkNetProtocol.ENVELOPE_FLAG_DEFLATE) != 0) {
+            inflateBounded(decrypted, MAX_PLAINTEXT_BYTES)
+        } else {
+            decrypted
+        }
         return decodePlaintext(plaintextBytes)
+    }
+
+    /** Raw DEFLATE (RFC 1951, no zlib/gzip header); returns null when compression would not shrink [input]. */
+    private fun deflateIfSmaller(input: ByteArray): ByteArray? {
+        val deflater = deflaters.get()
+        deflater.reset()
+        deflater.setInput(input)
+        deflater.finish()
+        // Only worth keeping if strictly smaller than the input.
+        val out = ByteArray(input.size)
+        var written = 0
+        while (!deflater.finished()) {
+            if (written == out.size) return null
+            written += deflater.deflate(out, written, out.size - written)
+        }
+        return if (written < input.size) out.copyOf(written) else null
+    }
+
+    private fun inflateBounded(input: ByteArray, maxOutputBytes: Int): ByteArray {
+        val inflater = inflaters.get()
+        inflater.reset()
+        inflater.setInput(input)
+        var out = ByteArray(minOf(maxOutputBytes, maxOf(256, input.size * 4)))
+        var written = 0
+        while (!inflater.finished()) {
+            if (written == out.size) {
+                require(out.size < maxOutputBytes) { "Inflated plaintext exceeds $maxOutputBytes bytes" }
+                out = out.copyOf(minOf(maxOutputBytes, out.size * 2))
+            }
+            val n = inflater.inflate(out, written, out.size - written)
+            if (n == 0) {
+                require(!inflater.needsInput() && !inflater.needsDictionary()) { "Truncated DEFLATE plaintext" }
+            }
+            written += n
+        }
+        require(inflater.remaining == 0) { "Trailing bytes after DEFLATE plaintext" }
+        return if (written == out.size) out else out.copyOf(written)
     }
 
     /**
@@ -155,29 +218,28 @@ internal object HawkNetCrypto {
     }
 
     private fun decodePlaintext(bytes: ByteArray): RecordPlaintext {
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        require(buf.remaining() >= 2) { "Truncated plaintext" }
-        val typeLen = buf.get().toInt() and 0xFF
-        require(typeLen in 1..HawkNetProtocol.MAX_RECORD_TYPE_BYTES && buf.remaining() >= typeLen + 1) {
+        require(bytes.size >= 2) { "Truncated plaintext" }
+        var pos = 0
+        val typeLen = bytes[pos++].toInt() and 0xFF
+        require(typeLen in 1..HawkNetProtocol.MAX_RECORD_TYPE_BYTES && bytes.size - pos >= typeLen + 1) {
             "Invalid recordType length"
         }
-        val typeBytes = ByteArray(typeLen)
-        buf.get(typeBytes)
-        val originLen = buf.get().toInt() and 0xFF
-        require(originLen in 1..32 && buf.remaining() >= originLen) {
+        val typeOffset = pos
+        pos += typeLen
+        val originLen = bytes[pos++].toInt() and 0xFF
+        require(originLen in 1..32 && bytes.size - pos >= originLen) {
             "Invalid originPeerId length"
         }
-        val originBytes = ByteArray(originLen)
-        buf.get(originBytes)
-        val jsonBytes = ByteArray(buf.remaining())
-        buf.get(jsonBytes)
-        require(jsonBytes.size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
+        val originOffset = pos
+        pos += originLen
+        val jsonLen = bytes.size - pos
+        require(jsonLen <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
             "Decrypted jsonPayload exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
         }
         return RecordPlaintext(
-            recordType = String(typeBytes, Charsets.UTF_8),
-            originPeerId = String(originBytes, Charsets.UTF_8),
-            jsonPayload = String(jsonBytes, Charsets.UTF_8),
+            recordType = String(bytes, typeOffset, typeLen, Charsets.UTF_8),
+            originPeerId = String(bytes, originOffset, originLen, Charsets.UTF_8),
+            jsonPayload = String(bytes, pos, jsonLen, Charsets.UTF_8),
         )
     }
 }

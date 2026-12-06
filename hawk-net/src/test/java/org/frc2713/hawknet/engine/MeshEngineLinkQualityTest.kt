@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.engine
 
+import org.frc2713.hawknet.incompressiblePad
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -425,7 +426,7 @@ class MeshEngineLinkQualityTest {
             val chFast = engineFast.joinChannel("team-2713-tput", name = "2713")
 
             // Step 1: Non-empty initial syncs so engineInit observes throughput on both links
-            val pad = "x".repeat(1024)
+            val pad = incompressiblePad(1024)
             chSlow.publish(RecordTypes.MATCH_REPORT, """{"from":"slow","pad":"$pad"}""", uuid = "11111111-5555-0000-0000-000000000001")
             chFast.publish(RecordTypes.MATCH_REPORT, """{"from":"fast","pad":"$pad"}""", uuid = "22222222-5555-0000-0000-000000000002")
 
