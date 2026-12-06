@@ -133,23 +133,10 @@ object ChannelInviteQrCodec {
         modulePixels: Int = 4,
         quietZoneModules: Int = 4,
     ): GrayscaleImage {
-        require(modulePixels > 0) { "modulePixels must be > 0" }
-        require(quietZoneModules >= 0) { "quietZoneModules must be >= 0" }
-        val totalModules = matrix.size + quietZoneModules * 2
-        val dim = totalModules * modulePixels
+        val dim = computeRenderDimension(matrix, modulePixels, quietZoneModules)
         val luminance = ByteArray(dim * dim) { 0xFF.toByte() }
-        for (my in 0 until matrix.size) {
-            for (mx in 0 until matrix.size) {
-                if (!matrix[mx, my]) continue
-                val startX = (mx + quietZoneModules) * modulePixels
-                val startY = (my + quietZoneModules) * modulePixels
-                for (dy in 0 until modulePixels) {
-                    val rowOffset = (startY + dy) * dim + startX
-                    for (dx in 0 until modulePixels) {
-                        luminance[rowOffset + dx] = 0x00.toByte()
-                    }
-                }
-            }
+        fillDarkModules(matrix, dim, modulePixels, quietZoneModules) { idx ->
+            luminance[idx] = 0x00.toByte()
         }
         return GrayscaleImage(width = dim, height = dim, luminance = luminance)
     }
@@ -164,11 +151,31 @@ object ChannelInviteQrCodec {
         darkArgb: Int = 0xFF000000.toInt(),
         lightArgb: Int = 0xFFFFFFFF.toInt(),
     ): ArgbImage {
+        val dim = computeRenderDimension(matrix, modulePixels, quietZoneModules)
+        val pixels = IntArray(dim * dim) { lightArgb }
+        fillDarkModules(matrix, dim, modulePixels, quietZoneModules) { idx ->
+            pixels[idx] = darkArgb
+        }
+        return ArgbImage(width = dim, height = dim, pixels = pixels)
+    }
+
+    private fun computeRenderDimension(
+        matrix: QrMatrix,
+        modulePixels: Int,
+        quietZoneModules: Int,
+    ): Int {
         require(modulePixels > 0) { "modulePixels must be > 0" }
         require(quietZoneModules >= 0) { "quietZoneModules must be >= 0" }
-        val totalModules = matrix.size + quietZoneModules * 2
-        val dim = totalModules * modulePixels
-        val pixels = IntArray(dim * dim) { lightArgb }
+        return (matrix.size + quietZoneModules * 2) * modulePixels
+    }
+
+    private inline fun fillDarkModules(
+        matrix: QrMatrix,
+        dim: Int,
+        modulePixels: Int,
+        quietZoneModules: Int,
+        setPixel: (Int) -> Unit,
+    ) {
         for (my in 0 until matrix.size) {
             for (mx in 0 until matrix.size) {
                 if (!matrix[mx, my]) continue
@@ -177,12 +184,11 @@ object ChannelInviteQrCodec {
                 for (dy in 0 until modulePixels) {
                     val rowOffset = (startY + dy) * dim + startX
                     for (dx in 0 until modulePixels) {
-                        pixels[rowOffset + dx] = darkArgb
+                        setPixel(rowOffset + dx)
                     }
                 }
             }
         }
-        return ArgbImage(width = dim, height = dim, pixels = pixels)
     }
 
     /**

@@ -38,11 +38,7 @@ internal data class PeerIdentity(
             require(normalized.length == HawkNetProtocol.PEER_ID_BYTES * 2) {
                 "peerIdHex must be ${HawkNetProtocol.PEER_ID_BYTES * 2} hex characters"
             }
-            val bytes = ByteArray(HawkNetProtocol.PEER_ID_BYTES)
-            for (i in bytes.indices) {
-                bytes[i] = normalized.substring(i * 2, i * 2 + 2).toInt(16).toByte()
-            }
-            return PeerIdentity(bytes, normalized)
+            return PeerIdentity(HawkNetProtocol.fromHex(normalized), normalized)
         }
     }
 }

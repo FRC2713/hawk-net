@@ -30,7 +30,7 @@ data class HawkNetRecord(
 )
 
 /**
- * Raw wire-level Envelope carrying an encrypted Record payload and cleartext routing metadata.
+ * Raw wire-level Envelope carrying an encrypted Record payload and cleartext Envelope fields.
  *
  * Exposed for blind encrypted export (such as via `:hawk-net-bridge`) without decrypting
  * the payload or requiring Channel membership.
@@ -123,13 +123,22 @@ data class RelayBufferConfig(
     val maxForeignPullPerSession: Int = DEFAULT_MAX_FOREIGN_PULL_PER_SESSION,
 ) {
     init {
-        require(maxTotalBytes > 0L) { "maxTotalBytes must be > 0" }
-        require(maxPerChannelBytes in 1L..maxTotalBytes) {
-            "maxPerChannelBytes must be in 1..maxTotalBytes"
+        require(maxTotalBytes in 1L..MAX_TOTAL_BYTES_CEILING) {
+            "maxTotalBytes must be in 1..$MAX_TOTAL_BYTES_CEILING"
         }
-        require(foreignTtlSec > 0) { "foreignTtlSec must be > 0" }
-        require(maxHops in 1..255) { "maxHops must be in 1..255" }
-        require(maxForeignPullPerSession >= 0) { "maxForeignPullPerSession must be >= 0" }
+        val effectivePerChannelCeiling = minOf(maxTotalBytes, MAX_PER_CHANNEL_BYTES_CEILING)
+        require(maxPerChannelBytes in 1L..effectivePerChannelCeiling) {
+            "maxPerChannelBytes must be in 1..$effectivePerChannelCeiling"
+        }
+        require(foreignTtlSec in 1..MAX_FOREIGN_TTL_SEC_CEILING) {
+            "foreignTtlSec must be in 1..$MAX_FOREIGN_TTL_SEC_CEILING"
+        }
+        require(maxHops in 1..MAX_HOPS_CEILING) {
+            "maxHops must be in 1..$MAX_HOPS_CEILING"
+        }
+        require(maxForeignPullPerSession in 0..MAX_FOREIGN_PULL_CEILING) {
+            "maxForeignPullPerSession must be in 0..$MAX_FOREIGN_PULL_CEILING"
+        }
     }
 
     companion object {
@@ -138,6 +147,12 @@ data class RelayBufferConfig(
         const val DEFAULT_FOREIGN_TTL_SEC: Int = 7_200 // 2 hours
         const val DEFAULT_MAX_HOPS: Int = 8
         const val DEFAULT_MAX_FOREIGN_PULL_PER_SESSION: Int = 64
+
+        const val MAX_TOTAL_BYTES_CEILING: Long = 32L * 1024L * 1024L // 32 MB
+        const val MAX_PER_CHANNEL_BYTES_CEILING: Long = 4L * 1024L * 1024L // 4 MB
+        const val MAX_FOREIGN_TTL_SEC_CEILING: Int = 86_400 // 24 hours
+        const val MAX_HOPS_CEILING: Int = 32
+        const val MAX_FOREIGN_PULL_CEILING: Int = 256
     }
 }
 

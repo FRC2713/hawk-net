@@ -38,8 +38,10 @@ internal object ChannelInvite {
     }
 
     fun parseUri(uriString: String): ParsedChannelInvite {
+        val trimmed = uriString.trim()
+        require(trimmed.isNotEmpty()) { "Channel Invite URI is empty" }
         val uri = try {
-            URI(uriString.trim())
+            URI(trimmed)
         } catch (e: Exception) {
             throw IllegalArgumentException("Invalid Channel Invite URI: $uriString", e)
         }

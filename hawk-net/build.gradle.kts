@@ -42,14 +42,23 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
+val publishGroup = providers.gradleProperty("group").orNull?.takeIf { it.isNotBlank() }
+    ?: "com.github.FRC2713.hawk-net"
+val publishVersion = providers.gradleProperty("version").orNull
+    ?.takeIf { it != "unspecified" && it.isNotBlank() }
+    ?: "1.0.0"
+
+group = publishGroup
+version = publishVersion
+
 afterEvaluate {
     publishing {
         publications {
             create<MavenPublication>("release") {
                 from(components["release"])
-                groupId = "com.github.FRC2713"
+                groupId = publishGroup
                 artifactId = "hawk-net"
-                version = "1.0.0"
+                version = publishVersion
             }
         }
     }

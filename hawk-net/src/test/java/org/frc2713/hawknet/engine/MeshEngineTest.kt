@@ -368,6 +368,112 @@ class MeshEngineTest {
         }
     }
 
+    @Test
+    fun relaysNewRecordFromCToAWhenInitiatorBAlreadySyncedWithA() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val idA = PeerIdentity.fromHex("00000001")
+        val idB = PeerIdentity.fromHex("00000002")
+        val idC = PeerIdentity.fromHex("00000003")
+
+        val transportA = bus.registerPeer(idA.peerIdHex, address = "SIM:A")
+        val transportB = bus.registerPeer(idB.peerIdHex, address = "SIM:B")
+        val transportC = bus.registerPeer(idC.peerIdHex, address = "SIM:C")
+        bus.setLink(transportA.address, transportB.address, rssi = -50)
+        bus.setLink(transportB.address, transportC.address, rssi = -50)
+
+        val engineA = MeshEngine(idA, InMemoryMeshLocalStore(), transportA, config = fastTestConfig())
+        val engineB = MeshEngine(idB, InMemoryMeshLocalStore(), transportB, config = fastTestConfig())
+        val engineC = MeshEngine(idC, InMemoryMeshLocalStore(), transportC, config = fastTestConfig())
+
+        try {
+            val chA = engineA.joinChannel("multi-hop-stall-regression", name = "2713")
+            val chC = engineC.joinChannel("multi-hop-stall-regression", name = "2713")
+
+            // Step 1: A publishes rec1 and B (B > A) initiates a sync with A, recording A's digest.
+            val rec1 = chA.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"from":"A","seq":1}""",
+                uuid = "11111111-1111-1111-1111-000000000001",
+            )
+            engineA.start()
+            engineB.start()
+
+            awaitUntil {
+                engineB.localDigestHex.value == engineA.localDigestHex.value &&
+                    transportB.initiatedSessions >= 1
+            }
+
+            // Step 2: C starts and publishes rec2. C (C > B) pushes rec2 to B; B must relay rec2 to A.
+            engineC.start()
+            val rec2 = chC.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"from":"C","seq":2}""",
+                uuid = "22222222-2222-2222-2222-000000000002",
+            )
+
+            awaitUntil(timeoutMs = 2_000L) {
+                chA.observeRecords().first().any { it.uuid == rec2.uuid }
+            }
+            val onA = chA.observeRecords().first().single { it.uuid == rec2.uuid }
+            assertEquals(2, onA.hopCount)
+            assertEquals(rec2.jsonPayload, onA.jsonPayload)
+            assertTrue(chC.observeRecords().first().any { it.uuid == rec1.uuid })
+        } finally {
+            engineA.stop()
+            engineB.stop()
+            engineC.stop()
+        }
+    }
+
+    @Test
+    fun leavingChannelDeletesLocalRecordsUpdatesStatsAndDigest() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val idA = PeerIdentity.fromHex("00000011")
+        val transportA = bus.registerPeer(idA.peerIdHex, address = "SIM:11")
+        val storeA = InMemoryMeshLocalStore()
+        val engineA = MeshEngine(idA, storeA, transportA, config = fastTestConfig())
+
+        try {
+            val ch1 = engineA.createChannel(name = "Channel 1")
+            val ch2 = engineA.createChannel(name = "Channel 2")
+            val rec1 = ch1.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"ch":1}""",
+                uuid = "11111111-0000-0000-0000-000000000001",
+            )
+            val rec2 = ch2.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"ch":2}""",
+                uuid = "22222222-0000-0000-0000-000000000002",
+            )
+
+            engineA.start()
+            val bothDigest = HawkNetProtocol.toHex(
+                HawkNetProtocol.computeStateDigest(listOf(rec1.uuid, rec2.uuid).sorted()),
+            )
+            awaitUntil {
+                engineA.localDigestHex.value == bothDigest &&
+                    engineA.stats.value.subscribedRecordCount == 2
+            }
+
+            ch1.leave()
+
+            val remainingDigest = HawkNetProtocol.toHex(
+                HawkNetProtocol.computeStateDigest(listOf(rec2.uuid)),
+            )
+            assertEquals(emptyList<String>(), storeA.getEnvelopesByChannel(ch1.channelIdHex).map { it.uuid })
+            assertEquals(listOf(rec2.uuid), engineA.observeRawEnvelopes().first().map { it.uuid })
+            assertEquals(1, engineA.stats.value.subscribedRecordCount)
+            assertEquals(0, engineA.stats.value.relayBufferRecordCount)
+            assertEquals(remainingDigest, engineA.localDigestHex.value)
+
+            val advertised = HawkNetProtocol.decodeServiceData(transportA.lastAdvertisedServiceData!!)!!
+            assertEquals(remainingDigest, advertised.digestHex)
+        } finally {
+            engineA.stop()
+        }
+    }
+
     private fun fastTestConfig() = MeshEngineConfig(
         schedulerIntervalMs = 15L,
         stalePeerTimeoutMs = 5_000L,

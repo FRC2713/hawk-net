@@ -24,6 +24,51 @@ class RelayBufferAndSyncTest {
     }
 
     @Test
+    fun relayBufferConfigEnforcesSafeUpperCeilings() {
+        val atCeiling = RelayBufferConfig(
+            maxTotalBytes = RelayBufferConfig.MAX_TOTAL_BYTES_CEILING,
+            maxPerChannelBytes = RelayBufferConfig.MAX_PER_CHANNEL_BYTES_CEILING,
+            foreignTtlSec = RelayBufferConfig.MAX_FOREIGN_TTL_SEC_CEILING,
+            maxHops = RelayBufferConfig.MAX_HOPS_CEILING,
+            maxForeignPullPerSession = RelayBufferConfig.MAX_FOREIGN_PULL_CEILING,
+        )
+        assertEquals(32L * 1024L * 1024L, atCeiling.maxTotalBytes)
+        assertEquals(4L * 1024L * 1024L, atCeiling.maxPerChannelBytes)
+        assertEquals(86_400, atCeiling.foreignTtlSec)
+        assertEquals(32, atCeiling.maxHops)
+        assertEquals(256, atCeiling.maxForeignPullPerSession)
+
+        assertTrue(
+            runCatching {
+                RelayBufferConfig(maxTotalBytes = RelayBufferConfig.MAX_TOTAL_BYTES_CEILING + 1L)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching {
+                RelayBufferConfig(
+                    maxTotalBytes = RelayBufferConfig.MAX_TOTAL_BYTES_CEILING,
+                    maxPerChannelBytes = RelayBufferConfig.MAX_PER_CHANNEL_BYTES_CEILING + 1L,
+                )
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching {
+                RelayBufferConfig(foreignTtlSec = RelayBufferConfig.MAX_FOREIGN_TTL_SEC_CEILING + 1)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching {
+                RelayBufferConfig(maxHops = RelayBufferConfig.MAX_HOPS_CEILING + 1)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            runCatching {
+                RelayBufferConfig(maxForeignPullPerSession = RelayBufferConfig.MAX_FOREIGN_PULL_CEILING + 1)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+    }
+
+    @Test
     fun relayBufferEnforcesPerChannelAndTotalLruCapsWithoutEvictingSubscribedRecords() = runBlocking {
         val nowMs = AtomicLong(1_000_000L)
         val bus = SimulatedMeshBus()

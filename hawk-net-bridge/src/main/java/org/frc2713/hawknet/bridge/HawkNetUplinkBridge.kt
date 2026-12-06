@@ -43,41 +43,13 @@ class HawkNetUplinkBridge(
     suspend fun uploadRecords(
         records: List<HawkNetRecord>,
         config: UplinkConfig,
-    ): UplinkResult = uploadMutex.withLock {
-        val key = config.endpointKey ?: "decrypted:${config.endpointUrl}"
-        var uploaded = 0
-        var skipped = 0
-        var failed = 0
-
-        for (record in records) {
-            if (config.recordTypes != null && record.recordType !in config.recordTypes) {
-                continue
-            }
-            if (uploadedStore.isUploaded(key, record.uuid)) {
-                skipped++
-                continue
-            }
-            val request = BridgeHttpRequest(
-                url = config.endpointUrl,
-                method = "POST",
-                headers = buildJsonHeaders(config.headers),
-                body = encodeDecryptedRecord(record).toByteArray(Charsets.UTF_8),
-            )
-            val ok = runCatching { httpClient.execute(request).isSuccessful }.getOrDefault(false)
-            if (ok) {
-                uploadedStore.markUploaded(key, record.uuid)
-                uploaded++
-            } else {
-                failed++
-            }
-        }
-
-        UplinkResult(
-            uploadedCount = uploaded,
-            skippedDuplicateCount = skipped,
-            failedCount = failed,
-        )
-    }
+    ): UplinkResult = uploadItems(
+        items = records.filter { config.recordTypes == null || it.recordType in config.recordTypes },
+        endpointKey = config.endpointKey ?: "decrypted:${config.endpointUrl}",
+        config = config,
+        uuidOf = { it.uuid },
+        encodeBody = { encodeDecryptedRecord(it) },
+    )
 
     fun startDecryptedUplink(
         scope: CoroutineScope,
@@ -102,14 +74,28 @@ class HawkNetUplinkBridge(
     suspend fun uploadEnvelopes(
         envelopes: List<HawkNetEnvelope>,
         config: UplinkConfig,
+    ): UplinkResult = uploadItems(
+        items = envelopes,
+        endpointKey = config.endpointKey ?: "envelope:${config.endpointUrl}",
+        config = config,
+        uuidOf = { it.uuid },
+        encodeBody = { encodeEncryptedEnvelope(it) },
+    )
+
+    private suspend fun <T> uploadItems(
+        items: List<T>,
+        endpointKey: String,
+        config: UplinkConfig,
+        uuidOf: (T) -> String,
+        encodeBody: (T) -> String,
     ): UplinkResult = uploadMutex.withLock {
-        val key = config.endpointKey ?: "envelope:${config.endpointUrl}"
         var uploaded = 0
         var skipped = 0
         var failed = 0
 
-        for (envelope in envelopes) {
-            if (uploadedStore.isUploaded(key, envelope.uuid)) {
+        for (item in items) {
+            val uuid = uuidOf(item)
+            if (uploadedStore.isUploaded(endpointKey, uuid)) {
                 skipped++
                 continue
             }
@@ -117,11 +103,11 @@ class HawkNetUplinkBridge(
                 url = config.endpointUrl,
                 method = "POST",
                 headers = buildJsonHeaders(config.headers),
-                body = encodeEncryptedEnvelope(envelope).toByteArray(Charsets.UTF_8),
+                body = encodeBody(item).toByteArray(Charsets.UTF_8),
             )
             val ok = runCatching { httpClient.execute(request).isSuccessful }.getOrDefault(false)
             if (ok) {
-                uploadedStore.markUploaded(key, envelope.uuid)
+                uploadedStore.markUploaded(endpointKey, uuid)
                 uploaded++
             } else {
                 failed++

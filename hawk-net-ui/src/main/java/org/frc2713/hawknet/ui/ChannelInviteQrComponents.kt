@@ -123,7 +123,7 @@ fun ChannelInviteQrCard(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Scan from another HawkNet device to join this Channel.",
+            text = "Scan from another HawkNet Peer to join this Channel.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -128,19 +128,10 @@ internal class MeshEngine(
             scope.launch {
                 MeshSyncSession.runServer(
                     connection = connection,
-                    getLocalManifest = { buildLocalManifest() },
-                    computeWantedUuids = { remote -> computeWantedUuids(remote) },
-                    getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
-                    onRemoteManifest = { remote ->
-                        recordRemoteManifest(
-                            peerIdHex = null,
-                            remoteAddress = connection.remoteAddress,
-                            remoteManifest = remote,
-                        )
-                    },
-                    onRecordSent = { env -> handleRecordSent(env) },
-                    onRecordReceived = { envelope -> handleReceivedRecord(envelope) },
-                    log = { appendLog(it) },
+                    callbacks = buildSyncCallbacks(
+                        peerIdHex = null,
+                        remoteAddress = connection.remoteAddress,
+                    ),
                 )
             }
         }
@@ -249,12 +240,14 @@ internal class MeshEngine(
         channelMutex.withLock {
             val removed = channelsById.remove(channelIdHex)
             store.deleteChannel(channelIdHex)
+            store.deleteByChannel(channelIdHex)
             if (removed != null) {
                 publishJoinedChannels()
                 appendLog("Left channel ${channelIdHex.take(8)}")
             }
         }
-        refreshStorageStats()
+        refreshDigestAndAdvertising()
+        resetStalePeerSyncState()
     }
 
     suspend fun publish(
@@ -339,16 +332,37 @@ internal class MeshEngine(
     fun onLocalRecordsChanged() {
         scope.launch {
             refreshDigestAndAdvertising()
-            val localDigest = _localDigestHex.value
-            trackedPeers.values.forEach { peer ->
-                if (peer.digestHex != localDigest && !peer.isSyncing) {
-                    peer.lastSyncAttemptMs = 0L
-                    peer.lastSyncedRemoteDigestHex = null
-                }
-            }
-            publishPeerList()
+            resetStalePeerSyncState()
         }
     }
+
+    private fun resetStalePeerSyncState() {
+        val localDigest = _localDigestHex.value
+        trackedPeers.values.forEach { peer ->
+            if (peer.digestHex != localDigest && !peer.isSyncing) {
+                peer.lastSyncAttemptMs = 0L
+                peer.lastSyncedRemoteDigestHex = null
+            }
+        }
+        publishPeerList()
+    }
+
+    private fun buildSyncCallbacks(peerIdHex: String?, remoteAddress: String): MeshSyncCallbacks =
+        MeshSyncCallbacks(
+            getLocalManifest = { buildLocalManifest() },
+            computeWantedUuids = { remote -> computeWantedUuids(remote) },
+            getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
+            onRemoteManifest = { remote ->
+                recordRemoteManifest(
+                    peerIdHex = peerIdHex,
+                    remoteAddress = remoteAddress,
+                    remoteManifest = remote,
+                )
+            },
+            onRecordSent = { env -> handleRecordSent(env) },
+            onRecordReceived = { env -> handleReceivedRecord(env) },
+            log = { appendLog(it) },
+        )
 
     private suspend fun buildLocalManifest(): List<ChannelManifest> {
         ensureChannelsLoaded()
@@ -423,6 +437,12 @@ internal class MeshEngine(
         }
 
         if (inserted) {
+            trackedPeers.values.forEach { peer ->
+                if (!peer.isSyncing) {
+                    peer.lastSyncAttemptMs = 0L
+                    peer.lastSyncedRemoteDigestHex = null
+                }
+            }
             refreshStorageStats()
             scheduleDigestRefresh()
         } else if (memberEntry == null) {
@@ -585,21 +605,12 @@ internal class MeshEngine(
                                 scope = scope,
                                 connection = connection,
                                 peerIdHex = candidate.peerIdHex,
-                                getLocalManifest = { buildLocalManifest() },
-                                computeWantedUuids = { remote -> computeWantedUuids(remote) },
-                                getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
-                                onRemoteManifest = { remote ->
-                                    recordRemoteManifest(
-                                        peerIdHex = candidate.peerIdHex,
-                                        remoteAddress = candidate.address,
-                                        remoteManifest = remote,
-                                    )
-                                },
-                                onRecordSent = { env -> handleRecordSent(env) },
-                                onRecordReceived = { env -> handleReceivedRecord(env) },
+                                callbacks = buildSyncCallbacks(
+                                    peerIdHex = candidate.peerIdHex,
+                                    remoteAddress = candidate.address,
+                                ),
                                 timeoutMs = config.sessionTimeoutMs,
                                 clock = clock,
-                                log = { appendLog(it) },
                             )
                             if (completed) {
                                 candidate.lastSyncedRemoteDigestHex = targetDigestAtStart
