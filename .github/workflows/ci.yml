@@ -7,8 +7,21 @@ on:
   pull_request:
 
 jobs:
-  build-and-test:
+  conformance-vectors:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check vectors match the reference generator
+        run: |
+          python3 conformance/tools/generate_vectors.py
+          git diff --exit-code conformance/vectors
+
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
     steps:
       - uses: actions/checkout@v4
 
@@ -19,5 +32,5 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests and build all modules
+      - name: Run unit tests (including conformance vectors) and build all modules
         run: ./gradlew testDebugUnitTest assembleRelease :app:assembleDebug

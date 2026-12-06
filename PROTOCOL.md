@@ -4,6 +4,8 @@ This document defines the HawkNet wire protocol version 1 (`v1.0.0-alpha.1`, pre
 
 All multi-byte integers are big-endian (network byte order). Canonical terms (`Mesh`, `Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Sync Session`) follow [GLOSSARY.md](GLOSSARY.md).
 
+Byte-exact test vectors for this specification live in [conformance/](conformance/README.md). An implementation should pass all of them before it joins a real venue Mesh.
+
 ## 1. BLE GATT profile and UUIDs
 
 Every production HawkNet Peer MUST use the canonical 128-bit Service UUID so all teams at a venue share one Mesh. Custom Service UUIDs are for isolated lab or unit testing only.
