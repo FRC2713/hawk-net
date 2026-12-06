@@ -14,6 +14,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "hawk-mesh"
-include(":ble-mesh-sync")
+rootProject.name = "hawk-net"
+include(":hawk-net")
 include(":app")

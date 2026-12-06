@@ -1,12 +1,12 @@
-# hawk-mesh
+# hawk-net
 
 Offline, BLE-only peer-to-peer JSON gossip sync library for Android (`minSdk 31`, Android 12+), built by Red Hawk Robotics (FRC Team 2713).
 
-FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the stands, cellular reception often drops during playoffs, and scanning QR codes after every match slows down scouters. `hawk-mesh` syncs immutable JSON records across nearby Android tablets using Bluetooth Low Energy alone, with no central server, no internet connection, and no QR scanning.
+FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the stands, cellular reception often drops during playoffs, and scanning QR codes after every match slows down scouters. `hawk-net` syncs immutable JSON records across nearby Android tablets using Bluetooth Low Energy alone, with no central server, no internet connection, and no QR scanning.
 
 ## How it works
 
-Every tablet running an app with `hawk-mesh` acts as both a BLE Peripheral and a BLE Central while the app is open in the foreground.
+Every tablet running an app with `hawk-net` acts as both a BLE Peripheral and a BLE Central while the app is open in the foreground.
 
 1. **Idle discovery via State Digest.** Each tablet generates a persistent random 4-byte `peerId` on first launch and computes an 8-byte **State Digest** (truncated SHA-256 of its sorted record UUIDs). It broadcasts the 128-bit Service UUID in its BLE advertisement and the 12-byte `peerId + digest` payload in its Scan Response. When nearby tablets have matching digests, zero GATT connections are opened.
 2. **Deterministic tie-breaking and RSSI priority.** When a tablet spots a peer whose digest differs from its own, only the tablet with the lexicographically higher `peerId` initiates a GATT connection. If multiple peers need sync, the scheduler picks the neighbor with the strongest RSSI first so edge-of-range tablets relay through closer intermediate tablets instead of stalling on weak links.
@@ -41,7 +41,7 @@ sequenceDiagram
 
 ## Installation
 
-`hawk-mesh` is published via [JitPack](https://jitpack.io/#FRC2713/hawk-mesh).
+`hawk-net` is published via [JitPack](https://jitpack.io/#FRC2713/hawk-net).
 
 Add JitPack to your `settings.gradle.kts`:
 
@@ -59,13 +59,13 @@ Add the library to your app's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.github.FRC2713:hawk-mesh:v0.1.0")
+    implementation("com.github.FRC2713:hawk-net:v0.2.0")
 }
 ```
 
 Required Android 12+ Bluetooth permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, and `BLUETOOTH_CONNECT`) are declared in the library manifest and merged automatically into your app.
 
-For local co-development when editing `hawk-mesh` and your scouting app side by side, add `includeBuild("../hawk-mesh")` to your app's `settings.gradle.kts`.
+For local co-development when editing `hawk-net` and your scouting app side by side, add `includeBuild("../hawk-net")` to your app's `settings.gradle.kts`.
 
 ## Examples
 
@@ -73,7 +73,7 @@ For local co-development when editing `hawk-mesh` and your scouting app side by 
 
 ```kotlin
 class MainActivity : ComponentActivity() {
-    private lateinit var mesh: BleMeshClient
+    private lateinit var mesh: HawkNetClient
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -85,15 +85,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mesh = BleMeshClient.create(this)
+        mesh = HawkNetClient.create(this)
     }
 
     override fun onStart() {
         super.onStart()
-        if (BleMeshClient.hasRequiredPermissions(this)) {
+        if (HawkNetClient.hasRequiredPermissions(this)) {
             mesh.start()
         } else {
-            permissionLauncher.launch(BleMeshClient.REQUIRED_PERMISSIONS)
+            permissionLauncher.launch(HawkNetClient.REQUIRED_PERMISSIONS)
         }
     }
 
@@ -127,7 +127,7 @@ val matchReports by mesh
     .collectAsState(initial = emptyList())
 
 // Read the most recent match schedule pushed by the lead tablet
-val latestSchedule: MeshRecord? = mesh.getLatestByType(RecordTypes.SCHEDULE)
+val latestSchedule: HawkNetRecord? = mesh.getLatestByType(RecordTypes.SCHEDULE)
 
 // Push a super-scouting note to all nearby tablets
 mesh.publish(
@@ -155,12 +155,12 @@ peers.forEach { peer ->
 
 ### 5. Isolate a separate test mesh
 
-Pass a custom `MeshConfig` if you want a separate BLE Service UUID or SQLite database name (for example, to avoid colliding with competition tablets during lab testing):
+Pass a custom `HawkNetConfig` if you want a separate BLE Service UUID or SQLite database name (for example, to avoid colliding with competition tablets during lab testing):
 
 ```kotlin
-val testMesh = BleMeshClient.create(
+val testMesh = HawkNetClient.create(
     context = this,
-    config = MeshConfig(
+    config = HawkNetConfig(
         serviceUuid = UUID.fromString("27139999-7268-7220-7363-6f7574696e67"),
         databaseName = "scouting_test.db",
     ),
@@ -169,33 +169,33 @@ val testMesh = BleMeshClient.create(
 
 ## Public API
 
-Everything under `org.frc2713.blemesh.ble`, `data`, and `protocol` is `internal`. Consuming apps only interact with five types in `org.frc2713.blemesh`:
+Everything under `org.frc2713.hawknet.ble`, `data`, and `protocol` is `internal`. Consuming apps only interact with five types in `org.frc2713.hawknet`:
 
 | Type | Purpose |
 | --- | --- |
-| `BleMeshClient` | Entry point: `create`, `start`, `stop`, `publish`, `observeRecords`, `observeRecordsByType`, `getLatestByType`, `clearLocalRecords`, `peerIdHex`, `displayLabel`, `isRunning`, `localDigestHex`, `peers`, `logs`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions`. |
-| `MeshRecord` | Immutable synced record: `uuid`, `recordType`, `jsonPayload`, `originPeerId`, `hopCount`, `createdAtMs`, `receivedAtMs`. |
-| `MeshPeer` | Live neighbor snapshot: `peerIdHex`, `address`, `rssi`, `digestHex`, `isInSync`, `isSyncing`, `weInitiate`, `lastSeenMs`. |
-| `MeshConfig` | Optional `serviceUuid` and `databaseName` overrides. |
+| `HawkNetClient` | Entry point: `create`, `start`, `stop`, `publish`, `observeRecords`, `observeRecordsByType`, `getLatestByType`, `clearLocalRecords`, `peerIdHex`, `displayLabel`, `isRunning`, `localDigestHex`, `peers`, `logs`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions`. |
+| `HawkNetRecord` | Immutable synced record: `uuid`, `recordType`, `jsonPayload`, `originPeerId`, `hopCount`, `createdAtMs`, `receivedAtMs`. |
+| `HawkNetPeer` | Live neighbor snapshot: `peerIdHex`, `address`, `rssi`, `digestHex`, `isInSync`, `isSyncing`, `weInitiate`, `lastSeenMs`. |
+| `HawkNetConfig` | Optional `serviceUuid` and `databaseName` overrides. |
 | `RecordTypes` | Standard type constants (`match_report`, `schedule`, `assignment`, `heartbeat`, `super_scout_note`, `pit_report`). Any non-blank string up to 64 characters is accepted. |
 
 ## Codebase overview
 
 ```text
-hawk-mesh/
-├── ble-mesh-sync/                                   # Published Android library module
-│   └── src/main/java/org/frc2713/blemesh/
-│       ├── BleMeshClient.kt                         # Public facade and permission helpers
-│       ├── MeshTypes.kt                             # Public data classes and RecordTypes
+hawk-net/
+├── hawk-net/                                        # Published Android library module
+│   └── src/main/java/org/frc2713/hawknet/
+│       ├── HawkNetClient.kt                         # Public facade and permission helpers
+│       ├── HawkNetTypes.kt                             # Public data classes and RecordTypes
 │       ├── data/
-│       │   ├── MeshDatabase.kt                      # Room SQLite database
+│       │   ├── HawkNetDatabase.kt                      # Room SQLite database
 │       │   ├── RecordEntity.kt                      # Records table indexed by (recordType, createdAtMs)
 │       │   ├── RecordDao.kt                         # Queries and idempotent insertIgnore
 │       │   └── PeerIdentityStore.kt                 # Persistent 4-byte peerId and display label
 │       ├── protocol/
-│       │   └── MeshProtocol.kt                      # Pure-JVM State Digest, gzip+CRC32 codec, chunking/reassembly
+│       │   └── HawkNetProtocol.kt                      # Pure-JVM State Digest, gzip+CRC32 codec, chunking/reassembly
 │       └── ble/
-│           ├── BleMeshManager.kt                    # Advertising, scanning, RSSI-prioritized scheduler
+│           ├── HawkNetManager.kt                    # Advertising, scanning, RSSI-prioritized scheduler
 │           ├── BleGattServerController.kt           # GATT Peripheral with sequential inbound Channel
 │           └── BleGattClientSession.kt              # GATT Central session with 4s connect timeout & MTU 517
 ├── app/                                             # Thin Compose demo and hardware test harness
@@ -229,13 +229,13 @@ Requires JDK 21 and Android SDK platform 35:
 
 ```bash
 # Run pure-JVM protocol unit tests
-./gradlew :ble-mesh-sync:testDebugUnitTest
+./gradlew :hawk-net:testDebugUnitTest
 
-# Build the release AAR (ble-mesh-sync/build/outputs/aar/ble-mesh-sync-release.aar)
-./gradlew :ble-mesh-sync:assembleRelease
+# Build the release AAR (hawk-net/build/outputs/aar/hawk-net-release.aar)
+./gradlew :hawk-net:assembleRelease
 
 # Publish to local ~/.m2 for testing in another local repo
-./gradlew :ble-mesh-sync:publishToMavenLocal
+./gradlew :hawk-net:publishToMavenLocal
 
 # Build and install the demo harness APK
 ./gradlew :app:assembleDebug

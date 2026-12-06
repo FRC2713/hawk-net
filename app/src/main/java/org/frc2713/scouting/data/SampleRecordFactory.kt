@@ -1,6 +1,6 @@
 package org.frc2713.scouting.data
 
-import org.frc2713.blemesh.RecordTypes
+import org.frc2713.hawknet.RecordTypes
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID

@@ -1,4 +1,4 @@
-package org.frc2713.blemesh.protocol
+package org.frc2713.hawknet.protocol
 
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -11,7 +11,7 @@ import java.util.zip.CRC32
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-internal object MeshProtocol {
+internal object HawkNetProtocol {
     val RX_CHAR_UUID: UUID = UUID.fromString("27130002-7268-7220-7363-6f7574696e67")
     val TX_CHAR_UUID: UUID = UUID.fromString("27130003-7268-7220-7363-6f7574696e67")
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -96,8 +96,8 @@ internal data class RecordEnvelope(
 ) {
     fun toWireBytes(): ByteArray {
         val payloadBytes = jsonPayload.toByteArray(Charsets.UTF_8)
-        require(payloadBytes.size <= MeshProtocol.MAX_RECORD_JSON_BYTES) {
-            "Record JSON exceeds ${MeshProtocol.MAX_RECORD_JSON_BYTES} bytes"
+        require(payloadBytes.size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
+            "Record JSON exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
         }
         require(recordType.isNotBlank() && recordType.length <= 64) {
             "recordType must be 1..64 non-blank characters"
@@ -117,8 +117,8 @@ internal data class RecordEnvelope(
         fun fromWireBytes(bytes: ByteArray): RecordEnvelope {
             val obj = JSONObject(String(bytes, Charsets.UTF_8))
             val jsonPayload = obj.getString("jsonPayload")
-            require(jsonPayload.toByteArray(Charsets.UTF_8).size <= MeshProtocol.MAX_RECORD_JSON_BYTES) {
-                "Record JSON exceeds ${MeshProtocol.MAX_RECORD_JSON_BYTES} bytes"
+            require(jsonPayload.toByteArray(Charsets.UTF_8).size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
+                "Record JSON exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
             }
             val recordType = obj.optString("recordType", "match_report").ifBlank { "match_report" }
             return RecordEnvelope(
@@ -133,44 +133,44 @@ internal data class RecordEnvelope(
     }
 }
 
-internal sealed class MeshMessage {
-    data class Manifest(val uuids: List<String>) : MeshMessage()
-    data class Want(val uuids: List<String>) : MeshMessage()
-    data class Record(val envelope: RecordEnvelope) : MeshMessage()
-    data object SyncDone : MeshMessage()
+internal sealed class HawkNetMessage {
+    data class Manifest(val uuids: List<String>) : HawkNetMessage()
+    data class Want(val uuids: List<String>) : HawkNetMessage()
+    data class Record(val envelope: RecordEnvelope) : HawkNetMessage()
+    data object SyncDone : HawkNetMessage()
 }
 
 internal object FrameCodec {
     fun maxChunkPayloadForMtu(mtu: Int): Int {
         val attPayload = (mtu - 3).coerceIn(20, 512)
-        return (attPayload - MeshProtocol.FRAME_HEADER_BYTES).coerceAtLeast(13)
+        return (attPayload - HawkNetProtocol.FRAME_HEADER_BYTES).coerceAtLeast(13)
     }
 
-    fun encode(message: MeshMessage, transferId: Int, mtu: Int): List<ByteArray> {
+    fun encode(message: HawkNetMessage, transferId: Int, mtu: Int): List<ByteArray> {
         val frameType: Byte
         val bodyBytes: ByteArray
 
         when (message) {
-            is MeshMessage.Manifest -> {
-                frameType = MeshProtocol.FRAME_MANIFEST
+            is HawkNetMessage.Manifest -> {
+                frameType = HawkNetProtocol.FRAME_MANIFEST
                 bodyBytes = wrapWithCrcAndGzip(message.uuids.joinToString("\n").toByteArray(Charsets.UTF_8))
             }
-            is MeshMessage.Want -> {
-                frameType = MeshProtocol.FRAME_WANT
+            is HawkNetMessage.Want -> {
+                frameType = HawkNetProtocol.FRAME_WANT
                 bodyBytes = wrapWithCrcAndGzip(message.uuids.joinToString("\n").toByteArray(Charsets.UTF_8))
             }
-            is MeshMessage.Record -> {
-                frameType = MeshProtocol.FRAME_RECORD
+            is HawkNetMessage.Record -> {
+                frameType = HawkNetProtocol.FRAME_RECORD
                 bodyBytes = wrapWithCrcAndGzip(message.envelope.toWireBytes())
             }
-            MeshMessage.SyncDone -> {
-                frameType = MeshProtocol.FRAME_SYNC_DONE
+            HawkNetMessage.SyncDone -> {
+                frameType = HawkNetProtocol.FRAME_SYNC_DONE
                 bodyBytes = ByteArray(0)
             }
         }
 
         if (bodyBytes.isEmpty()) {
-            val frame = ByteArray(MeshProtocol.FRAME_HEADER_BYTES)
+            val frame = ByteArray(HawkNetProtocol.FRAME_HEADER_BYTES)
             writeHeader(frame, frameType, transferId, 0, 1)
             return listOf(frame)
         }
@@ -182,17 +182,17 @@ internal object FrameCodec {
             val start = i * maxChunk
             val end = minOf(start + maxChunk, bodyBytes.size)
             val chunkLen = end - start
-            val frame = ByteArray(MeshProtocol.FRAME_HEADER_BYTES + chunkLen)
+            val frame = ByteArray(HawkNetProtocol.FRAME_HEADER_BYTES + chunkLen)
             writeHeader(frame, frameType, transferId, i, totalChunks)
-            System.arraycopy(bodyBytes, start, frame, MeshProtocol.FRAME_HEADER_BYTES, chunkLen)
+            System.arraycopy(bodyBytes, start, frame, HawkNetProtocol.FRAME_HEADER_BYTES, chunkLen)
             frames.add(frame)
         }
         return frames
     }
 
     private fun wrapWithCrcAndGzip(raw: ByteArray): ByteArray {
-        val crc = MeshProtocol.crc32(raw)
-        val gz = MeshProtocol.gzip(raw)
+        val crc = HawkNetProtocol.crc32(raw)
+        val gz = HawkNetProtocol.gzip(raw)
         return ByteBuffer.allocate(4 + gz.size)
             .order(ByteOrder.BIG_ENDIAN)
             .putInt(crc)
@@ -204,8 +204,8 @@ internal object FrameCodec {
         require(body.size >= 4) { "Truncated payload" }
         val expectedCrc = ByteBuffer.wrap(body, 0, 4).order(ByteOrder.BIG_ENDIAN).int
         val compressed = body.copyOfRange(4, body.size)
-        val raw = MeshProtocol.gunzip(compressed)
-        val actualCrc = MeshProtocol.crc32(raw)
+        val raw = HawkNetProtocol.gunzip(compressed)
+        val actualCrc = HawkNetProtocol.crc32(raw)
         require(actualCrc == expectedCrc) {
             "CRC32 mismatch: expected $expectedCrc, got $actualCrc"
         }
@@ -219,7 +219,7 @@ internal object FrameCodec {
         chunkIndex: Int,
         totalChunks: Int,
     ) {
-        val buf = ByteBuffer.wrap(frame, 0, MeshProtocol.FRAME_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN)
+        val buf = ByteBuffer.wrap(frame, 0, HawkNetProtocol.FRAME_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN)
         buf.put(frameType)
         buf.putShort((transferId and 0xFFFF).toShort())
         buf.putShort((chunkIndex and 0xFFFF).toShort())
@@ -233,16 +233,16 @@ internal class FrameReassembler {
 
     private val inFlight = HashMap<Key, InFlight>()
 
-    fun onFrame(frame: ByteArray): MeshMessage? {
-        if (frame.size < MeshProtocol.FRAME_HEADER_BYTES) return null
-        val buf = ByteBuffer.wrap(frame, 0, MeshProtocol.FRAME_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN)
+    fun onFrame(frame: ByteArray): HawkNetMessage? {
+        if (frame.size < HawkNetProtocol.FRAME_HEADER_BYTES) return null
+        val buf = ByteBuffer.wrap(frame, 0, HawkNetProtocol.FRAME_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN)
         val frameType = buf.get()
         val transferId = buf.short.toInt() and 0xFFFF
         val chunkIndex = buf.short.toInt() and 0xFFFF
         val totalChunks = buf.short.toInt() and 0xFFFF
         if (totalChunks <= 0 || chunkIndex >= totalChunks) return null
 
-        val payload = frame.copyOfRange(MeshProtocol.FRAME_HEADER_BYTES, frame.size)
+        val payload = frame.copyOfRange(HawkNetProtocol.FRAME_HEADER_BYTES, frame.size)
         val key = Key(frameType, transferId)
         val state = inFlight.getOrPut(key) { InFlight(totalChunks, arrayOfNulls(totalChunks)) }
         if (state.totalChunks != totalChunks) {
@@ -270,22 +270,22 @@ internal class FrameReassembler {
         return decodeMessage(frameType, combined)
     }
 
-    private fun decodeMessage(frameType: Byte, body: ByteArray): MeshMessage? {
+    private fun decodeMessage(frameType: Byte, body: ByteArray): HawkNetMessage? {
         return when (frameType) {
-            MeshProtocol.FRAME_SYNC_DONE -> MeshMessage.SyncDone
-            MeshProtocol.FRAME_MANIFEST -> {
+            HawkNetProtocol.FRAME_SYNC_DONE -> HawkNetMessage.SyncDone
+            HawkNetProtocol.FRAME_MANIFEST -> {
                 val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)
                 val uuids = if (raw.isEmpty()) emptyList() else raw.split("\n").filter { it.isNotEmpty() }
-                MeshMessage.Manifest(uuids)
+                HawkNetMessage.Manifest(uuids)
             }
-            MeshProtocol.FRAME_WANT -> {
+            HawkNetProtocol.FRAME_WANT -> {
                 val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)
                 val uuids = if (raw.isEmpty()) emptyList() else raw.split("\n").filter { it.isNotEmpty() }
-                MeshMessage.Want(uuids)
+                HawkNetMessage.Want(uuids)
             }
-            MeshProtocol.FRAME_RECORD -> {
+            HawkNetProtocol.FRAME_RECORD -> {
                 val raw = FrameCodec.unwrapAndVerify(body)
-                MeshMessage.Record(RecordEnvelope.fromWireBytes(raw))
+                HawkNetMessage.Record(RecordEnvelope.fromWireBytes(raw))
             }
             else -> null
         }

@@ -1,4 +1,4 @@
-package org.frc2713.blemesh.ble
+package org.frc2713.hawknet.ble
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
@@ -27,12 +27,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.frc2713.blemesh.MeshPeer
-import org.frc2713.blemesh.data.PeerIdentityStore
-import org.frc2713.blemesh.data.RecordDao
-import org.frc2713.blemesh.data.RecordEntity
-import org.frc2713.blemesh.protocol.MeshProtocol
-import org.frc2713.blemesh.protocol.RecordEnvelope
+import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.data.PeerIdentityStore
+import org.frc2713.hawknet.data.RecordDao
+import org.frc2713.hawknet.data.RecordEntity
+import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.protocol.RecordEnvelope
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -40,7 +40,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 @SuppressLint("MissingPermission")
-internal class BleMeshManager(
+internal class HawkNetManager(
     private val context: Context,
     private val recordDao: RecordDao,
     private val identityStore: PeerIdentityStore,
@@ -54,8 +54,8 @@ internal class BleMeshManager(
     private val _localDigestHex = MutableStateFlow("")
     val localDigestHex: StateFlow<String> = _localDigestHex.asStateFlow()
 
-    private val _peers = MutableStateFlow<List<MeshPeer>>(emptyList())
-    val peers: StateFlow<List<MeshPeer>> = _peers.asStateFlow()
+    private val _peers = MutableStateFlow<List<HawkNetPeer>>(emptyList())
+    val peers: StateFlow<List<HawkNetPeer>> = _peers.asStateFlow()
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
@@ -84,7 +84,7 @@ internal class BleMeshManager(
     private val advMutex = Mutex()
 
     @Volatile
-    private var currentDigestBytes: ByteArray = MeshProtocol.computeStateDigest(emptyList())
+    private var currentDigestBytes: ByteArray = HawkNetProtocol.computeStateDigest(emptyList())
 
     private val serverController = BleGattServerController(
         context = context,
@@ -182,8 +182,8 @@ internal class BleMeshManager(
     private suspend fun refreshDigestAndAdvertising() {
         advMutex.withLock {
             val uuids = recordDao.getAllUuidsSorted()
-            val digest = MeshProtocol.computeStateDigest(uuids)
-            val hex = MeshProtocol.toHex(digest)
+            val digest = HawkNetProtocol.computeStateDigest(uuids)
+            val hex = HawkNetProtocol.toHex(digest)
             currentDigestBytes = digest
             _localDigestHex.value = hex
 
@@ -211,7 +211,7 @@ internal class BleMeshManager(
             .addServiceUuid(serviceParcelUuid)
             .build()
 
-        val serviceData = MeshProtocol.encodeServiceData(identityStore.peerIdBytes, digestBytes)
+        val serviceData = HawkNetProtocol.encodeServiceData(identityStore.peerIdBytes, digestBytes)
         val scanResponse = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .addServiceData(serviceParcelUuid, serviceData)
@@ -281,7 +281,7 @@ internal class BleMeshManager(
                 val candidate = trackedPeers.values
                     .filter { peer ->
                         peer.digestHex != localDigest &&
-                            MeshProtocol.shouldInitiate(identityStore.peerIdHex, peer.peerIdHex) &&
+                            HawkNetProtocol.shouldInitiate(identityStore.peerIdHex, peer.peerIdHex) &&
                             (now - peer.lastSyncAttemptMs) >= 4_000L
                     }
                     .sortedWith(compareByDescending<TrackedPeer> { it.rssi }.thenBy { it.lastSyncAttemptMs })
@@ -322,14 +322,14 @@ internal class BleMeshManager(
         val list = trackedPeers.values
             .sortedBy { it.peerIdHex }
             .map { p ->
-                MeshPeer(
+                HawkNetPeer(
                     peerIdHex = p.peerIdHex,
                     address = p.device.address,
                     rssi = p.rssi,
                     digestHex = p.digestHex,
                     isInSync = p.digestHex == localDigest,
                     isSyncing = p.isSyncing,
-                    weInitiate = MeshProtocol.shouldInitiate(identityStore.peerIdHex, p.peerIdHex),
+                    weInitiate = HawkNetProtocol.shouldInitiate(identityStore.peerIdHex, p.peerIdHex),
                     lastSeenMs = p.lastSeenMs,
                 )
             }
@@ -351,7 +351,7 @@ internal class BleMeshManager(
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val scanRecord = result.scanRecord ?: return
             val serviceData = scanRecord.getServiceData(serviceParcelUuid) ?: return
-            val (peerIdHex, digestHex) = MeshProtocol.decodeServiceData(serviceData) ?: return
+            val (peerIdHex, digestHex) = HawkNetProtocol.decodeServiceData(serviceData) ?: return
             if (peerIdHex == identityStore.peerIdHex) return
 
             val now = System.currentTimeMillis()
@@ -395,6 +395,6 @@ internal class BleMeshManager(
     }
 
     companion object {
-        private const val TAG = "BleMesh"
+        private const val TAG = "HawkNet"
     }
 }

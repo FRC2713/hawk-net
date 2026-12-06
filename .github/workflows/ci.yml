@@ -20,4 +20,4 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Run library unit tests and build AAR + demo APK
-        run: ./gradlew :ble-mesh-sync:testDebugUnitTest :ble-mesh-sync:assembleRelease :app:assembleDebug
+        run: ./gradlew :hawk-net:testDebugUnitTest :hawk-net:assembleRelease :app:assembleDebug

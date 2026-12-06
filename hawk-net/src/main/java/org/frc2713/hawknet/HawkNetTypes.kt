@@ -1,4 +1,4 @@
-package org.frc2713.blemesh
+package org.frc2713.hawknet
 
 import java.util.UUID
 
@@ -18,7 +18,7 @@ object RecordTypes {
 /**
  * Immutable JSON record synced across the BLE mesh.
  */
-data class MeshRecord(
+data class HawkNetRecord(
     val uuid: String,
     val recordType: String,
     val jsonPayload: String,
@@ -31,7 +31,7 @@ data class MeshRecord(
 /**
  * Snapshot of a nearby tablet discovered over BLE.
  */
-data class MeshPeer(
+data class HawkNetPeer(
     val peerIdHex: String,
     val address: String,
     val rssi: Int,
@@ -45,9 +45,9 @@ data class MeshPeer(
 /**
  * Optional configuration for isolating or tuning a BLE mesh instance.
  */
-data class MeshConfig(
+data class HawkNetConfig(
     val serviceUuid: UUID = DEFAULT_SERVICE_UUID,
-    val databaseName: String = "ble_mesh_sync.db",
+    val databaseName: String = "hawk_net.db",
 ) {
     companion object {
         val DEFAULT_SERVICE_UUID: UUID = UUID.fromString("27130001-7268-7220-7363-6f7574696e67")

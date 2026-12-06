@@ -1,4 +1,4 @@
-package org.frc2713.blemesh.data
+package org.frc2713.hawknet.data
 
 import android.content.Context
 import androidx.room.Database
@@ -7,17 +7,17 @@ import androidx.room.RoomDatabase
 import java.util.concurrent.ConcurrentHashMap
 
 @Database(entities = [RecordEntity::class], version = 1, exportSchema = false)
-internal abstract class MeshDatabase : RoomDatabase() {
+internal abstract class HawkNetDatabase : RoomDatabase() {
     abstract fun recordDao(): RecordDao
 
     companion object {
-        private val instances = ConcurrentHashMap<String, MeshDatabase>()
+        private val instances = ConcurrentHashMap<String, HawkNetDatabase>()
 
-        fun getInstance(context: Context, dbName: String): MeshDatabase {
+        fun getInstance(context: Context, dbName: String): HawkNetDatabase {
             return instances.computeIfAbsent(dbName) {
                 Room.databaseBuilder(
                     context.applicationContext,
-                    MeshDatabase::class.java,
+                    HawkNetDatabase::class.java,
                     dbName,
                 )
                     .fallbackToDestructiveMigration(dropAllTables = true)

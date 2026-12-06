@@ -1,4 +1,4 @@
-package org.frc2713.blemesh.ble
+package org.frc2713.hawknet.ble
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
@@ -18,12 +18,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import org.frc2713.blemesh.data.RecordEntity
-import org.frc2713.blemesh.protocol.FrameCodec
-import org.frc2713.blemesh.protocol.FrameReassembler
-import org.frc2713.blemesh.protocol.MeshMessage
-import org.frc2713.blemesh.protocol.MeshProtocol
-import org.frc2713.blemesh.protocol.RecordEnvelope
+import org.frc2713.hawknet.data.RecordEntity
+import org.frc2713.hawknet.protocol.FrameCodec
+import org.frc2713.hawknet.protocol.FrameReassembler
+import org.frc2713.hawknet.protocol.HawkNetMessage
+import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.protocol.RecordEnvelope
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -51,11 +51,11 @@ internal class BleGattClientSession(
     private var writeWaiter: CompletableDeferred<Int>? = null
 
     private val reassembler = FrameReassembler()
-    private val inboundChannel = Channel<MeshMessage>(Channel.UNLIMITED)
+    private val inboundChannel = Channel<HawkNetMessage>(Channel.UNLIMITED)
     private val transferCounter = AtomicInteger(1)
 
     @Volatile
-    private var negotiatedMtu = MeshProtocol.DEFAULT_MTU
+    private var negotiatedMtu = HawkNetProtocol.DEFAULT_MTU
 
     @Volatile
     private var gatt: BluetoothGatt? = null
@@ -90,8 +90,8 @@ internal class BleGattClientSession(
                 val tConnected = System.currentTimeMillis()
                 g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
 
-                if (g.requestMtu(MeshProtocol.REQUESTED_MTU)) {
-                    negotiatedMtu = withTimeoutOrNull(2_000L) { mtuDeferred.await() } ?: MeshProtocol.DEFAULT_MTU
+                if (g.requestMtu(HawkNetProtocol.REQUESTED_MTU)) {
+                    negotiatedMtu = withTimeoutOrNull(2_000L) { mtuDeferred.await() } ?: HawkNetProtocol.DEFAULT_MTU
                 }
                 log("Client: connected to $peerIdHex (MTU=$negotiatedMtu, connectMs=${tConnected - tStart})")
 
@@ -101,9 +101,9 @@ internal class BleGattClientSession(
                 }
 
                 val service = g.getService(serviceUuid)
-                val rx = service?.getCharacteristic(MeshProtocol.RX_CHAR_UUID)
-                val tx = service?.getCharacteristic(MeshProtocol.TX_CHAR_UUID)
-                val cccd = tx?.getDescriptor(MeshProtocol.CCCD_UUID)
+                val rx = service?.getCharacteristic(HawkNetProtocol.RX_CHAR_UUID)
+                val tx = service?.getCharacteristic(HawkNetProtocol.TX_CHAR_UUID)
+                val cccd = tx?.getDescriptor(HawkNetProtocol.CCCD_UUID)
                 if (rx == null || tx == null || cccd == null) {
                     log("Client: missing mesh characteristics on $peerIdHex")
                     return@withTimeout false
@@ -127,7 +127,7 @@ internal class BleGattClientSession(
                 val tReady = System.currentTimeMillis()
                 val localUuids = getLocalUuids()
                 log("Client: sending manifest (${localUuids.size} records) to $peerIdHex (setupMs=${tReady - tStart})")
-                writeMessage(MeshMessage.Manifest(localUuids))
+                writeMessage(HawkNetMessage.Manifest(localUuids))
 
                 remoteDoneDeferred.await()
                 localDoneDeferred.await()
@@ -157,7 +157,7 @@ internal class BleGattClientSession(
         }
     }
 
-    private suspend fun writeMessage(message: MeshMessage) {
+    private suspend fun writeMessage(message: HawkNetMessage) {
         val g = gatt ?: error("GATT closed")
         val rx = rxChar ?: error("RX char missing")
         val frames = FrameCodec.encode(message, transferCounter.getAndIncrement(), negotiatedMtu)
@@ -200,9 +200,9 @@ internal class BleGattClientSession(
         inboundChannel.trySend(message)
     }
 
-    private suspend fun processIncomingMessage(message: MeshMessage) {
+    private suspend fun processIncomingMessage(message: HawkNetMessage) {
         when (message) {
-            is MeshMessage.Want -> {
+            is HawkNetMessage.Want -> {
                 log("Client: $peerIdHex wants ${message.uuids.size} records")
                 try {
                     if (message.uuids.isNotEmpty()) {
@@ -216,29 +216,29 @@ internal class BleGattClientSession(
                                 createdAtMs = rec.createdAtMs,
                                 jsonPayload = rec.jsonPayload,
                             )
-                            writeMessage(MeshMessage.Record(env))
+                            writeMessage(HawkNetMessage.Record(env))
                             recordsSent++
                         }
                     }
-                    writeMessage(MeshMessage.SyncDone)
+                    writeMessage(HawkNetMessage.SyncDone)
                     localDoneDeferred.complete(Unit)
                 } catch (e: Exception) {
                     localDoneDeferred.completeExceptionally(e)
                 }
             }
 
-            is MeshMessage.Record -> {
+            is HawkNetMessage.Record -> {
                 val inserted = onRecordReceived(message.envelope)
                 if (inserted) {
                     recordsReceived++
                 }
             }
 
-            MeshMessage.SyncDone -> {
+            HawkNetMessage.SyncDone -> {
                 remoteDoneDeferred.complete(Unit)
             }
 
-            is MeshMessage.Manifest -> Unit
+            is HawkNetMessage.Manifest -> Unit
         }
     }
 
@@ -258,7 +258,7 @@ internal class BleGattClientSession(
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 mtuDeferred.complete(mtu)
             } else {
-                mtuDeferred.complete(MeshProtocol.DEFAULT_MTU)
+                mtuDeferred.complete(HawkNetProtocol.DEFAULT_MTU)
             }
         }
 
@@ -280,14 +280,14 @@ internal class BleGattClientSession(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
-            if (characteristic.uuid == MeshProtocol.TX_CHAR_UUID) {
+            if (characteristic.uuid == HawkNetProtocol.TX_CHAR_UUID) {
                 handleIncomingFrame(value)
             }
         }
 
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && characteristic.uuid == MeshProtocol.TX_CHAR_UUID) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && characteristic.uuid == HawkNetProtocol.TX_CHAR_UUID) {
                 @Suppress("DEPRECATION")
                 val value = characteristic.value ?: return
                 handleIncomingFrame(value)

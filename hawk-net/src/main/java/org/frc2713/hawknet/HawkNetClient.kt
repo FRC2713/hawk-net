@@ -1,4 +1,4 @@
-package org.frc2713.blemesh
+package org.frc2713.hawknet
 
 import android.Manifest
 import android.content.Context
@@ -6,27 +6,27 @@ import android.content.pm.PackageManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
-import org.frc2713.blemesh.ble.BleMeshManager
-import org.frc2713.blemesh.data.MeshDatabase
-import org.frc2713.blemesh.data.PeerIdentityStore
-import org.frc2713.blemesh.data.RecordEntity
-import org.frc2713.blemesh.protocol.MeshProtocol
+import org.frc2713.hawknet.ble.HawkNetManager
+import org.frc2713.hawknet.data.HawkNetDatabase
+import org.frc2713.hawknet.data.PeerIdentityStore
+import org.frc2713.hawknet.data.RecordEntity
+import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.UUID
 
 /**
  * Public entry point for offline BLE-only peer-to-peer JSON syncing across Android tablets.
  *
  * Typical usage:
- * 1. Create once (e.g. in Application or Activity) via [BleMeshClient.create].
+ * 1. Create once (e.g. in Application or Activity) via [HawkNetClient.create].
  * 2. Request [REQUIRED_PERMISSIONS] at runtime before calling [start].
  * 3. Call [start] in `onStart()` and [stop] in `onStop()` for foreground-only syncing.
  * 4. Call [publish] to store and broadcast any immutable JSON record, and collect [observeRecords]
  *    or [observeRecordsByType] to react to synced data from peers.
  */
-class BleMeshClient private constructor(
-    private val db: MeshDatabase,
+class HawkNetClient private constructor(
+    private val db: HawkNetDatabase,
     private val identityStore: PeerIdentityStore,
-    private val manager: BleMeshManager,
+    private val manager: HawkNetManager,
 ) {
     val peerIdHex: String
         get() = identityStore.peerIdHex
@@ -43,7 +43,7 @@ class BleMeshClient private constructor(
     val localDigestHex: StateFlow<String>
         get() = manager.localDigestHex
 
-    val peers: StateFlow<List<MeshPeer>>
+    val peers: StateFlow<List<HawkNetPeer>>
         get() = manager.peers
 
     val logs: StateFlow<List<String>>
@@ -59,18 +59,18 @@ class BleMeshClient private constructor(
      * @param recordType Short non-blank type tag (e.g. [RecordTypes.MATCH_REPORT]), up to 64 chars.
      * @param jsonPayload UTF-8 JSON string, up to 32 KB.
      * @param uuid Optional UUID string; defaults to a newly generated random UUID.
-     * @return The stored [MeshRecord].
+     * @return The stored [HawkNetRecord].
      */
     suspend fun publish(
         recordType: String,
         jsonPayload: String,
         uuid: String = UUID.randomUUID().toString(),
-    ): MeshRecord {
+    ): HawkNetRecord {
         require(recordType.isNotBlank() && recordType.length <= 64) {
             "recordType must be 1..64 non-blank characters"
         }
-        require(jsonPayload.toByteArray(Charsets.UTF_8).size <= MeshProtocol.MAX_RECORD_JSON_BYTES) {
-            "jsonPayload exceeds ${MeshProtocol.MAX_RECORD_JSON_BYTES} bytes"
+        require(jsonPayload.toByteArray(Charsets.UTF_8).size <= HawkNetProtocol.MAX_RECORD_JSON_BYTES) {
+            "jsonPayload exceeds ${HawkNetProtocol.MAX_RECORD_JSON_BYTES} bytes"
         }
         val now = System.currentTimeMillis()
         val entity = RecordEntity(
@@ -87,15 +87,15 @@ class BleMeshClient private constructor(
         return entity.toPublic()
     }
 
-    fun observeRecords(): Flow<List<MeshRecord>> {
+    fun observeRecords(): Flow<List<HawkNetRecord>> {
         return db.recordDao().observeAll().map { list -> list.map { it.toPublic() } }
     }
 
-    fun observeRecordsByType(recordType: String): Flow<List<MeshRecord>> {
+    fun observeRecordsByType(recordType: String): Flow<List<HawkNetRecord>> {
         return db.recordDao().observeByType(recordType).map { list -> list.map { it.toPublic() } }
     }
 
-    suspend fun getLatestByType(recordType: String): MeshRecord? {
+    suspend fun getLatestByType(recordType: String): HawkNetRecord? {
         return db.recordDao().getLatestByType(recordType)?.toPublic()
     }
 
@@ -121,22 +121,22 @@ class BleMeshClient private constructor(
             }
         }
 
-        fun create(context: Context, config: MeshConfig = MeshConfig()): BleMeshClient {
+        fun create(context: Context, config: HawkNetConfig = HawkNetConfig()): HawkNetClient {
             val appContext = context.applicationContext
-            val db = MeshDatabase.getInstance(appContext, config.databaseName)
+            val db = HawkNetDatabase.getInstance(appContext, config.databaseName)
             val identityStore = PeerIdentityStore(appContext)
-            val manager = BleMeshManager(
+            val manager = HawkNetManager(
                 context = appContext,
                 recordDao = db.recordDao(),
                 identityStore = identityStore,
                 serviceUuid = config.serviceUuid,
             )
-            return BleMeshClient(db, identityStore, manager)
+            return HawkNetClient(db, identityStore, manager)
         }
     }
 }
 
-private fun RecordEntity.toPublic(): MeshRecord = MeshRecord(
+private fun RecordEntity.toPublic(): HawkNetRecord = HawkNetRecord(
     uuid = uuid,
     recordType = recordType,
     jsonPayload = jsonPayload,

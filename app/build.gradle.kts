@@ -39,7 +39,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":ble-mesh-sync"))
+    implementation(project(":hawk-net"))
 
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)

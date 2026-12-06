@@ -35,8 +35,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.frc2713.blemesh.MeshPeer
-import org.frc2713.blemesh.MeshRecord
+import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.scouting.data.SampleRecordFactory
 
 @Composable
@@ -46,8 +46,8 @@ fun MeshPocScreen(
     localDigestHex: String,
     isRunning: Boolean,
     hasBlePermissions: Boolean,
-    peers: List<MeshPeer>,
-    records: List<MeshRecord>,
+    peers: List<HawkNetPeer>,
+    records: List<HawkNetRecord>,
     logs: List<String>,
     onLabelChanged: (String) -> Unit,
     onRequestPermissions: () -> Unit,

@@ -1,4 +1,4 @@
-package org.frc2713.blemesh.data
+package org.frc2713.hawknet.data
 
 import androidx.room.Dao
 import androidx.room.Insert

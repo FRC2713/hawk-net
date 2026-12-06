@@ -3,4 +3,4 @@ jdk:
 before_install:
   - yes | sdkmanager --licenses || true
 install:
-  - ./gradlew :ble-mesh-sync:publishToMavenLocal
+  - ./gradlew :hawk-net:publishToMavenLocal

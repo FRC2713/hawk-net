@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "org.frc2713.blemesh"
+    namespace = "org.frc2713.hawknet"
     compileSdk = 35
 
     defaultConfig {
@@ -48,8 +48,8 @@ afterEvaluate {
             create<MavenPublication>("release") {
                 from(components["release"])
                 groupId = "com.github.FRC2713"
-                artifactId = "hawk-mesh"
-                version = "0.1.0"
+                artifactId = "hawk-net"
+                version = "0.2.0"
             }
         }
     }

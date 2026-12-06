@@ -1,10 +1,10 @@
-package org.frc2713.blemesh.data
+package org.frc2713.hawknet.data
 
 import android.content.Context
 import java.security.SecureRandom
 
 internal class PeerIdentityStore(context: Context) {
-    private val prefs = context.getSharedPreferences("ble_mesh_peer_identity", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("hawk_net_peer_identity", Context.MODE_PRIVATE)
 
     val peerIdBytes: ByteArray
     val peerIdHex: String

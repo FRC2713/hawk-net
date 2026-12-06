@@ -20,14 +20,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.frc2713.blemesh.BleMeshClient
-import org.frc2713.blemesh.RecordTypes
+import org.frc2713.hawknet.HawkNetClient
+import org.frc2713.hawknet.RecordTypes
 import org.frc2713.scouting.data.SampleRecordFactory
 import org.frc2713.scouting.ui.MeshPocScreen
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
-    private lateinit var mesh: BleMeshClient
+    private lateinit var mesh: HawkNetClient
 
     private var hasBlePermissions by mutableStateOf(false)
     private var displayLabel by mutableStateOf("")
@@ -44,9 +44,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        mesh = BleMeshClient.create(this)
+        mesh = HawkNetClient.create(this)
         displayLabel = mesh.displayLabel
-        hasBlePermissions = BleMeshClient.hasRequiredPermissions(this)
+        hasBlePermissions = HawkNetClient.hasRequiredPermissions(this)
 
         val colorScheme = darkColorScheme(
             primary = Color(0xFFBA0C2F),
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
                         mesh.displayLabel = newLabel
                     },
                     onRequestPermissions = {
-                        permissionLauncher.launch(BleMeshClient.REQUIRED_PERMISSIONS)
+                        permissionLauncher.launch(HawkNetClient.REQUIRED_PERMISSIONS)
                     },
                     onCreateSampleRecord = {
                         lifecycleScope.launch(Dispatchers.IO) {
@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
             when (cmd) {
                 "clear" -> lifecycleScope.launch(Dispatchers.IO) {
                     mesh.clearLocalRecords()
-                    Log.i("BleMesh", "BENCH_CMD cleared local DB")
+                    Log.i("HawkNet", "BENCH_CMD cleared local DB")
                 }
                 "seed" -> {
                     val count = intent.getIntExtra("count", 1)
@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
                                 uuid = uuid,
                             )
                         }
-                        Log.i("BleMesh", "BENCH_CMD seeded count=$count type=$recordType padBytes=$padBytes in ${System.currentTimeMillis() - t0}ms")
+                        Log.i("HawkNet", "BENCH_CMD seeded count=$count type=$recordType padBytes=$padBytes in ${System.currentTimeMillis() - t0}ms")
                     }
                 }
             }
@@ -156,11 +156,11 @@ class MainActivity : ComponentActivity() {
         } else {
             registerReceiver(benchReceiver, filter)
         }
-        hasBlePermissions = BleMeshClient.hasRequiredPermissions(this)
+        hasBlePermissions = HawkNetClient.hasRequiredPermissions(this)
         if (hasBlePermissions) {
             mesh.start()
         } else {
-            permissionLauncher.launch(BleMeshClient.REQUIRED_PERMISSIONS)
+            permissionLauncher.launch(HawkNetClient.REQUIRED_PERMISSIONS)
         }
     }
 

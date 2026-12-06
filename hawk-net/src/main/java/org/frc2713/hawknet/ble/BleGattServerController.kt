@@ -1,4 +1,4 @@
-package org.frc2713.blemesh.ble
+package org.frc2713.hawknet.ble
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
@@ -20,12 +20,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import org.frc2713.blemesh.data.RecordEntity
-import org.frc2713.blemesh.protocol.FrameCodec
-import org.frc2713.blemesh.protocol.FrameReassembler
-import org.frc2713.blemesh.protocol.MeshMessage
-import org.frc2713.blemesh.protocol.MeshProtocol
-import org.frc2713.blemesh.protocol.RecordEnvelope
+import org.frc2713.hawknet.data.RecordEntity
+import org.frc2713.hawknet.protocol.FrameCodec
+import org.frc2713.hawknet.protocol.FrameReassembler
+import org.frc2713.hawknet.protocol.HawkNetMessage
+import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.protocol.RecordEnvelope
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -47,7 +47,7 @@ internal class BleGattServerController(
     private val reassemblerByAddress = ConcurrentHashMap<String, FrameReassembler>()
     private val notifyMutexByAddress = ConcurrentHashMap<String, Mutex>()
     private val notifyWaiterByAddress = ConcurrentHashMap<String, CompletableDeferred<Int>>()
-    private val inboundChannelByAddress = ConcurrentHashMap<String, Channel<Pair<BluetoothDevice, MeshMessage>>>()
+    private val inboundChannelByAddress = ConcurrentHashMap<String, Channel<Pair<BluetoothDevice, HawkNetMessage>>>()
     private val transferCounter = AtomicInteger(1)
 
     fun start(): Boolean {
@@ -62,18 +62,18 @@ internal class BleGattServerController(
         )
 
         val rx = BluetoothGattCharacteristic(
-            MeshProtocol.RX_CHAR_UUID,
+            HawkNetProtocol.RX_CHAR_UUID,
             BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
             BluetoothGattCharacteristic.PERMISSION_WRITE,
         )
 
         val tx = BluetoothGattCharacteristic(
-            MeshProtocol.TX_CHAR_UUID,
+            HawkNetProtocol.TX_CHAR_UUID,
             BluetoothGattCharacteristic.PROPERTY_NOTIFY,
             BluetoothGattCharacteristic.PERMISSION_READ,
         )
         val cccd = BluetoothGattDescriptor(
-            MeshProtocol.CCCD_UUID,
+            HawkNetProtocol.CCCD_UUID,
             BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
         )
         tx.addDescriptor(cccd)
@@ -105,9 +105,9 @@ internal class BleGattServerController(
         inboundChannelByAddress.clear()
     }
 
-    private fun getOrCreateInboundChannel(address: String): Channel<Pair<BluetoothDevice, MeshMessage>> {
+    private fun getOrCreateInboundChannel(address: String): Channel<Pair<BluetoothDevice, HawkNetMessage>> {
         return inboundChannelByAddress.computeIfAbsent(address) {
-            val ch = Channel<Pair<BluetoothDevice, MeshMessage>>(Channel.UNLIMITED)
+            val ch = Channel<Pair<BluetoothDevice, HawkNetMessage>>(Channel.UNLIMITED)
             scope.launch(Dispatchers.IO) {
                 for ((dev, msg) in ch) {
                     handleIncomingMessage(dev, msg)
@@ -117,10 +117,10 @@ internal class BleGattServerController(
         }
     }
 
-    private suspend fun sendMessage(device: BluetoothDevice, message: MeshMessage) {
+    private suspend fun sendMessage(device: BluetoothDevice, message: HawkNetMessage) {
         val server = gattServer ?: return
         val char = txChar ?: return
-        val mtu = mtuByAddress[device.address] ?: MeshProtocol.DEFAULT_MTU
+        val mtu = mtuByAddress[device.address] ?: HawkNetProtocol.DEFAULT_MTU
         val frames = FrameCodec.encode(message, transferCounter.getAndIncrement(), mtu)
         val mutex = notifyMutexByAddress.computeIfAbsent(device.address) { Mutex() }
 
@@ -153,7 +153,7 @@ internal class BleGattServerController(
     private val callback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                mtuByAddress[device.address] = MeshProtocol.DEFAULT_MTU
+                mtuByAddress[device.address] = HawkNetProtocol.DEFAULT_MTU
                 reassemblerByAddress[device.address] = FrameReassembler()
                 log("Server: peer connected (${device.address})")
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
@@ -196,7 +196,7 @@ internal class BleGattServerController(
             if (responseNeeded) {
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
             }
-            if (characteristic.uuid != MeshProtocol.RX_CHAR_UUID) return
+            if (characteristic.uuid != HawkNetProtocol.RX_CHAR_UUID) return
 
             val reassembler = reassemblerByAddress.computeIfAbsent(device.address) { FrameReassembler() }
             val message = try {
@@ -214,9 +214,9 @@ internal class BleGattServerController(
         }
     }
 
-    private suspend fun handleIncomingMessage(device: BluetoothDevice, message: MeshMessage) {
+    private suspend fun handleIncomingMessage(device: BluetoothDevice, message: HawkNetMessage) {
         when (message) {
-            is MeshMessage.Manifest -> {
+            is HawkNetMessage.Manifest -> {
                 val remoteSet = message.uuids.toSet()
                 val localUuids = getLocalUuids()
                 val localSet = localUuids.toSet()
@@ -225,7 +225,7 @@ internal class BleGattServerController(
                 val toSendToRemote = localUuids.filter { it !in remoteSet }
                 log("Server: manifest (${remoteSet.size} remote, ${localSet.size} local) -> want ${wantFromRemote.size}, push ${toSendToRemote.size}")
 
-                sendMessage(device, MeshMessage.Want(wantFromRemote))
+                sendMessage(device, HawkNetMessage.Want(wantFromRemote))
 
                 if (toSendToRemote.isNotEmpty()) {
                     val records = getRecordsByUuids(toSendToRemote)
@@ -238,24 +238,24 @@ internal class BleGattServerController(
                             createdAtMs = rec.createdAtMs,
                             jsonPayload = rec.jsonPayload,
                         )
-                        sendMessage(device, MeshMessage.Record(env))
+                        sendMessage(device, HawkNetMessage.Record(env))
                     }
                 }
-                sendMessage(device, MeshMessage.SyncDone)
+                sendMessage(device, HawkNetMessage.SyncDone)
             }
 
-            is MeshMessage.Record -> {
+            is HawkNetMessage.Record -> {
                 val inserted = onRecordReceived(message.envelope)
                 if (inserted) {
                     log("Server: received record ${message.envelope.uuid.take(8)} (hop ${message.envelope.hopCount + 1})")
                 }
             }
 
-            MeshMessage.SyncDone -> {
+            HawkNetMessage.SyncDone -> {
                 log("Server: peer finished pushing (${device.address})")
             }
 
-            is MeshMessage.Want -> Unit
+            is HawkNetMessage.Want -> Unit
         }
     }
 }
