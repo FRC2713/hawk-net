@@ -197,22 +197,34 @@ class HawkNetProtocolTest {
 
     @Test
     fun manifestAndWantRoundTrip() {
-        val chSubscribed = ChannelManifest(
+        val chSubscribed = ChannelManifest.fromUuids(
             channelIdHex = "0102030405060708",
             isSubscribed = true,
             uuids = (1..10).map { UUID.randomUUID().toString() },
         )
-        val chSubscribedEmpty = ChannelManifest(
+        val chSubscribedEmpty = ChannelManifest.fromUuids(
             channelIdHex = "aabbccddeeff0011",
             isSubscribed = true,
             uuids = emptyList(),
         )
-        val chRelaying = ChannelManifest(
+        val chRelaying = ChannelManifest.fromUuids(
             channelIdHex = "fedcba9876543210",
             isSubscribed = false,
             uuids = (1..5).map { UUID.randomUUID().toString() },
         )
-        val manifest = HawkNetMessage.Manifest(listOf(chSubscribed, chSubscribedEmpty, chRelaying))
+        val chBucketed = ChannelManifest.fromUuids(
+            channelIdHex = "1122334455667788",
+            isSubscribed = true,
+            uuids = (1..40).map { "aaaaaaaa-0000-0000-0000-${"%012d".format(it)}" },
+        )
+        assertFalse(chSubscribed.isBucketed)
+        assertFalse(chSubscribedEmpty.isBucketed)
+        assertFalse(chRelaying.isBucketed)
+        assertTrue(chBucketed.isBucketed)
+        assertEquals(HawkNetProtocol.MANIFEST_BUCKET_COUNT, chBucketed.bucketHashes.size)
+        assertTrue(chBucketed.uuids.isEmpty())
+
+        val manifest = HawkNetMessage.Manifest(listOf(chSubscribed, chSubscribedEmpty, chRelaying, chBucketed))
 
         for (mtu in listOf(23, 247)) {
             val frames = FrameCodec.encode(manifest, transferId = 1, mtu = mtu)
@@ -232,5 +244,121 @@ class HawkNetProtocolTest {
         val doneFrames = FrameCodec.encode(HawkNetMessage.SyncDone, transferId = 3, mtu = 247)
         assertEquals(1, doneFrames.size)
         assertEquals(HawkNetMessage.SyncDone, FrameReassembler().onFrame(doneFrames[0]))
+    }
+
+    @Test
+    fun bucketedManifestBinaryLayoutAndBoundaryAt32Records() {
+        val uuids32 = (1..32).map { "bbbbbbbb-0000-0000-0000-${"%012d".format(it)}" }
+        val inlineAt32 = ChannelManifest.fromUuids("0102030405060708", isSubscribed = true, uuids = uuids32)
+        assertFalse("32 records must remain inline", inlineAt32.isBucketed)
+        assertEquals(32, inlineAt32.uuids.size)
+
+        val uuids33 = uuids32 + "bbbbbbbb-0000-0000-0000-000000000033"
+        val bucketedAt33 = ChannelManifest.fromUuids("0102030405060708", isSubscribed = true, uuids = uuids33)
+        assertTrue("33 records must switch to bucketed mode", bucketedAt33.isBucketed)
+        assertTrue(bucketedAt33.uuids.isEmpty())
+
+        // Exact raw wire size for 1 bucketed channel: 2B count + 8B channelId + 1B flags + 8B digest + 64B buckets = 83 bytes
+        val rawBucketed = ManifestCodec.encode(listOf(bucketedAt33))
+        assertEquals(2 + 8 + 1 + 8 + 64, rawBucketed.size)
+        // flags byte at offset 2 + 8 = 10: bit 0 (isSubscribed=1) | bit 1 (isBucketed=1) = 0x03
+        assertEquals(0x03.toByte(), rawBucketed[10])
+        assertEquals(listOf(bucketedAt33), ManifestCodec.decode(rawBucketed))
+
+        // Foreign bucketed channel has flags = 0x02 (isSubscribed=0, isBucketed=1)
+        val foreignBucketed = ChannelManifest.fromUuids("fedcba9876543210", isSubscribed = false, uuids = uuids33)
+        val rawForeign = ManifestCodec.encode(listOf(foreignBucketed))
+        assertEquals(0x02.toByte(), rawForeign[10])
+        assertEquals(listOf(foreignBucketed), ManifestCodec.decode(rawForeign))
+    }
+
+    @Test
+    fun bucketReqAndBucketUuidsFrameRoundTrip() {
+        val reqMsg = HawkNetMessage.BucketReq(
+            listOf(
+                ChannelBucketRequest(channelIdHex = "0102030405060708", bucketBitmask = 0x0005),
+                ChannelBucketRequest(channelIdHex = "fedcba9876543210", bucketBitmask = HawkNetProtocol.ALL_BUCKETS_MASK),
+            ),
+        )
+        // Raw wire size: 2B channelCount + 2 * (8B channelId + 2B uint16 mask) = 22 bytes
+        val rawReq = BucketCodec.encodeRequest(reqMsg.requests)
+        assertEquals(2 + 2 * (8 + 2), rawReq.size)
+        assertEquals(reqMsg.requests, BucketCodec.decodeRequest(rawReq))
+
+        for (mtu in listOf(23, 247)) {
+            val frames = FrameCodec.encode(reqMsg, transferId = 10, mtu = mtu)
+            assertEquals(HawkNetProtocol.FRAME_BUCKET_REQ, frames[0][1])
+            val reassembler = FrameReassembler()
+            var decoded: HawkNetMessage? = null
+            for (f in frames) decoded = reassembler.onFrame(f)
+            assertEquals(reqMsg, decoded)
+        }
+
+        val uuidsMsg = HawkNetMessage.BucketUuids(
+            listOf(
+                ChannelBucketUuids(
+                    channelIdHex = "0102030405060708",
+                    uuids = (1..12).map { "cccccccc-0000-0000-0000-${"%012d".format(it)}" },
+                ),
+                ChannelBucketUuids(
+                    channelIdHex = "fedcba9876543210",
+                    uuids = emptyList(),
+                ),
+            ),
+        )
+        val rawUuids = BucketCodec.encodeUuids(uuidsMsg.channels)
+        assertEquals(uuidsMsg.channels, BucketCodec.decodeUuids(rawUuids))
+
+        for (mtu in listOf(23, 247)) {
+            val frames = FrameCodec.encode(uuidsMsg, transferId = 11, mtu = mtu)
+            assertEquals(HawkNetProtocol.FRAME_BUCKET_UUIDS, frames[0][1])
+            val reassembler = FrameReassembler()
+            var decoded: HawkNetMessage? = null
+            for (f in frames) decoded = reassembler.onFrame(f)
+            assertEquals(uuidsMsg, decoded)
+        }
+    }
+
+    @Test
+    fun channelDigestAndBucketHashesAreDeterministicAndClockIndependent() {
+        // Empty channel digest is first 8 bytes of SHA-256("") = e3b0c44298fc1c14
+        val emptyChannelDigest = HawkNetProtocol.toHex(HawkNetProtocol.computeChannelDigest(emptyList()))
+        assertEquals("e3b0c44298fc1c14", emptyChannelDigest)
+
+        // Empty bucket hash is first 4 bytes of SHA-256("") = 0xe3b0c442
+        val emptyBuckets = HawkNetProtocol.computeBucketHashes(emptyList())
+        assertEquals(HawkNetProtocol.MANIFEST_BUCKET_COUNT, emptyBuckets.size)
+        val expectedEmptyBucketHash = 0xe3b0c442.toInt()
+        for (h in emptyBuckets) {
+            assertEquals(expectedEmptyBucketHash, h)
+        }
+
+        // Order-independence: channelDigest and bucketHashes depend only on the UUID set
+        val uuids = listOf(
+            "00000000-0000-0000-0000-000000000003",
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+        )
+        assertArrayEquals(
+            HawkNetProtocol.computeChannelDigest(uuids),
+            HawkNetProtocol.computeChannelDigest(uuids.reversed()),
+        )
+        assertEquals(
+            HawkNetProtocol.computeBucketHashes(uuids),
+            HawkNetProtocol.computeBucketHashes(uuids.reversed()),
+        )
+
+        // Every UUID maps to a bucket in 0..15 and changes only its own bucket hash
+        val singleUuid = "11111111-2222-3333-4444-555555555555"
+        val bucketIdx = HawkNetProtocol.bucketForUuid(singleUuid)
+        assertTrue("Bucket index $bucketIdx must be in 0..15", bucketIdx in 0..15)
+        val singleBuckets = HawkNetProtocol.computeBucketHashes(listOf(singleUuid))
+        for (i in 0 until HawkNetProtocol.MANIFEST_BUCKET_COUNT) {
+            if (i == bucketIdx) {
+                assertNotEquals(expectedEmptyBucketHash, singleBuckets[i])
+            } else {
+                assertEquals(expectedEmptyBucketHash, singleBuckets[i])
+            }
+        }
     }
 }

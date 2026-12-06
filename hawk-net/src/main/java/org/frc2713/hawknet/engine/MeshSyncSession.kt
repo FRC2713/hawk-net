@@ -2,6 +2,7 @@ package org.frc2713.hawknet.engine
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -14,7 +15,7 @@ import org.frc2713.hawknet.protocol.RecordEnvelope
 import java.util.concurrent.atomic.AtomicInteger
 
 internal data class MeshSyncCallbacks(
-    val getLocalManifest: suspend () -> List<ChannelManifest>,
+    val getLocalManifestSnapshot: suspend () -> LocalManifestSnapshot,
     val computeWantedUuids: suspend (List<ChannelManifest>) -> List<String>,
     val getForwardableEnvelopes: suspend (List<String>) -> List<StoredEnvelope>,
     val onRemoteManifest: suspend (List<ChannelManifest>) -> Unit = {},
@@ -59,6 +60,7 @@ internal object MeshSyncSession {
         var recordsReceived = 0
         var wireBytesSent = 0
         var wireBytesReceived = 0
+        var inboundJob: Job? = null
 
         suspend fun sendMessage(message: HawkNetMessage) {
             val frames = FrameCodec.encode(message, transferCounter.getAndIncrement(), connection.mtu)
@@ -70,81 +72,129 @@ internal object MeshSyncSession {
             }
         }
 
-        val inboundJob = scope.launch {
-            try {
-                for (frame in connection.incomingFrames) {
-                    wireBytesReceived += frame.size
-                    val message = try {
-                        reassembler.onFrame(frame)
-                    } catch (e: Exception) {
-                        callbacks.log("Client: bad frame from $peerIdHex: ${e.message}")
-                        null
-                    } ?: continue
-
-                    when (message) {
-                        is HawkNetMessage.Manifest -> {
-                            try {
-                                callbacks.onRemoteManifest(message.channels)
-                                val wantFromRemote = callbacks.computeWantedUuids(message.channels)
-                                callbacks.log(
-                                    "Client: $peerIdHex manifest (${message.channels.size} channels) -> " +
-                                        "want ${wantFromRemote.size}",
-                                )
-                                sendMessage(HawkNetMessage.Want(wantFromRemote))
-                            } catch (e: Exception) {
-                                if (!remoteDone.isCompleted) remoteDone.completeExceptionally(e)
-                                if (!localDone.isCompleted) localDone.completeExceptionally(e)
-                            }
-                        }
-
-                        is HawkNetMessage.Want -> {
-                            callbacks.log("Client: $peerIdHex wants ${message.uuids.size} records")
-                            try {
-                                if (message.uuids.isNotEmpty()) {
-                                    val envelopes = callbacks.getForwardableEnvelopes(message.uuids)
-                                    for (env in envelopes) {
-                                        sendMessage(HawkNetMessage.Record(env.toRecordEnvelope()))
-                                        callbacks.onRecordSent(env)
-                                        recordsSent++
-                                    }
-                                }
-                                sendMessage(HawkNetMessage.SyncDone)
-                                localDone.complete(Unit)
-                            } catch (e: Exception) {
-                                localDone.completeExceptionally(e)
-                            }
-                        }
-
-                        is HawkNetMessage.Record -> {
-                            if (callbacks.onRecordReceived(message.envelope)) {
-                                recordsReceived++
-                            }
-                        }
-
-                        HawkNetMessage.SyncDone -> {
-                            remoteDone.complete(Unit)
-                        }
-                    }
-                }
-                if (!remoteDone.isCompleted) {
-                    remoteDone.completeExceptionally(IllegalStateException("Disconnected"))
-                }
-                if (!localDone.isCompleted) {
-                    localDone.completeExceptionally(IllegalStateException("Disconnected"))
-                }
-            } catch (e: Exception) {
-                if (!remoteDone.isCompleted) remoteDone.completeExceptionally(e)
-                if (!localDone.isCompleted) localDone.completeExceptionally(e)
-            }
-        }
-
         return try {
             withTimeout(timeoutMs) {
                 val tReady = clock()
-                val localManifest = callbacks.getLocalManifest()
-                val totalUuids = localManifest.sumOf { it.uuids.size }
-                callbacks.log("Client: sending manifest (${localManifest.size} channels, $totalUuids records) to $peerIdHex")
-                sendMessage(HawkNetMessage.Manifest(localManifest))
+                val localSnapshot = callbacks.getLocalManifestSnapshot()
+                var remoteManifest: List<ChannelManifest>? = null
+
+                inboundJob = scope.launch {
+                    try {
+                        for (frame in connection.incomingFrames) {
+                            wireBytesReceived += frame.size
+                            val message = try {
+                                reassembler.onFrame(frame)
+                            } catch (e: Exception) {
+                                callbacks.log("Client: bad frame from $peerIdHex: ${e.message}")
+                                null
+                            } ?: continue
+
+                            when (message) {
+                                is HawkNetMessage.Manifest -> {
+                                    try {
+                                        remoteManifest = message.channels
+                                        callbacks.onRemoteManifest(message.channels)
+                                        val bucketReqs = ManifestReconciler.computeBucketRequests(
+                                            localSnapshot = localSnapshot,
+                                            remoteManifest = message.channels,
+                                        )
+                                        if (bucketReqs.isEmpty()) {
+                                            val wantFromRemote = callbacks.computeWantedUuids(message.channels)
+                                            callbacks.log(
+                                                "Client: $peerIdHex manifest (${message.channels.size} channels) -> " +
+                                                    "want ${wantFromRemote.size}",
+                                            )
+                                            sendMessage(HawkNetMessage.Want(wantFromRemote))
+                                        } else {
+                                            callbacks.log(
+                                                "Client: $peerIdHex manifest (${message.channels.size} channels) -> " +
+                                                    "bucketReq ${bucketReqs.size} channels",
+                                            )
+                                            sendMessage(HawkNetMessage.BucketReq(bucketReqs))
+                                        }
+                                    } catch (e: Exception) {
+                                        if (!remoteDone.isCompleted) remoteDone.completeExceptionally(e)
+                                        if (!localDone.isCompleted) localDone.completeExceptionally(e)
+                                    }
+                                }
+
+                                is HawkNetMessage.BucketReq -> {
+                                    try {
+                                        val bucketUuids = localSnapshot.uuidsForBucketRequests(message.requests)
+                                        callbacks.log(
+                                            "Client: $peerIdHex bucketReq (${message.requests.size} channels) -> " +
+                                                "sending ${bucketUuids.sumOf { it.uuids.size }} UUIDs",
+                                        )
+                                        sendMessage(HawkNetMessage.BucketUuids(bucketUuids))
+                                    } catch (e: Exception) {
+                                        if (!localDone.isCompleted) localDone.completeExceptionally(e)
+                                    }
+                                }
+
+                                is HawkNetMessage.BucketUuids -> {
+                                    try {
+                                        val resolvedRemote = ManifestReconciler.resolveRemoteManifest(
+                                            remoteManifest = remoteManifest.orEmpty(),
+                                            bucketUuids = message.channels,
+                                        )
+                                        val wantFromRemote = callbacks.computeWantedUuids(resolvedRemote)
+                                        callbacks.log(
+                                            "Client: $peerIdHex bucketUuids (${message.channels.size} channels) -> " +
+                                                "want ${wantFromRemote.size}",
+                                        )
+                                        sendMessage(HawkNetMessage.Want(wantFromRemote))
+                                    } catch (e: Exception) {
+                                        if (!remoteDone.isCompleted) remoteDone.completeExceptionally(e)
+                                        if (!localDone.isCompleted) localDone.completeExceptionally(e)
+                                    }
+                                }
+
+                                is HawkNetMessage.Want -> {
+                                    callbacks.log("Client: $peerIdHex wants ${message.uuids.size} records")
+                                    try {
+                                        if (message.uuids.isNotEmpty()) {
+                                            val envelopes = callbacks.getForwardableEnvelopes(message.uuids)
+                                            for (env in envelopes) {
+                                                sendMessage(HawkNetMessage.Record(env.toRecordEnvelope()))
+                                                callbacks.onRecordSent(env)
+                                                recordsSent++
+                                            }
+                                        }
+                                        sendMessage(HawkNetMessage.SyncDone)
+                                        localDone.complete(Unit)
+                                    } catch (e: Exception) {
+                                        localDone.completeExceptionally(e)
+                                    }
+                                }
+
+                                is HawkNetMessage.Record -> {
+                                    if (callbacks.onRecordReceived(message.envelope)) {
+                                        recordsReceived++
+                                    }
+                                }
+
+                                HawkNetMessage.SyncDone -> {
+                                    remoteDone.complete(Unit)
+                                }
+                            }
+                        }
+                        if (!remoteDone.isCompleted) {
+                            remoteDone.completeExceptionally(IllegalStateException("Disconnected"))
+                        }
+                        if (!localDone.isCompleted) {
+                            localDone.completeExceptionally(IllegalStateException("Disconnected"))
+                        }
+                    } catch (e: Exception) {
+                        if (!remoteDone.isCompleted) remoteDone.completeExceptionally(e)
+                        if (!localDone.isCompleted) localDone.completeExceptionally(e)
+                    }
+                }
+
+                val totalUuids = localSnapshot.uuidsByChannel.values.sumOf { it.size }
+                callbacks.log(
+                    "Client: sending manifest (${localSnapshot.manifest.size} channels, $totalUuids records) to $peerIdHex",
+                )
+                sendMessage(HawkNetMessage.Manifest(localSnapshot.manifest))
 
                 remoteDone.await()
                 localDone.await()
@@ -170,7 +220,7 @@ internal object MeshSyncSession {
             callbacks.log("Client: sync aborted with $peerIdHex (${e.message})")
             SyncSessionResult(completed = false)
         } finally {
-            inboundJob.cancel()
+            inboundJob?.cancel()
             connection.close()
         }
     }
@@ -182,6 +232,8 @@ internal object MeshSyncSession {
         val transferCounter = AtomicInteger(1)
         val writeMutex = Mutex()
         val reassembler = FrameReassembler()
+        var localSnapshot: LocalManifestSnapshot? = null
+        var remoteManifest: List<ChannelManifest>? = null
 
         suspend fun sendMessage(message: HawkNetMessage) {
             val frames = FrameCodec.encode(message, transferCounter.getAndIncrement(), connection.mtu)
@@ -203,14 +255,50 @@ internal object MeshSyncSession {
 
                 when (message) {
                     is HawkNetMessage.Manifest -> {
+                        remoteManifest = message.channels
                         callbacks.onRemoteManifest(message.channels)
-                        val localManifest = callbacks.getLocalManifest()
-                        val wantFromRemote = callbacks.computeWantedUuids(message.channels)
-                        callbacks.log(
-                            "Server: manifest (${message.channels.size} remote channels, " +
-                                "${localManifest.size} local channels) -> want ${wantFromRemote.size}",
+                        val snapshot = callbacks.getLocalManifestSnapshot()
+                        localSnapshot = snapshot
+                        sendMessage(HawkNetMessage.Manifest(snapshot.manifest))
+                        val bucketReqs = ManifestReconciler.computeBucketRequests(
+                            localSnapshot = snapshot,
+                            remoteManifest = message.channels,
                         )
-                        sendMessage(HawkNetMessage.Manifest(localManifest))
+                        if (bucketReqs.isEmpty()) {
+                            val wantFromRemote = callbacks.computeWantedUuids(message.channels)
+                            callbacks.log(
+                                "Server: manifest (${message.channels.size} remote channels, " +
+                                    "${snapshot.manifest.size} local channels) -> want ${wantFromRemote.size}",
+                            )
+                            sendMessage(HawkNetMessage.Want(wantFromRemote))
+                        } else {
+                            callbacks.log(
+                                "Server: manifest (${message.channels.size} remote channels, " +
+                                    "${snapshot.manifest.size} local channels) -> bucketReq ${bucketReqs.size} channels",
+                            )
+                            sendMessage(HawkNetMessage.BucketReq(bucketReqs))
+                        }
+                    }
+
+                    is HawkNetMessage.BucketReq -> {
+                        val snapshot = localSnapshot ?: callbacks.getLocalManifestSnapshot().also { localSnapshot = it }
+                        val bucketUuids = snapshot.uuidsForBucketRequests(message.requests)
+                        callbacks.log(
+                            "Server: bucketReq (${message.requests.size} channels) -> " +
+                                "sending ${bucketUuids.sumOf { it.uuids.size }} UUIDs",
+                        )
+                        sendMessage(HawkNetMessage.BucketUuids(bucketUuids))
+                    }
+
+                    is HawkNetMessage.BucketUuids -> {
+                        val resolvedRemote = ManifestReconciler.resolveRemoteManifest(
+                            remoteManifest = remoteManifest.orEmpty(),
+                            bucketUuids = message.channels,
+                        )
+                        val wantFromRemote = callbacks.computeWantedUuids(resolvedRemote)
+                        callbacks.log(
+                            "Server: bucketUuids (${message.channels.size} channels) -> want ${wantFromRemote.size}",
+                        )
                         sendMessage(HawkNetMessage.Want(wantFromRemote))
                     }
 

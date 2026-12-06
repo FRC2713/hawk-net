@@ -33,7 +33,12 @@ internal object HawkNetProtocol {
     const val DIGEST_BYTES = 7
     const val SERVICE_DATA_BYTES = VERSION_FLAGS_BYTES + PEER_ID_BYTES + DIGEST_BYTES // 12 bytes
     const val CHANNEL_ID_BYTES = 8
+    const val CHANNEL_DIGEST_BYTES = 8
     const val CHANNEL_KEY_BYTES = 32
+    const val MANIFEST_INLINE_THRESHOLD = 32
+    const val MANIFEST_BUCKET_COUNT = 16
+    const val MANIFEST_BUCKET_HASH_BYTES = 4
+    const val ALL_BUCKETS_MASK = 0xFFFF
     const val MAX_UUID_BYTES = 64
     const val MAX_RECORD_TYPE_BYTES = 64
     const val MAX_RECORD_JSON_BYTES = 32 * 1024
@@ -48,14 +53,51 @@ internal object HawkNetProtocol {
     const val FRAME_WANT: Byte = 0x02
     const val FRAME_RECORD: Byte = 0x03
     const val FRAME_SYNC_DONE: Byte = 0x04
+    const val FRAME_BUCKET_REQ: Byte = 0x05
+    const val FRAME_BUCKET_UUIDS: Byte = 0x06
 
-    fun computeStateDigest(sortedUuids: List<String>): ByteArray {
+    fun computeStateDigest(sortedUuids: List<String>): ByteArray =
+        sha256OverSortedUuids(sortedUuids).copyOf(DIGEST_BYTES)
+
+    fun computeChannelDigest(uuids: Collection<String>): ByteArray {
+        val sorted = if (uuids.isEmpty()) emptyList() else uuids.sorted()
+        return sha256OverSortedUuids(sorted).copyOf(CHANNEL_DIGEST_BYTES)
+    }
+
+    fun bucketForUuid(uuid: String): Int {
+        val md = MessageDigest.getInstance("SHA-256")
+        val hash = md.digest(uuid.toByteArray(Charsets.UTF_8))
+        return (hash[0].toInt() and 0xFF) ushr 4
+    }
+
+    fun computeBucketHashes(uuids: Collection<String>): List<Int> {
+        val buckets = Array<MutableList<String>?>(MANIFEST_BUCKET_COUNT) { null }
+        for (uuid in uuids) {
+            val idx = bucketForUuid(uuid)
+            val list = buckets[idx] ?: ArrayList<String>().also { buckets[idx] = it }
+            list.add(uuid)
+        }
+        val result = ArrayList<Int>(MANIFEST_BUCKET_COUNT)
+        for (i in 0 until MANIFEST_BUCKET_COUNT) {
+            val bucket = buckets[i]
+            val digest = if (bucket == null || bucket.isEmpty()) {
+                sha256OverSortedUuids(emptyList())
+            } else {
+                bucket.sort()
+                sha256OverSortedUuids(bucket)
+            }
+            result.add(ByteBuffer.wrap(digest, 0, MANIFEST_BUCKET_HASH_BYTES).order(ByteOrder.BIG_ENDIAN).int)
+        }
+        return result
+    }
+
+    private fun sha256OverSortedUuids(sortedUuids: List<String>): ByteArray {
         val md = MessageDigest.getInstance("SHA-256")
         for (i in sortedUuids.indices) {
             if (i > 0) md.update('\n'.code.toByte())
             md.update(sortedUuids[i].toByteArray(Charsets.UTF_8))
         }
-        return md.digest().copyOf(DIGEST_BYTES)
+        return md.digest()
     }
 
     fun toHex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
@@ -291,6 +333,71 @@ internal data class RecordEnvelope(
 internal data class ChannelManifest(
     val channelIdHex: String,
     val isSubscribed: Boolean,
+    val channelDigestHex: String,
+    val uuids: List<String> = emptyList(),
+    val bucketHashes: List<Int> = emptyList(),
+) {
+    val isBucketed: Boolean
+        get() = bucketHashes.isNotEmpty()
+
+    init {
+        require(channelIdHex.length == HawkNetProtocol.CHANNEL_ID_BYTES * 2) {
+            "channelIdHex must be ${HawkNetProtocol.CHANNEL_ID_BYTES * 2} hex chars"
+        }
+        require(channelDigestHex.length == HawkNetProtocol.CHANNEL_DIGEST_BYTES * 2) {
+            "channelDigestHex must be ${HawkNetProtocol.CHANNEL_DIGEST_BYTES * 2} hex chars"
+        }
+        require(bucketHashes.isEmpty() || bucketHashes.size == HawkNetProtocol.MANIFEST_BUCKET_COUNT) {
+            "bucketHashes must be empty (inline) or ${HawkNetProtocol.MANIFEST_BUCKET_COUNT} entries (bucketed)"
+        }
+        require(!(isBucketed && uuids.isNotEmpty())) {
+            "Bucketed ChannelManifest cannot carry inline uuids"
+        }
+    }
+
+    companion object {
+        fun fromUuids(
+            channelIdHex: String,
+            isSubscribed: Boolean,
+            uuids: List<String>,
+            inlineThreshold: Int = HawkNetProtocol.MANIFEST_INLINE_THRESHOLD,
+        ): ChannelManifest {
+            val digestHex = HawkNetProtocol.toHex(HawkNetProtocol.computeChannelDigest(uuids))
+            return if (uuids.size <= inlineThreshold) {
+                ChannelManifest(
+                    channelIdHex = channelIdHex,
+                    isSubscribed = isSubscribed,
+                    channelDigestHex = digestHex,
+                    uuids = uuids,
+                )
+            } else {
+                ChannelManifest(
+                    channelIdHex = channelIdHex,
+                    isSubscribed = isSubscribed,
+                    channelDigestHex = digestHex,
+                    bucketHashes = HawkNetProtocol.computeBucketHashes(uuids),
+                )
+            }
+        }
+    }
+}
+
+internal data class ChannelBucketRequest(
+    val channelIdHex: String,
+    val bucketBitmask: Int,
+) {
+    init {
+        require(channelIdHex.length == HawkNetProtocol.CHANNEL_ID_BYTES * 2) {
+            "channelIdHex must be ${HawkNetProtocol.CHANNEL_ID_BYTES * 2} hex chars"
+        }
+        require(bucketBitmask in 0..HawkNetProtocol.ALL_BUCKETS_MASK) {
+            "bucketBitmask must fit in uint16 (0..0xFFFF)"
+        }
+    }
+}
+
+internal data class ChannelBucketUuids(
+    val channelIdHex: String,
     val uuids: List<String>,
 ) {
     init {
@@ -305,18 +412,27 @@ internal sealed class HawkNetMessage {
     data class Want(val uuids: List<String>) : HawkNetMessage()
     data class Record(val envelope: RecordEnvelope) : HawkNetMessage()
     data object SyncDone : HawkNetMessage()
+    data class BucketReq(val requests: List<ChannelBucketRequest>) : HawkNetMessage()
+    data class BucketUuids(val channels: List<ChannelBucketUuids>) : HawkNetMessage()
 }
 
 internal object ManifestCodec {
     private const val FLAG_SUBSCRIBED = 0x01
+    private const val FLAG_BUCKETED = 0x02
 
     /**
-     * Binary v1 per-Channel Manifest layout (big-endian):
-     *   2B channelCount
+     * Binary v1 Bucketed Merkle Manifest layout (big-endian):
+     *   2B channelCount (uint16)
      *   For each channel:
-     *     8B channelId | 1B flags (bit 0 = isSubscribed) | 4B uuidCount
-     *     For each uuid:
-     *       1B uuidLen | uuidLen bytes UTF-8
+     *     8B channelId
+     *     1B flags (bit 0 = isSubscribed, bit 1 = isBucketed)
+     *     8B channelDigest
+     *     If isBucketed == 0 (inline, uuidCount <= 32):
+     *       4B uuidCount (int32)
+     *       For each uuid:
+     *         1B uuidLen (1..64) | uuidLen bytes UTF-8
+     *     If isBucketed == 1 (bucketed, uuidCount > 32):
+     *       64B bucketHashes (16 x 4B big-endian int32)
      */
     fun encode(channels: List<ChannelManifest>): ByteArray {
         require(channels.size <= 0xFFFF) { "Manifest channel count exceeds 65535" }
@@ -336,16 +452,28 @@ internal object ManifestCodec {
         for (ch in channels) {
             val idBytes = HawkNetProtocol.fromHex(ch.channelIdHex)
             require(idBytes.size == HawkNetProtocol.CHANNEL_ID_BYTES)
+            val digestBytes = HawkNetProtocol.fromHex(ch.channelDigestHex)
+            require(digestBytes.size == HawkNetProtocol.CHANNEL_DIGEST_BYTES)
             out.write(idBytes)
-            out.write(if (ch.isSubscribed) FLAG_SUBSCRIBED else 0)
-            putInt(ch.uuids.size)
-            for (uuid in ch.uuids) {
-                val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
-                require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
-                    "Manifest UUID length invalid: ${uuidBytes.size}"
+            var flags = 0
+            if (ch.isSubscribed) flags = flags or FLAG_SUBSCRIBED
+            if (ch.isBucketed) flags = flags or FLAG_BUCKETED
+            out.write(flags)
+            out.write(digestBytes)
+            if (ch.isBucketed) {
+                for (bucketHash in ch.bucketHashes) {
+                    putInt(bucketHash)
                 }
-                out.write(uuidBytes.size)
-                out.write(uuidBytes)
+            } else {
+                putInt(ch.uuids.size)
+                for (uuid in ch.uuids) {
+                    val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
+                    require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
+                        "Manifest UUID length invalid: ${uuidBytes.size}"
+                    }
+                    out.write(uuidBytes.size)
+                    out.write(uuidBytes)
+                }
             }
         }
         return out.toByteArray()
@@ -357,35 +485,169 @@ internal object ManifestCodec {
         val channelCount = buf.short.toInt() and 0xFFFF
         val channels = ArrayList<ChannelManifest>(channelCount)
         for (i in 0 until channelCount) {
-            require(buf.remaining() >= HawkNetProtocol.CHANNEL_ID_BYTES + 1 + 4) {
+            require(buf.remaining() >= HawkNetProtocol.CHANNEL_ID_BYTES + 1 + HawkNetProtocol.CHANNEL_DIGEST_BYTES) {
                 "Truncated manifest channel entry"
             }
             val idBytes = ByteArray(HawkNetProtocol.CHANNEL_ID_BYTES)
             buf.get(idBytes)
             val flags = buf.get().toInt() and 0xFF
             val isSubscribed = (flags and FLAG_SUBSCRIBED) != 0
+            val isBucketed = (flags and FLAG_BUCKETED) != 0
+            val digestBytes = ByteArray(HawkNetProtocol.CHANNEL_DIGEST_BYTES)
+            buf.get(digestBytes)
+            val digestHex = HawkNetProtocol.toHex(digestBytes)
+
+            if (isBucketed) {
+                val bucketBytesNeeded = HawkNetProtocol.MANIFEST_BUCKET_COUNT * HawkNetProtocol.MANIFEST_BUCKET_HASH_BYTES
+                require(buf.remaining() >= bucketBytesNeeded) { "Truncated manifest bucket hashes" }
+                val hashes = ArrayList<Int>(HawkNetProtocol.MANIFEST_BUCKET_COUNT)
+                for (b in 0 until HawkNetProtocol.MANIFEST_BUCKET_COUNT) {
+                    hashes.add(buf.int)
+                }
+                channels.add(
+                    ChannelManifest(
+                        channelIdHex = HawkNetProtocol.toHex(idBytes),
+                        isSubscribed = isSubscribed,
+                        channelDigestHex = digestHex,
+                        bucketHashes = hashes,
+                    ),
+                )
+            } else {
+                require(buf.remaining() >= 4) { "Truncated manifest inline uuidCount" }
+                val uuidCount = buf.int
+                require(uuidCount >= 0) { "Negative uuidCount in manifest" }
+                val uuids = ArrayList<String>(uuidCount.coerceAtMost(1024))
+                for (j in 0 until uuidCount) {
+                    require(buf.remaining() >= 1) { "Truncated manifest UUID length" }
+                    val uuidLen = buf.get().toInt() and 0xFF
+                    require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && buf.remaining() >= uuidLen) {
+                        "Invalid manifest UUID length: $uuidLen"
+                    }
+                    val uuidBytes = ByteArray(uuidLen)
+                    buf.get(uuidBytes)
+                    uuids.add(String(uuidBytes, Charsets.UTF_8))
+                }
+                channels.add(
+                    ChannelManifest(
+                        channelIdHex = HawkNetProtocol.toHex(idBytes),
+                        isSubscribed = isSubscribed,
+                        channelDigestHex = digestHex,
+                        uuids = uuids,
+                    ),
+                )
+            }
+        }
+        require(!buf.hasRemaining()) { "Trailing bytes in manifest payload" }
+        return channels
+    }
+}
+
+internal object BucketCodec {
+    /**
+     * Binary FRAME_BUCKET_REQ (0x05) layout (big-endian):
+     *   2B channelCount (uint16)
+     *   For each channel:
+     *     8B channelId | 2B bucketBitmask (uint16)
+     */
+    fun encodeRequest(requests: List<ChannelBucketRequest>): ByteArray {
+        require(requests.size <= 0xFFFF) { "Bucket request channel count exceeds 65535" }
+        val buf = ByteBuffer.allocate(2 + requests.size * (HawkNetProtocol.CHANNEL_ID_BYTES + 2))
+            .order(ByteOrder.BIG_ENDIAN)
+        buf.putShort((requests.size and 0xFFFF).toShort())
+        for (req in requests) {
+            val idBytes = HawkNetProtocol.fromHex(req.channelIdHex)
+            require(idBytes.size == HawkNetProtocol.CHANNEL_ID_BYTES)
+            buf.put(idBytes)
+            buf.putShort((req.bucketBitmask and 0xFFFF).toShort())
+        }
+        return buf.array()
+    }
+
+    fun decodeRequest(bytes: ByteArray): List<ChannelBucketRequest> {
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        require(buf.remaining() >= 2) { "Truncated bucket request header" }
+        val channelCount = buf.short.toInt() and 0xFFFF
+        val expectedRemaining = channelCount * (HawkNetProtocol.CHANNEL_ID_BYTES + 2)
+        require(buf.remaining() == expectedRemaining) {
+            "Invalid bucket request size: expected $expectedRemaining, remaining ${buf.remaining()}"
+        }
+        val result = ArrayList<ChannelBucketRequest>(channelCount)
+        for (i in 0 until channelCount) {
+            val idBytes = ByteArray(HawkNetProtocol.CHANNEL_ID_BYTES)
+            buf.get(idBytes)
+            val mask = buf.short.toInt() and 0xFFFF
+            result.add(ChannelBucketRequest(HawkNetProtocol.toHex(idBytes), mask))
+        }
+        return result
+    }
+
+    /**
+     * Binary FRAME_BUCKET_UUIDS (0x06) layout (big-endian):
+     *   2B channelCount (uint16)
+     *   For each channel:
+     *     8B channelId | 4B uuidCount (int32)
+     *     For each uuid:
+     *       1B uuidLen (1..64) | uuidLen bytes UTF-8
+     */
+    fun encodeUuids(channels: List<ChannelBucketUuids>): ByteArray {
+        require(channels.size <= 0xFFFF) { "Bucket UUIDs channel count exceeds 65535" }
+        val out = ByteArrayOutputStream()
+        fun putShort(v: Int) {
+            out.write((v ushr 8) and 0xFF)
+            out.write(v and 0xFF)
+        }
+        fun putInt(v: Int) {
+            out.write((v ushr 24) and 0xFF)
+            out.write((v ushr 16) and 0xFF)
+            out.write((v ushr 8) and 0xFF)
+            out.write(v and 0xFF)
+        }
+
+        putShort(channels.size)
+        for (ch in channels) {
+            val idBytes = HawkNetProtocol.fromHex(ch.channelIdHex)
+            require(idBytes.size == HawkNetProtocol.CHANNEL_ID_BYTES)
+            out.write(idBytes)
+            putInt(ch.uuids.size)
+            for (uuid in ch.uuids) {
+                val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
+                require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
+                    "Bucket UUID length invalid: ${uuidBytes.size}"
+                }
+                out.write(uuidBytes.size)
+                out.write(uuidBytes)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    fun decodeUuids(bytes: ByteArray): List<ChannelBucketUuids> {
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        require(buf.remaining() >= 2) { "Truncated bucket UUIDs header" }
+        val channelCount = buf.short.toInt() and 0xFFFF
+        val channels = ArrayList<ChannelBucketUuids>(channelCount)
+        for (i in 0 until channelCount) {
+            require(buf.remaining() >= HawkNetProtocol.CHANNEL_ID_BYTES + 4) {
+                "Truncated bucket UUIDs channel entry"
+            }
+            val idBytes = ByteArray(HawkNetProtocol.CHANNEL_ID_BYTES)
+            buf.get(idBytes)
             val uuidCount = buf.int
-            require(uuidCount >= 0) { "Negative uuidCount in manifest" }
+            require(uuidCount >= 0) { "Negative uuidCount in bucket UUIDs" }
             val uuids = ArrayList<String>(uuidCount.coerceAtMost(1024))
             for (j in 0 until uuidCount) {
-                require(buf.remaining() >= 1) { "Truncated manifest UUID length" }
+                require(buf.remaining() >= 1) { "Truncated bucket UUID length" }
                 val uuidLen = buf.get().toInt() and 0xFF
                 require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && buf.remaining() >= uuidLen) {
-                    "Invalid manifest UUID length: $uuidLen"
+                    "Invalid bucket UUID length: $uuidLen"
                 }
                 val uuidBytes = ByteArray(uuidLen)
                 buf.get(uuidBytes)
                 uuids.add(String(uuidBytes, Charsets.UTF_8))
             }
-            channels.add(
-                ChannelManifest(
-                    channelIdHex = HawkNetProtocol.toHex(idBytes),
-                    isSubscribed = isSubscribed,
-                    uuids = uuids,
-                ),
-            )
+            channels.add(ChannelBucketUuids(HawkNetProtocol.toHex(idBytes), uuids))
         }
-        require(!buf.hasRemaining()) { "Trailing bytes in manifest payload" }
+        require(!buf.hasRemaining()) { "Trailing bytes in bucket UUIDs payload" }
         return channels
     }
 }
@@ -416,6 +678,14 @@ internal object FrameCodec {
             HawkNetMessage.SyncDone -> {
                 frameType = HawkNetProtocol.FRAME_SYNC_DONE
                 bodyBytes = ByteArray(0)
+            }
+            is HawkNetMessage.BucketReq -> {
+                frameType = HawkNetProtocol.FRAME_BUCKET_REQ
+                bodyBytes = wrapWithCrcAndGzip(BucketCodec.encodeRequest(message.requests))
+            }
+            is HawkNetMessage.BucketUuids -> {
+                frameType = HawkNetProtocol.FRAME_BUCKET_UUIDS
+                bodyBytes = wrapWithCrcAndGzip(BucketCodec.encodeUuids(message.channels))
             }
         }
 
@@ -538,6 +808,14 @@ internal class FrameReassembler {
             HawkNetProtocol.FRAME_RECORD -> {
                 val raw = FrameCodec.unwrapAndVerify(body)
                 HawkNetMessage.Record(RecordEnvelope.fromWireBytes(raw))
+            }
+            HawkNetProtocol.FRAME_BUCKET_REQ -> {
+                val raw = FrameCodec.unwrapAndVerify(body)
+                HawkNetMessage.BucketReq(BucketCodec.decodeRequest(raw))
+            }
+            HawkNetProtocol.FRAME_BUCKET_UUIDS -> {
+                val raw = FrameCodec.unwrapAndVerify(body)
+                HawkNetMessage.BucketUuids(BucketCodec.decodeUuids(raw))
             }
             else -> null
         }
