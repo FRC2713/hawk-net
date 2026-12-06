@@ -12,6 +12,7 @@ internal data class RelayBufferSnapshot(
 internal class RelayBufferManager(
     private val store: MeshLocalStore,
     private val config: RelayBufferConfig,
+    private val encounterScoreProvider: (channelIdHex: String, nowMs: Long) -> Int = { _, _ -> 0 },
 ) {
     private val mutex = Mutex()
 
@@ -20,7 +21,8 @@ internal class RelayBufferManager(
      * - TTL expiration (drops already-expired records and prunes expired buffer entries)
      * - Hop limit (drops foreign records that cannot be forwarded further: hopCount >= effectiveMaxHops)
      * - Per-foreign-channel byte cap (LRU eviction within the same foreign channel)
-     * - Total Relay Buffer byte cap (LRU eviction across all foreign channels)
+     * - Total Relay Buffer byte cap (gradient-aware eviction: lowest `encounterScore` first,
+     *   LRU within the same score tier; never evicts higher-score records for a lower-score arrival)
      *
      * Never touches or evicts Subscribed Channel Records (`isRelayBuffer == false`).
      */
@@ -50,7 +52,7 @@ internal class RelayBufferManager(
         }
 
         val existingRelay = store.getRelayBufferEnvelopes()
-        val toDelete = ArrayList<String>()
+        val expiredToDelete = ArrayList<String>()
         val live = ArrayList<StoredEnvelope>(existingRelay.size)
 
         for (item in existingRelay) {
@@ -62,19 +64,20 @@ internal class RelayBufferManager(
                     config = config,
                 )
             ) {
-                toDelete.add(item.uuid)
+                expiredToDelete.add(item.uuid)
             } else {
                 live.add(item)
             }
         }
 
-        // Order oldest-first for LRU eviction (receivedAtMs ASC, createdAtMs ASC, uuid ASC)
+        // Order oldest-first for per-channel LRU eviction (receivedAtMs ASC, createdAtMs ASC, uuid ASC)
         live.sortWith(
             compareBy<StoredEnvelope> { it.receivedAtMs }
                 .thenBy { it.createdAtMs }
                 .thenBy { it.uuid },
         )
 
+        val evictionDeletes = ArrayList<String>()
         var totalBytes = live.sumOf { it.wireSizeBytes().toLong() }
         var channelBytes = live
             .filter { it.channelIdHex == envelope.channelIdHex }
@@ -87,7 +90,7 @@ internal class RelayBufferManager(
                 val victim = iter.next()
                 if (victim.channelIdHex == envelope.channelIdHex) {
                     val sz = victim.wireSizeBytes().toLong()
-                    toDelete.add(victim.uuid)
+                    evictionDeletes.add(victim.uuid)
                     iter.remove()
                     channelBytes -= sz
                     totalBytes -= sz
@@ -95,20 +98,44 @@ internal class RelayBufferManager(
             }
         }
 
-        // 2. Enforce total Relay Buffer cap (evict oldest records across all foreign channels)
+        // 2. Enforce total Relay Buffer cap (evict lowest encounterScore first, LRU within same score tier;
+        // never evict higher-score records to admit a lower-score record)
         if (totalBytes + incomingBytes > config.maxTotalBytes) {
+            val incomingScore = encounterScoreProvider(envelope.channelIdHex, nowMs)
+            val scoreCache = HashMap<String, Int>()
+            fun scoreOf(channelIdHex: String): Int =
+                scoreCache.getOrPut(channelIdHex) { encounterScoreProvider(channelIdHex, nowMs) }
+
+            live.sortWith(
+                compareBy<StoredEnvelope> { scoreOf(it.channelIdHex) }
+                    .thenBy { it.receivedAtMs }
+                    .thenBy { it.createdAtMs }
+                    .thenBy { it.uuid },
+            )
+
             val iter = live.iterator()
             while (iter.hasNext() && totalBytes + incomingBytes > config.maxTotalBytes) {
                 val victim = iter.next()
+                if (scoreOf(victim.channelIdHex) > incomingScore) {
+                    break
+                }
                 val sz = victim.wireSizeBytes().toLong()
-                toDelete.add(victim.uuid)
+                evictionDeletes.add(victim.uuid)
                 iter.remove()
                 totalBytes -= sz
             }
         }
 
-        if (toDelete.isNotEmpty()) {
-            store.deleteByUuids(toDelete)
+        if (totalBytes + incomingBytes > config.maxTotalBytes) {
+            if (expiredToDelete.isNotEmpty()) {
+                store.deleteByUuids(expiredToDelete)
+            }
+            return false
+        }
+
+        val allDeletes = expiredToDelete + evictionDeletes
+        if (allDeletes.isNotEmpty()) {
+            store.deleteByUuids(allDeletes)
         }
 
         store.insertIgnore(envelope.copy(isRelayBuffer = true))
