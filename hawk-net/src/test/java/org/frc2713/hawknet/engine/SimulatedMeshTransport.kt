@@ -69,6 +69,22 @@ internal class SimulatedMeshBus(
         explicitTopology = true
         links[addressA to addressB] = rssi
         links[addressB to addressA] = rssi
+        val peerA = peersByAddress[addressA]
+        val peerB = peersByAddress[addressB]
+        if (peerA != null && peerB != null && peerA.isStarted && peerB.isStarted) {
+            peerA.lastAdvertisedServiceData?.let { adA ->
+                peerB.deliverAdvertisement(peerA.address, rssi, adA.copyOf())
+            }
+            peerB.lastAdvertisedServiceData?.let { adB ->
+                peerA.deliverAdvertisement(peerB.address, rssi, adB.copyOf())
+            }
+        }
+    }
+
+    fun removeLink(addressA: String, addressB: String) {
+        explicitTopology = true
+        links.remove(addressA to addressB)
+        links.remove(addressB to addressA)
     }
 
     internal fun onPeerStarted(peer: SimulatedMeshTransport) {

@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal data class MeshSyncCallbacks(
     val getLocalManifestSnapshot: suspend () -> LocalManifestSnapshot,
     val computeWantedUuids: suspend (List<ChannelManifest>) -> List<String>,
-    val getForwardableEnvelopes: suspend (List<String>) -> List<StoredEnvelope>,
+    val getForwardableEnvelopes: suspend (List<String>, List<ChannelManifest>) -> List<StoredEnvelope>,
     val onRemoteManifest: suspend (List<ChannelManifest>) -> Unit = {},
     val onRecordSent: (StoredEnvelope) -> Unit = {},
     val onRecordReceived: suspend (RecordEnvelope) -> Boolean,
@@ -137,7 +137,10 @@ internal object MeshSyncSession {
                                     callbacks.log("Client: $peerIdHex wants ${message.uuids.size} records")
                                     try {
                                         if (message.uuids.isNotEmpty()) {
-                                            val envelopes = callbacks.getForwardableEnvelopes(message.uuids)
+                                            val envelopes = callbacks.getForwardableEnvelopes(
+                                                message.uuids,
+                                                remoteManifest.orEmpty(),
+                                            )
                                             for (env in envelopes) {
                                                 sendMessage(HawkNetMessage.Record(env.toRecordEnvelope()))
                                                 callbacks.onRecordSent(env)
@@ -283,7 +286,10 @@ internal object MeshSyncSession {
                     is HawkNetMessage.Want -> {
                         callbacks.log("Server: peer wants ${message.uuids.size} records (${connection.remoteAddress})")
                         if (message.uuids.isNotEmpty()) {
-                            val envelopes = callbacks.getForwardableEnvelopes(message.uuids)
+                            val envelopes = callbacks.getForwardableEnvelopes(
+                                message.uuids,
+                                remoteManifest.orEmpty(),
+                            )
                             for (env in envelopes) {
                                 sendMessage(HawkNetMessage.Record(env.toRecordEnvelope()))
                                 callbacks.onRecordSent(env)

@@ -258,18 +258,77 @@ class HawkNetProtocolTest {
         assertTrue("33 records must switch to bucketed mode", bucketedAt33.isBucketed)
         assertTrue(bucketedAt33.uuids.isEmpty())
 
-        // Exact raw wire size for 1 bucketed channel: 2B count + 8B channelId + 1B flags + 8B digest + 64B buckets = 83 bytes
+        // Exact raw wire size for 1 bucketed channel:
+        // 2B count + 8B channelId + 1B flags + 1B minHops + 1B encounterScore + 8B digest + 64B buckets = 85 bytes
         val rawBucketed = ManifestCodec.encode(listOf(bucketedAt33))
-        assertEquals(2 + 8 + 1 + 8 + 64, rawBucketed.size)
+        assertEquals(2 + 8 + 1 + 2 + 8 + 64, rawBucketed.size)
         // flags byte at offset 2 + 8 = 10: bit 0 (isSubscribed=1) | bit 1 (isBucketed=1) = 0x03
         assertEquals(0x03.toByte(), rawBucketed[10])
+        // Subscribed channel gradient at offsets 11..12: minHopsToSubscriber=0, encounterScore=255
+        assertEquals(0x00.toByte(), rawBucketed[11])
+        assertEquals(0xFF.toByte(), rawBucketed[12])
         assertEquals(listOf(bucketedAt33), ManifestCodec.decode(rawBucketed))
 
-        // Foreign bucketed channel has flags = 0x02 (isSubscribed=0, isBucketed=1)
+        // Foreign bucketed channel has flags = 0x02 (isSubscribed=0, isBucketed=1), unknown gradient (255, 0)
         val foreignBucketed = ChannelManifest.fromUuids("fedcba9876543210", isSubscribed = false, uuids = uuids33)
         val rawForeign = ManifestCodec.encode(listOf(foreignBucketed))
         assertEquals(0x02.toByte(), rawForeign[10])
+        assertEquals(0xFF.toByte(), rawForeign[11])
+        assertEquals(0x00.toByte(), rawForeign[12])
         assertEquals(listOf(foreignBucketed), ManifestCodec.decode(rawForeign))
+    }
+
+    @Test
+    fun manifestBinaryCodecRoundTripsMinHopsAndEncounterScore() {
+        val subscribed = ChannelManifest.fromUuids(
+            channelIdHex = "0102030405060708",
+            isSubscribed = true,
+            uuids = listOf("11111111-0000-0000-0000-000000000001"),
+        )
+        val directEncounter = ChannelManifest.fromUuids(
+            channelIdHex = "1122334455667788",
+            isSubscribed = false,
+            uuids = emptyList(),
+            minHopsToSubscriber = 1,
+            encounterScore = 191,
+        )
+        val transitiveBucketed = ChannelManifest.fromUuids(
+            channelIdHex = "8877665544332211",
+            isSubscribed = false,
+            uuids = (1..35).map { "aaaaaaaa-0000-0000-0000-${"%012d".format(it)}" },
+            minHopsToSubscriber = 3,
+            encounterScore = 72,
+        )
+        val unknownGradient = ChannelManifest.fromUuids(
+            channelIdHex = "fedcba9876543210",
+            isSubscribed = false,
+            uuids = listOf("22222222-0000-0000-0000-000000000002"),
+            minHopsToSubscriber = HawkNetProtocol.UNKNOWN_HOPS,
+            encounterScore = 0,
+        )
+
+        val entries = listOf(subscribed, directEncounter, transitiveBucketed, unknownGradient)
+        val raw = ManifestCodec.encode(entries)
+        val decodedRaw = ManifestCodec.decode(raw)
+        assertEquals(entries, decodedRaw)
+        assertEquals(0, decodedRaw[0].minHopsToSubscriber)
+        assertEquals(255, decodedRaw[0].encounterScore)
+        assertEquals(1, decodedRaw[1].minHopsToSubscriber)
+        assertEquals(191, decodedRaw[1].encounterScore)
+        assertEquals(3, decodedRaw[2].minHopsToSubscriber)
+        assertEquals(72, decodedRaw[2].encounterScore)
+        assertEquals(255, decodedRaw[3].minHopsToSubscriber)
+        assertEquals(0, decodedRaw[3].encounterScore)
+
+        // Frame-level round-trip over MTU 23 and MTU 247
+        val msg = HawkNetMessage.Manifest(entries)
+        for (mtu in listOf(23, 247)) {
+            val frames = FrameCodec.encode(msg, transferId = 42, mtu = mtu)
+            val reassembler = FrameReassembler()
+            var decoded: HawkNetMessage? = null
+            for (f in frames) decoded = reassembler.onFrame(f)
+            assertEquals(msg, decoded)
+        }
     }
 
     @Test
