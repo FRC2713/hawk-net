@@ -18,8 +18,12 @@ import kotlinx.coroutines.sync.withLock
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetEnvelope
 import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetPowerMode
+import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetRecord
 import org.frc2713.hawknet.HawkNetStats
+import org.frc2713.hawknet.RelayBufferConfig
+import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.protocol.ChannelInvite
 import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.HawkNetCrypto
@@ -41,12 +45,21 @@ internal class MeshEngine(
     private val clock: () -> Long = System::currentTimeMillis,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val onLog: (String) -> Unit = {},
+    private val candidateScorer: SyncCandidateScorer = LinkQualityCandidateScorer(),
+    private val powerStateProvider: DevicePowerStateProvider = StaticDevicePowerStateProvider(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val advMutex = Mutex()
     private val channelMutex = Mutex()
     private val statsMutex = Mutex()
-    private val relayBuffer = RelayBufferManager(store, config.relayBuffer)
+    @Volatile
+    private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
+    private val encounterTable = EncounterTable()
+    private val relayBuffer = RelayBufferManager(
+        store = store,
+        configProvider = ::effectiveRelayBufferConfig,
+        encounterScoreProvider = encounterTable::scoreFor,
+    )
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -57,7 +70,12 @@ internal class MeshEngine(
     private val _peers = MutableStateFlow<List<HawkNetPeer>>(emptyList())
     val peers: StateFlow<List<HawkNetPeer>> = _peers.asStateFlow()
 
-    private val _stats = MutableStateFlow(HawkNetStats())
+    private val _stats = MutableStateFlow(
+        HawkNetStats(
+            radioMode = initialRadioMode(config.powerMode),
+            localRelayWillingness = currentLocalWillingness,
+        ),
+    )
     val stats: StateFlow<HawkNetStats> = _stats.asStateFlow()
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
@@ -83,6 +101,9 @@ internal class MeshEngine(
         var lastSyncedRemoteDigestHex: String? = null,
         var isSyncing: Boolean = false,
         @Volatile var remoteSubscribedChannelIds: Set<String> = emptySet(),
+        @Volatile var linkHealth: PeerLinkHealth = PeerLinkHealth(),
+        @Volatile var relayWillingness: RelayWillingness = RelayWillingness.NORMAL,
+        @Volatile var mismatchSinceMs: Long? = null,
     )
 
     private val trackedPeers = ConcurrentHashMap<String, TrackedPeer>()
@@ -94,10 +115,20 @@ internal class MeshEngine(
     @Volatile
     private var cachedRelayBufferBytes: Long = 0L
     private val recordsRelayedForOthers = AtomicLong(0L)
+    private val trickleLock = Any()
+    private var lastActivityMs: Long = clock()
+    private var lastScanStartMs: Long = clock()
+    @Volatile
+    private var currentRadioMode: HawkNetRadioMode = initialRadioMode(config.powerMode)
+    private var appliedScanMode: MeshScanMode = desiredScanModeFor(currentRadioMode)
     private var schedulerJob: Job? = null
     private var digestRefreshJob: Job? = null
     private var lastAdvertisedDigestHex: String? = null
+    private var lastAdvertisedFlags: Int? = null
+    @Volatile
     private var activeSyncPeerId: String? = null
+    @Volatile
+    private var activeSessionDirtiedByOtherSource: Boolean = false
 
     private val loadChannelsJob: Job = scope.launch {
         channelMutex.withLock {
@@ -142,27 +173,42 @@ internal class MeshEngine(
     fun start() {
         if (_isRunning.value) return
         _isRunning.value = true
+        currentLocalWillingness = resolveLocalWillingness(powerStateProvider.currentState())
+        powerStateProvider.startObserving { state -> handlePowerStateChanged(state) }
+        synchronized(trickleLock) {
+            val now = clock()
+            lastActivityMs = if (config.powerMode == HawkNetPowerMode.BATTERY_SAVER) Long.MIN_VALUE else now
+            lastScanStartMs = now
+            currentRadioMode = initialRadioMode(config.powerMode)
+            appliedScanMode = desiredScanModeFor(currentRadioMode)
+            transport.updateRadioMode(currentRadioMode)
+            transport.updateScanMode(appliedScanMode)
+        }
         if (!transport.start(transportCallbacks)) {
+            powerStateProvider.stopObserving()
             _isRunning.value = false
             return
         }
+        publishStats()
         scope.launch {
             ensureChannelsLoaded()
             refreshDigestAndAdvertising()
             startScheduler()
         }
-        appendLog("Mesh started (peerId=${identity.peerIdHex})")
+        appendLog("Mesh started (peerId=${identity.peerIdHex}, willingness=$currentLocalWillingness)")
     }
 
     fun stop() {
         if (!_isRunning.value) return
         _isRunning.value = false
+        powerStateProvider.stopObserving()
         schedulerJob?.cancel()
         schedulerJob = null
         digestRefreshJob?.cancel()
         digestRefreshJob = null
         activeSyncPeerId = null
         lastAdvertisedDigestHex = null
+        lastAdvertisedFlags = null
         transport.stop()
         trackedPeers.clear()
         remoteSubscribedByAddress.clear()
@@ -205,6 +251,7 @@ internal class MeshEngine(
                 joinedAtMs = existing?.stored?.joinedAtMs ?: clock(),
             )
             store.upsertChannel(stored)
+            encounterTable.removeChannel(channelIdHex)
             promoteBufferedEnvelopesForChannel(channelIdHex, keyCopy)
             val created = buildHandle(stored)
             channelsById[channelIdHex] = ChannelEntry(stored, created)
@@ -214,6 +261,7 @@ internal class MeshEngine(
         }
         refreshStorageStats()
         if (_isRunning.value) {
+            recordTrickleActivity("channel join")
             onLocalRecordsChanged()
         }
         return handle
@@ -246,6 +294,9 @@ internal class MeshEngine(
                 appendLog("Left channel ${channelIdHex.take(8)}")
             }
         }
+        if (_isRunning.value) {
+            recordTrickleActivity("channel leave")
+        }
         refreshDigestAndAdvertising()
         resetStalePeerSyncState()
     }
@@ -275,6 +326,10 @@ internal class MeshEngine(
         )
         store.insertIgnore(envelope.toStored(receivedAtMs = now))
         refreshStorageStats()
+        if (_isRunning.value) {
+            recordTrickleActivity("publish")
+        }
+        activeSessionDirtiedByOtherSource = true
         onLocalRecordsChanged()
 
         return HawkNetRecord(
@@ -338,20 +393,33 @@ internal class MeshEngine(
 
     private fun resetStalePeerSyncState() {
         val localDigest = _localDigestHex.value
+        val now = clock()
         trackedPeers.values.forEach { peer ->
-            if (peer.digestHex != localDigest && !peer.isSyncing) {
-                peer.lastSyncAttemptMs = 0L
-                peer.lastSyncedRemoteDigestHex = null
+            if (peer.digestHex != localDigest) {
+                if (peer.mismatchSinceMs == null) {
+                    peer.mismatchSinceMs = now
+                }
+                if (!peer.isSyncing) {
+                    val updatedHealth = peer.linkHealth.halveBackoff()
+                    peer.linkHealth = updatedHealth
+                    if (updatedHealth.consecutiveFailures == 0) {
+                        peer.lastSyncAttemptMs = 0L
+                    }
+                    peer.lastSyncedRemoteDigestHex = null
+                }
+            } else {
+                peer.mismatchSinceMs = null
             }
         }
         publishPeerList()
     }
 
-    private fun buildSyncCallbacks(peerIdHex: String?, remoteAddress: String): MeshSyncCallbacks =
-        MeshSyncCallbacks(
-            getLocalManifest = { buildLocalManifest() },
+    private fun buildSyncCallbacks(peerIdHex: String?, remoteAddress: String): MeshSyncCallbacks {
+        val preSessionGradients = encounterTable.gradientsSnapshot(clock())
+        return MeshSyncCallbacks(
+            getLocalManifestSnapshot = { buildLocalManifestSnapshot() },
             computeWantedUuids = { remote -> computeWantedUuids(remote) },
-            getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
+            getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote) },
             onRemoteManifest = { remote ->
                 recordRemoteManifest(
                     peerIdHex = peerIdHex,
@@ -360,17 +428,50 @@ internal class MeshEngine(
                 )
             },
             onRecordSent = { env -> handleRecordSent(env) },
-            onRecordReceived = { env -> handleReceivedRecord(env) },
+            onRecordReceived = { env ->
+                handleReceivedRecord(
+                    envelope = env,
+                    sourcePeerIdHex = peerIdHex,
+                    preSessionGradients = preSessionGradients,
+                )
+            },
             log = { appendLog(it) },
         )
+    }
 
-    private suspend fun buildLocalManifest(): List<ChannelManifest> {
+    private fun resolveLocalWillingness(powerState: DevicePowerState): RelayWillingness =
+        RelayWillingnessResolver.resolve(
+            role = config.relayRole,
+            powerMode = config.powerMode,
+            powerState = powerState,
+        )
+
+    private fun effectiveRelayBufferConfig(): RelayBufferConfig =
+        RelayBufferConfig.effectiveFor(config.relayBuffer, currentLocalWillingness)
+
+    private fun handlePowerStateChanged(powerState: DevicePowerState) {
+        val next = resolveLocalWillingness(powerState)
+        if (next == currentLocalWillingness) return
+        val previous = currentLocalWillingness
+        currentLocalWillingness = next
+        appendLog("Relay willingness $previous -> $next")
+        publishStats()
+        if (_isRunning.value) {
+            scope.launch {
+                refreshDigestAndAdvertising()
+            }
+        }
+    }
+
+    private suspend fun buildLocalManifestSnapshot(): LocalManifestSnapshot {
         ensureChannelsLoaded()
-        return ManifestReconciler.buildLocalManifest(
+        val now = clock()
+        return ManifestReconciler.buildLocalManifestSnapshot(
             subscribedChannelIds = channelsById.keys.toSet(),
             envelopes = store.getAllEnvelopes(),
-            nowMs = clock(),
-            config = config.relayBuffer,
+            nowMs = now,
+            config = effectiveRelayBufferConfig(),
+            foreignGradients = encounterTable.gradientsSnapshot(now),
         )
     }
 
@@ -380,21 +481,34 @@ internal class MeshEngine(
             localSubscribedChannelIds = channelsById.keys.toSet(),
             localKnownUuids = store.getAllUuidsSorted().toSet(),
             remoteManifest = remoteManifest,
-            maxForeignPullPerSession = config.relayBuffer.maxForeignPullPerSession,
+            maxForeignPullPerSession = effectiveRelayBufferConfig().maxForeignPullPerSession,
+            foreignEncounterScores = encounterTable.scoresSnapshot(clock()),
         )
     }
 
-    private suspend fun getForwardableEnvelopesInOrder(uuids: List<String>): List<StoredEnvelope> {
+    private suspend fun getForwardableEnvelopesInOrder(
+        uuids: List<String>,
+        remoteManifest: List<ChannelManifest>,
+    ): List<StoredEnvelope> {
         if (uuids.isEmpty()) return emptyList()
         val now = clock()
+        val effectiveConfig = effectiveRelayBufferConfig()
         val byUuid = store.getByUuids(uuids).associateBy { it.uuid }
         return uuids.mapNotNull { uuid ->
             val env = byUuid[uuid] ?: return@mapNotNull null
-            if (ManifestReconciler.isForwardable(env, now, config.relayBuffer)) env else null
+            if (ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig)) {
+                env
+            } else {
+                null
+            }
         }
     }
 
-    private suspend fun handleReceivedRecord(envelope: RecordEnvelope): Boolean {
+    private suspend fun handleReceivedRecord(
+        envelope: RecordEnvelope,
+        sourcePeerIdHex: String? = null,
+        preSessionGradients: Map<String, ChannelGradient>? = null,
+    ): Boolean {
         ensureChannelsLoaded()
         if (envelope.protocolVersion != HawkNetProtocol.PROTOCOL_VERSION) {
             appendLog("Dropped envelope ${envelope.uuid.take(8)}: unsupported version ${envelope.protocolVersion}")
@@ -404,7 +518,7 @@ internal class MeshEngine(
             appendLog("Dropped envelope ${envelope.uuid.take(8)}: truncated payload")
             return false
         }
-        val effectiveMaxHops = minOf(envelope.maxHops, config.relayBuffer.maxHops)
+        val effectiveMaxHops = minOf(envelope.maxHops, effectiveRelayBufferConfig().maxHops)
         if (envelope.hopCount >= effectiveMaxHops) {
             appendLog("Dropped envelope ${envelope.uuid.take(8)}: hopCount=${envelope.hopCount} >= maxHops=$effectiveMaxHops")
             return false
@@ -428,6 +542,16 @@ internal class MeshEngine(
             )
             store.insertIgnore(stored)
         } else {
+            val hasPositiveGradient = if (preSessionGradients != null) {
+                val g = preSessionGradients[envelope.channelIdHex]
+                g != null && g.encounterScore > 0 && g.minHopsToSubscriber < HawkNetProtocol.UNKNOWN_HOPS
+            } else {
+                encounterTable.hasPositiveGradient(envelope.channelIdHex, now)
+            }
+            if (envelope.hopCount > HawkNetProtocol.SPRAY_MAX_HOPS && !hasPositiveGradient) {
+                appendLog("Dropped hop-${envelope.hopCount} foreign envelope ${envelope.uuid.take(8)}: zero gradient")
+                return false
+            }
             val stored = envelope.toStored(
                 receivedAtMs = now,
                 hopCountOverride = nextHopCount,
@@ -437,9 +561,18 @@ internal class MeshEngine(
         }
 
         if (inserted) {
+            if (_isRunning.value) {
+                recordTrickleActivity("incoming record")
+            }
+            val currentActivePeer = activeSyncPeerId
+            if (currentActivePeer != null && sourcePeerIdHex != currentActivePeer) {
+                activeSessionDirtiedByOtherSource = true
+            }
             trackedPeers.values.forEach { peer ->
                 if (!peer.isSyncing) {
-                    peer.lastSyncAttemptMs = 0L
+                    if (peer.linkHealth.consecutiveFailures == 0) {
+                        peer.lastSyncAttemptMs = 0L
+                    }
                     peer.lastSyncedRemoteDigestHex = null
                 }
             }
@@ -512,12 +645,14 @@ internal class MeshEngine(
             val uuids = store.getAllUuidsSorted()
             val digest = HawkNetProtocol.computeStateDigest(uuids)
             val hex = HawkNetProtocol.toHex(digest)
+            val flags = HawkNetProtocol.encodeScanFlags(currentLocalWillingness)
             _localDigestHex.value = hex
 
-            if (_isRunning.value && lastAdvertisedDigestHex != hex) {
-                val serviceData = HawkNetProtocol.encodeServiceData(identity.peerIdBytes, digest)
+            if (_isRunning.value && (lastAdvertisedDigestHex != hex || lastAdvertisedFlags != flags)) {
+                val serviceData = HawkNetProtocol.encodeServiceData(identity.peerIdBytes, digest, flags = flags)
                 transport.updateAdvertisement(serviceData)
                 lastAdvertisedDigestHex = hex
+                lastAdvertisedFlags = flags
             }
         }
         refreshStorageStats()
@@ -528,11 +663,14 @@ internal class MeshEngine(
         val decoded = HawkNetProtocol.decodeServiceData(serviceData) ?: return
         val peerIdHex = decoded.peerIdHex
         val digestHex = decoded.digestHex
+        val willingness = decoded.relayWillingness
         if (peerIdHex == identity.peerIdHex) return
 
         val now = clock()
+        val localDigest = _localDigestHex.value
         val existing = trackedPeers[peerIdHex]
         if (existing == null) {
+            val isMismatched = localDigest.isNotEmpty() && digestHex != localDigest
             trackedPeers[peerIdHex] = TrackedPeer(
                 peerIdHex = peerIdHex,
                 address = address,
@@ -540,8 +678,13 @@ internal class MeshEngine(
                 digestHex = digestHex,
                 lastSeenMs = now,
                 remoteSubscribedChannelIds = remoteSubscribedByAddress[address].orEmpty(),
+                relayWillingness = willingness,
+                mismatchSinceMs = if (isMismatched) now else null,
             )
-            appendLog("Discovered peer $peerIdHex (digest=${digestHex.take(8)}, rssi=$rssi)")
+            appendLog("Discovered peer $peerIdHex (digest=${digestHex.take(8)}, rssi=$rssi, willingness=$willingness)")
+            if (isMismatched) {
+                recordTrickleActivity("mismatched peer $peerIdHex")
+            }
             publishPeerList()
         } else {
             val digestChanged = existing.digestHex != digestHex
@@ -549,9 +692,21 @@ internal class MeshEngine(
             existing.rssi = rssi
             existing.digestHex = digestHex
             existing.lastSeenMs = now
+            existing.relayWillingness = willingness
+            if (localDigest.isNotEmpty() && digestHex == localDigest) {
+                existing.mismatchSinceMs = null
+            } else if (digestChanged) {
+                if (existing.mismatchSinceMs == null) {
+                    existing.mismatchSinceMs = now
+                }
+            }
             if (digestChanged) {
                 existing.lastSyncAttemptMs = 0L
+                existing.linkHealth = existing.linkHealth.resetBackoff()
                 appendLog("Peer $peerIdHex digest -> ${digestHex.take(8)}")
+                if (localDigest.isNotEmpty() && digestHex != localDigest) {
+                    recordTrickleActivity("peer $peerIdHex digest mismatch")
+                }
             }
             publishPeerList()
         }
@@ -563,12 +718,18 @@ internal class MeshEngine(
             while (isActive && _isRunning.value) {
                 delay(config.schedulerIntervalMs)
                 val now = clock()
+                evaluateTrickle(now)
                 val pruned = relayBuffer.pruneExpired(now)
                 if (pruned > 0) {
                     refreshDigestAndAdvertising()
                     publishPeerList()
                 }
-                val staleCutoff = now - config.stalePeerTimeoutMs
+                val effectiveStaleTimeoutMs = if (currentRadioMode == HawkNetRadioMode.IDLE) {
+                    maxOf(config.stalePeerTimeoutMs, config.idleStalePeerTimeoutMs)
+                } else {
+                    config.stalePeerTimeoutMs
+                }
+                val staleCutoff = now - effectiveStaleTimeoutMs
                 val removed = trackedPeers.entries.removeIf {
                     it.value.lastSeenMs < staleCutoff && !it.value.isSyncing
                 }
@@ -581,27 +742,73 @@ internal class MeshEngine(
                 if (activeSyncPeerId != null) continue
 
                 val localDigest = _localDigestHex.value
-                val candidate = trackedPeers.values
+                val localSubscribedIds = channelsById.keys.toSet()
+                val localWillingness = currentLocalWillingness
+                val localIsNonBackbone = localWillingness == RelayWillingness.MINIMAL ||
+                    localWillingness == RelayWillingness.NORMAL
+                val allPeers = trackedPeers.values.toList()
+                val hasHealthyBackboneOrPreferredNearby = allPeers.any { peer ->
+                    (peer.relayWillingness == RelayWillingness.BACKBONE ||
+                        peer.relayWillingness == RelayWillingness.PREFERRED) &&
+                        peer.linkHealth.consecutiveFailures == 0
+                }
+                allPeers.forEach { peer ->
+                    if (peer.digestHex == localDigest) {
+                        peer.mismatchSinceMs = null
+                    } else if (peer.digestHex != peer.lastSyncedRemoteDigestHex && peer.mismatchSinceMs == null) {
+                        peer.mismatchSinceMs = now
+                    }
+                }
+                val eligibleCandidates = allPeers
                     .filter { peer ->
+                        val cooldownMs = LinkQualityCandidateScorer.retryCooldownMs(
+                            consecutiveFailures = peer.linkHealth.consecutiveFailures,
+                            baseCooldownMs = config.syncRetryCooldownMs,
+                            maxBackoffMs = config.maxSyncRetryBackoffMs,
+                        )
+                        val pastCooldown = peer.lastSyncAttemptMs == 0L || (now - peer.lastSyncAttemptMs) >= cooldownMs
+                        val sharesSubscribed = peer.remoteSubscribedChannelIds.any { it in localSubscribedIds }
+                        val targetIsLowWillingness = peer.relayWillingness == RelayWillingness.MINIMAL ||
+                            peer.relayWillingness == RelayWillingness.NORMAL
+                        val mismatchElapsedMs = (now - (peer.mismatchSinceMs ?: now)).coerceAtLeast(0L)
+                        val deferredByBackbone = localIsNonBackbone &&
+                            hasHealthyBackboneOrPreferredNearby &&
+                            !sharesSubscribed &&
+                            targetIsLowWillingness &&
+                            mismatchElapsedMs < config.backboneDeferralWindowMs
                         peer.digestHex != localDigest &&
                             peer.digestHex != peer.lastSyncedRemoteDigestHex &&
                             HawkNetProtocol.shouldInitiate(identity.peerIdHex, peer.peerIdHex) &&
-                            (now - peer.lastSyncAttemptMs) >= config.syncRetryCooldownMs
+                            pastCooldown &&
+                            !deferredByBackbone
                     }
-                    .sortedWith(compareByDescending<TrackedPeer> { it.rssi }.thenBy { it.lastSyncAttemptMs })
-                    .firstOrNull()
+                    .map { peer ->
+                        SyncCandidate(
+                            peerIdHex = peer.peerIdHex,
+                            rssi = peer.rssi,
+                            sharesSubscribedChannel = peer.remoteSubscribedChannelIds.any { it in localSubscribedIds },
+                            lastSyncAttemptMs = peer.lastSyncAttemptMs,
+                            linkHealth = peer.linkHealth,
+                            relayWillingness = peer.relayWillingness,
+                        )
+                    }
+                val selected = candidateScorer.selectBest(eligibleCandidates)
+                val candidate = selected?.let { trackedPeers[it.peerIdHex] }
 
                 if (candidate != null) {
                     val targetDigestAtStart = candidate.digestHex
+                    activeSessionDirtiedByOtherSource = false
                     activeSyncPeerId = candidate.peerIdHex
+                    evaluateTrickle(now)
                     candidate.isSyncing = true
                     candidate.lastSyncAttemptMs = now
                     publishPeerList()
 
+                    var sessionResult = SyncSessionResult(completed = false)
                     try {
                         val connection = transport.openSession(candidate.address, candidate.peerIdHex)
                         if (connection != null) {
-                            val completed = MeshSyncSession.runClient(
+                            sessionResult = MeshSyncSession.runClient(
                                 scope = scope,
                                 connection = connection,
                                 peerIdHex = candidate.peerIdHex,
@@ -612,14 +819,21 @@ internal class MeshEngine(
                                 timeoutMs = config.sessionTimeoutMs,
                                 clock = clock,
                             )
-                            if (completed) {
+                            if (sessionResult.completed && !activeSessionDirtiedByOtherSource) {
                                 candidate.lastSyncedRemoteDigestHex = targetDigestAtStart
+                                candidate.mismatchSinceMs = null
                             }
                         }
                     } finally {
+                        candidate.linkHealth = if (sessionResult.completed) {
+                            candidate.linkHealth.recordSuccess(observedThroughputKBps = sessionResult.throughputKBps)
+                        } else {
+                            candidate.linkHealth.recordFailure()
+                        }
                         candidate.isSyncing = false
                         candidate.lastSyncAttemptMs = clock()
                         activeSyncPeerId = null
+                        evaluateTrickle(clock())
                         publishPeerList()
                     }
                 }
@@ -641,6 +855,7 @@ internal class MeshEngine(
                     isSyncing = p.isSyncing,
                     weInitiate = HawkNetProtocol.shouldInitiate(identity.peerIdHex, p.peerIdHex),
                     lastSeenMs = p.lastSeenMs,
+                    relayWillingness = p.relayWillingness,
                 )
             }
         _peers.value = list
@@ -659,6 +874,11 @@ internal class MeshEngine(
         remoteAddress: String,
         remoteManifest: List<ChannelManifest>,
     ) {
+        encounterTable.recordRemoteManifest(
+            remoteManifest = remoteManifest,
+            localSubscribedChannelIds = channelsById.keys.toSet(),
+            nowMs = clock(),
+        )
         val remoteSubs = remoteManifest
             .asSequence()
             .filter { it.isSubscribed }
@@ -702,7 +922,85 @@ internal class MeshEngine(
             relayBufferRecordCount = cachedRelayBufferRecordCount,
             relayBufferBytes = cachedRelayBufferBytes,
             recordsRelayedForOthers = recordsRelayedForOthers.get(),
+            radioMode = currentRadioMode,
+            localRelayWillingness = currentLocalWillingness,
         )
+    }
+
+    private fun initialRadioMode(powerMode: HawkNetPowerMode): HawkNetRadioMode = when (powerMode) {
+        HawkNetPowerMode.ADAPTIVE -> HawkNetRadioMode.ACTIVE
+        HawkNetPowerMode.LOW_LATENCY -> HawkNetRadioMode.ACTIVE
+        HawkNetPowerMode.BATTERY_SAVER -> HawkNetRadioMode.IDLE
+    }
+
+    private fun desiredScanModeFor(radioMode: HawkNetRadioMode): MeshScanMode = when (radioMode) {
+        HawkNetRadioMode.ACTIVE, HawkNetRadioMode.QUIET -> MeshScanMode.LOW_LATENCY
+        HawkNetRadioMode.IDLE -> MeshScanMode.BALANCED
+    }
+
+    private fun desiredRadioModeLocked(nowMs: Long): HawkNetRadioMode = when (config.powerMode) {
+        HawkNetPowerMode.LOW_LATENCY -> HawkNetRadioMode.ACTIVE
+        HawkNetPowerMode.ADAPTIVE -> {
+            val elapsed = (nowMs - lastActivityMs).coerceAtLeast(0L)
+            when {
+                elapsed >= config.trickleIdleAfterMs -> HawkNetRadioMode.IDLE
+                elapsed >= config.trickleQuietAfterMs -> HawkNetRadioMode.QUIET
+                else -> HawkNetRadioMode.ACTIVE
+            }
+        }
+        HawkNetPowerMode.BATTERY_SAVER -> {
+            if (activeSyncPeerId != null) {
+                HawkNetRadioMode.QUIET
+            } else if (lastActivityMs != Long.MIN_VALUE && (nowMs - lastActivityMs).coerceAtLeast(0L) < config.trickleQuietAfterMs) {
+                HawkNetRadioMode.QUIET
+            } else {
+                HawkNetRadioMode.IDLE
+            }
+        }
+    }
+
+    private fun applyTrickleLocked(nowMs: Long, reason: String?): Pair<String?, Boolean> {
+        var transitionLog: String? = null
+        var statsChanged = false
+        val targetRadioMode = desiredRadioModeLocked(nowMs)
+        if (targetRadioMode != currentRadioMode) {
+            val previous = currentRadioMode
+            currentRadioMode = targetRadioMode
+            transport.updateRadioMode(targetRadioMode)
+            val suffix = reason?.let { " ($it)" } ?: ""
+            transitionLog = "Radio mode $previous -> $targetRadioMode$suffix"
+            statsChanged = true
+        }
+        val targetScanMode = desiredScanModeFor(currentRadioMode)
+        if (targetScanMode != appliedScanMode && (nowMs - lastScanStartMs) >= config.scanModeCooldownMs) {
+            appliedScanMode = targetScanMode
+            lastScanStartMs = nowMs
+            transport.updateScanMode(targetScanMode)
+        }
+        return transitionLog to statsChanged
+    }
+
+    private fun recordTrickleActivity(reason: String) {
+        val now = clock()
+        val (transitionLog, statsChanged) = synchronized(trickleLock) {
+            lastActivityMs = now
+            applyTrickleLocked(now, reason)
+        }
+        transitionLog?.let { appendLog(it) }
+        if (statsChanged) {
+            publishStats()
+        }
+    }
+
+    private fun evaluateTrickle(nowMs: Long) {
+        if (!_isRunning.value) return
+        val (transitionLog, statsChanged) = synchronized(trickleLock) {
+            applyTrickleLocked(nowMs, reason = null)
+        }
+        transitionLog?.let { appendLog(it) }
+        if (statsChanged) {
+            publishStats()
+        }
     }
 
     private fun appendLog(message: String) {

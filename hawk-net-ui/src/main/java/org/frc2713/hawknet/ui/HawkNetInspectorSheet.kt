@@ -169,6 +169,23 @@ fun HawkNetInspectorContent(
                 modifier = Modifier.weight(1f),
             )
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            InspectorMetricTile(
+                label = "Radio Mode",
+                value = HawkNetUiFormatter.radioModeLabel(stats.radioMode),
+                subtitle = HawkNetUiFormatter.radioModeDetail(stats.radioMode),
+                modifier = Modifier.weight(1f),
+            )
+            InspectorMetricTile(
+                label = "Relay Role",
+                value = HawkNetUiFormatter.relayWillingnessLabel(stats.localRelayWillingness),
+                subtitle = HawkNetUiFormatter.relayWillingnessDetail(stats.localRelayWillingness),
+                modifier = Modifier.weight(1f),
+            )
+        }
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
@@ -295,12 +312,31 @@ fun HawkNetInspectorContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${peer.peerIdHex}  (${peer.rssi} dBm)",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "${peer.peerIdHex}  (${peer.rssi} dBm)",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                )
+                                HawkNetUiFormatter.relayWillingnessBadge(peer.relayWillingness)?.let { badge ->
+                                    Box(
+                                        modifier = Modifier
+                                            .background(Color(badge.colorArgb), RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = badge.label,
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = "Digest: ${peer.digestHex}  ·  ${if (peer.weInitiate) "Initiator" else "Server"}",
                                 fontFamily = FontFamily.Monospace,

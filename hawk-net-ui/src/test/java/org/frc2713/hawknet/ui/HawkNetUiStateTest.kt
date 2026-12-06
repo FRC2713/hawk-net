@@ -1,9 +1,12 @@
 package org.frc2713.hawknet.ui
 
 import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetStats
+import org.frc2713.hawknet.RelayWillingness
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,5 +105,39 @@ class HawkNetUiStateTest {
         assertEquals("Syncing", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = true, isInSync = false)))
         assertEquals("In Sync", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = false, isInSync = true)))
         assertEquals("Needs Sync", HawkNetUiFormatter.peerStatusLabel(peer(isSyncing = false, isInSync = false)))
+    }
+
+    @Test
+    fun `formats HawkNetRadioMode labels and details for inspector`() {
+        assertEquals("Active", HawkNetUiFormatter.radioModeLabel(HawkNetRadioMode.ACTIVE))
+        assertEquals("Quiet", HawkNetUiFormatter.radioModeLabel(HawkNetRadioMode.QUIET))
+        assertEquals("Idle", HawkNetUiFormatter.radioModeLabel(HawkNetRadioMode.IDLE))
+
+        assertTrue(HawkNetUiFormatter.radioModeDetail(HawkNetRadioMode.ACTIVE).contains("100 ms"))
+        assertTrue(HawkNetUiFormatter.radioModeDetail(HawkNetRadioMode.QUIET).contains("250 ms"))
+        assertTrue(HawkNetUiFormatter.radioModeDetail(HawkNetRadioMode.IDLE).contains("1000 ms"))
+    }
+
+    @Test
+    fun `formats RelayWillingness labels, details, and peer badges for inspector`() {
+        assertEquals("Minimal", HawkNetUiFormatter.relayWillingnessLabel(RelayWillingness.MINIMAL))
+        assertEquals("Normal", HawkNetUiFormatter.relayWillingnessLabel(RelayWillingness.NORMAL))
+        assertEquals("Preferred", HawkNetUiFormatter.relayWillingnessLabel(RelayWillingness.PREFERRED))
+        assertEquals("Backbone", HawkNetUiFormatter.relayWillingnessLabel(RelayWillingness.BACKBONE))
+
+        assertTrue(HawkNetUiFormatter.relayWillingnessDetail(RelayWillingness.MINIMAL).isNotBlank())
+        assertTrue(HawkNetUiFormatter.relayWillingnessDetail(RelayWillingness.NORMAL).isNotBlank())
+        assertTrue(HawkNetUiFormatter.relayWillingnessDetail(RelayWillingness.PREFERRED).isNotBlank())
+        assertTrue(HawkNetUiFormatter.relayWillingnessDetail(RelayWillingness.BACKBONE).contains("16 MB"))
+
+        assertEquals("Backbone", HawkNetUiFormatter.relayWillingnessBadgeLabel(RelayWillingness.BACKBONE))
+        assertEquals("Preferred", HawkNetUiFormatter.relayWillingnessBadgeLabel(RelayWillingness.PREFERRED))
+        assertEquals("Minimal", HawkNetUiFormatter.relayWillingnessBadgeLabel(RelayWillingness.MINIMAL))
+        assertNull(HawkNetUiFormatter.relayWillingnessBadgeLabel(RelayWillingness.NORMAL))
+
+        assertEquals(RelayWillingnessBadge("Backbone", 0xFF6C5CE7), HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.BACKBONE))
+        assertEquals(RelayWillingnessBadge("Preferred", 0xFF0984E3), HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.PREFERRED))
+        assertEquals(RelayWillingnessBadge("Minimal", 0xFF636E72), HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.MINIMAL))
+        assertNull(HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.NORMAL))
     }
 }

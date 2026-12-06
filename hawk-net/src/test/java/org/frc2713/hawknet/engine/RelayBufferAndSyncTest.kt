@@ -5,6 +5,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.frc2713.hawknet.RecordTypes
 import org.frc2713.hawknet.RelayBufferConfig
+import org.frc2713.hawknet.protocol.ChannelManifest
+import org.frc2713.hawknet.protocol.HawkNetCrypto
+import org.frc2713.hawknet.protocol.HawkNetMessage
+import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.protocol.RecordPlaintext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -462,6 +467,610 @@ class RelayBufferAndSyncTest {
             engineA1.stop()
             engineB.stop()
             engineA2.stop()
+        }
+    }
+
+    @Test
+    fun encounterTableAppliesDirectTransitiveUpdates15MinHalfLifeDecayPruningAnd128EntryCap() {
+        val table = EncounterTable()
+        var nowMs = 1_000_000L
+        val chDirect = "0000000000000001"
+        val chTransitive = "0000000000000002"
+        val chLocalSub = "0000000000000003"
+
+        // Direct subscriber encounter: P_new = 0 + 1 * 0.75 = 0.75 -> 191, minHops = 1
+        // Transitive encounter (remote minHops=2, score=200): P_new = (200/255)*0.5 -> 100, minHops = 3
+        // Local subscribed channel must be ignored in foreign encounter table
+        table.recordRemoteManifest(
+            remoteManifest = listOf(
+                ChannelManifest.fromUuids(chDirect, isSubscribed = true, uuids = emptyList()),
+                ChannelManifest.fromUuids(
+                    chTransitive,
+                    isSubscribed = false,
+                    uuids = emptyList(),
+                    minHopsToSubscriber = 2,
+                    encounterScore = 200,
+                ),
+                ChannelManifest.fromUuids(chLocalSub, isSubscribed = true, uuids = emptyList()),
+            ),
+            localSubscribedChannelIds = setOf(chLocalSub),
+            nowMs = nowMs,
+        )
+
+        val direct = table.gradientFor(chDirect, nowMs)!!
+        assertEquals(1, direct.minHopsToSubscriber)
+        assertEquals(191, direct.encounterScore)
+
+        val transitive = table.gradientFor(chTransitive, nowMs)!!
+        assertEquals(3, transitive.minHopsToSubscriber)
+        assertEquals(100, transitive.encounterScore)
+
+        assertEquals(0, table.scoreFor(chLocalSub, nowMs))
+        assertEquals(2, table.size(nowMs))
+
+        // Advance virtual clock by 15 minutes (1 half-life): 191 -> ~96, 100 -> ~50
+        nowMs += EncounterTable.HALF_LIFE_MS
+        assertEquals(96, table.scoreFor(chDirect, nowMs))
+        assertEquals(50, table.scoreFor(chTransitive, nowMs))
+
+        // Advance another 75 minutes (total 90 min = 6 half-lives): 191 * 0.5^6 = 2.98 < 5 -> pruned
+        nowMs += 5 * EncounterTable.HALF_LIFE_MS
+        assertEquals(0, table.scoreFor(chDirect, nowMs))
+        assertEquals(0, table.scoreFor(chTransitive, nowMs))
+        assertFalse(table.hasPositiveGradient(chDirect, nowMs))
+        assertEquals(0, table.size(nowMs))
+
+        // Inserting 200 foreign channels caps the table at 128, keeping highest-score entries
+        val many = (1..200).map { idx ->
+            val id = "%016x".format(idx)
+            // First 72 have lower transitive scores; last 128 have higher scores
+            val remoteScore = if (idx <= 72) 40 else 240
+            ChannelManifest.fromUuids(
+                channelIdHex = id,
+                isSubscribed = false,
+                uuids = emptyList(),
+                minHopsToSubscriber = 1,
+                encounterScore = remoteScore,
+            )
+        }
+        table.recordRemoteManifest(many, localSubscribedChannelIds = emptySet(), nowMs = nowMs)
+        assertEquals(EncounterTable.MAX_ENTRIES, table.size(nowMs))
+        // Lowest-score channels (1..72) were evicted; highest-score channels (73..200) survived
+        assertEquals(0, table.scoreFor("%016x".format(1), nowMs))
+        assertEquals(120, table.scoreFor("%016x".format(200), nowMs))
+    }
+
+    @Test
+    fun encounterTableEvictsOldestEncounteredEntryWhenScoresTie() {
+        val table = EncounterTable()
+        val t1 = 1_000_000L
+        val oldestChannel = "ffffffffffffffff" // Lexicographically largest, so key tie-breaker would spare it
+
+        // At t1: oldestChannel gets transitive score (200 / 255) * 0.5 * 255 = 100.0
+        table.recordRemoteManifest(
+            remoteManifest = listOf(
+                ChannelManifest.fromUuids(
+                    channelIdHex = oldestChannel,
+                    isSubscribed = false,
+                    uuids = emptyList(),
+                    minHopsToSubscriber = 1,
+                    encounterScore = 200,
+                ),
+            ),
+            localSubscribedChannelIds = emptySet(),
+            nowMs = t1,
+        )
+
+        // Exactly 1 half-life later (t2): oldestChannel decays to exactly 50.0.
+        // Insert 128 newer channels (0000..0001 to 0000..0080) each with score (100 / 255) * 0.5 * 255 = 50.0.
+        val t2 = t1 + EncounterTable.HALF_LIFE_MS
+        val newerChannels = (1..EncounterTable.MAX_ENTRIES).map { idx ->
+            ChannelManifest.fromUuids(
+                channelIdHex = "%016x".format(idx),
+                isSubscribed = false,
+                uuids = emptyList(),
+                minHopsToSubscriber = 1,
+                encounterScore = 100,
+            )
+        }
+        table.recordRemoteManifest(
+            remoteManifest = newerChannels,
+            localSubscribedChannelIds = emptySet(),
+            nowMs = t2,
+        )
+
+        assertEquals(EncounterTable.MAX_ENTRIES, table.size(t2))
+        assertEquals(
+            "Oldest-encountered entry must be evicted first when scores are equal",
+            0,
+            table.scoreFor(oldestChannel, t2),
+        )
+        assertEquals(
+            "Newer equal-score entry with smaller lexicographical key must survive",
+            50,
+            table.scoreFor("%016x".format(1), t2),
+        )
+    }
+
+    @Test
+    fun coldStartSprayRelaysHopZeroForeignRecordTwoHopsWithZeroEncounterScore() = runBlocking {
+        val nowMs = AtomicLong(1_000_000L)
+        val bus = SimulatedMeshBus()
+
+        val idA = PeerIdentity.fromHex("00000001")
+        val idB = PeerIdentity.fromHex("00000002")
+        val idC = PeerIdentity.fromHex("00000003")
+
+        val tA = bus.registerPeer(idA.peerIdHex, address = "SIM:A")
+        val tB = bus.registerPeer(idB.peerIdHex, address = "SIM:B")
+        val tC = bus.registerPeer(idC.peerIdHex, address = "SIM:C")
+        bus.setLink(tA.address, tB.address, rssi = -50)
+        bus.setLink(tB.address, tC.address, rssi = -50)
+
+        val storeA = InMemoryMeshLocalStore()
+        val storeB = InMemoryMeshLocalStore()
+        val storeC = InMemoryMeshLocalStore()
+
+        val engineA = MeshEngine(idA, storeA, tA, config = fastTestConfig(), clock = nowMs::get)
+        val engineB = MeshEngine(idB, storeB, tB, config = fastTestConfig(), clock = nowMs::get)
+        val engineC = MeshEngine(idC, storeC, tC, config = fastTestConfig(), clock = nowMs::get)
+
+        try {
+            // None of A, B, C are subscribed to foreignKey (so all have encounterScore == 0)
+            val foreignKey = HawkNetCrypto.generateChannelKey()
+            val foreignChannelId = HawkNetCrypto.deriveChannelId(foreignKey)
+            val recUuid = "aaaaaaaa-1111-2222-3333-000000000001"
+            val env = HawkNetCrypto.sealEnvelope(
+                keyBytes = foreignKey,
+                uuid = recUuid,
+                channelId = foreignChannelId,
+                createdAtMs = nowMs.get(),
+                plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, "deadbeef", """{"spray":true}"""),
+            )
+            storeA.insertIgnore(env.toStored(receivedAtMs = nowMs.get(), hopCountOverride = 0, isRelayBuffer = true))
+
+            engineA.start()
+            engineB.start()
+            engineC.start()
+
+            // Spray must carry the hopCount=0 record A -> B (hop 1) -> C (hop 2) despite zero encounterScore
+            awaitUntil { storeB.getRelayBufferEnvelopes().any { it.uuid == recUuid } }
+            awaitUntil { storeC.getRelayBufferEnvelopes().any { it.uuid == recUuid } }
+
+            assertEquals(1, storeB.getRelayBufferEnvelopes().single { it.uuid == recUuid }.hopCount)
+            assertEquals(2, storeC.getRelayBufferEnvelopes().single { it.uuid == recUuid }.hopCount)
+        } finally {
+            engineA.stop()
+            engineB.stop()
+            engineC.stop()
+        }
+    }
+
+    @Test
+    fun focusSuppressionBlocksHopThreeForeignRecordForZeroGradientPeerAndAllowsGradientPeer() = runBlocking {
+        val nowMs = AtomicLong(2_000_000L)
+        val bus = SimulatedMeshBus()
+
+        val idSub = PeerIdentity.fromHex("00000001")
+        val idHolder = PeerIdentity.fromHex("00000002")
+        val idDeadEnd = PeerIdentity.fromHex("00000003")
+        val idWarm = PeerIdentity.fromHex("00000004")
+
+        val tSub = bus.registerPeer(idSub.peerIdHex, address = "SIM:SUB")
+        val tHolder = bus.registerPeer(idHolder.peerIdHex, address = "SIM:HLD")
+        val tDeadEnd = bus.registerPeer(idDeadEnd.peerIdHex, address = "SIM:DED")
+        val tWarm = bus.registerPeer(idWarm.peerIdHex, address = "SIM:WRM")
+
+        val storeHolder = InMemoryMeshLocalStore()
+        val storeDeadEnd = InMemoryMeshLocalStore()
+        val storeWarm = InMemoryMeshLocalStore()
+
+        val engineSub = MeshEngine(idSub, InMemoryMeshLocalStore(), tSub, config = fastTestConfig(), clock = nowMs::get)
+        val engineHolder = MeshEngine(idHolder, storeHolder, tHolder, config = fastTestConfig(), clock = nowMs::get)
+        val engineDeadEnd = MeshEngine(idDeadEnd, storeDeadEnd, tDeadEnd, config = fastTestConfig(), clock = nowMs::get)
+        val engineWarm = MeshEngine(idWarm, storeWarm, tWarm, config = fastTestConfig(), clock = nowMs::get)
+
+        try {
+            val chSub = engineSub.joinChannel("team-2713-focus-test", name = "2713")
+            val chKey = HawkNetCrypto.deriveKeyFromPassphrase("team-2713-focus-test")
+            val chIdBytes = HawkNetCrypto.deriveChannelId(chKey)
+
+            // Publish 1 record on Sub so Sub & Warm have differing digests and run a Sync Session
+            val subRec = chSub.publish(
+                RecordTypes.HEARTBEAT,
+                """{"from":"sub"}""",
+                uuid = "bbbbbbbb-0000-0000-0000-000000000001",
+            )
+
+            // Seed Holder's Relay Buffer with a hopCount=3 foreign record for the same Channel
+            val hop3Uuid = "bbbbbbbb-0000-0000-0000-000000000003"
+            val hop3Env = HawkNetCrypto.sealEnvelope(
+                keyBytes = chKey,
+                uuid = hop3Uuid,
+                channelId = chIdBytes,
+                createdAtMs = nowMs.get(),
+                plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, "cafebabe", """{"hop":3}"""),
+            )
+            storeHolder.insertIgnore(hop3Env.toStored(receivedAtMs = nowMs.get(), hopCountOverride = 3, isRelayBuffer = true))
+
+            // 1. DeadEnd (encounterScore == 0) meets Holder -> must NOT pull hopCount=3 record
+            bus.setLink(tHolder.address, tDeadEnd.address, rssi = -50)
+            engineHolder.start()
+            engineDeadEnd.start()
+
+            // Wait for sync session between Holder and DeadEnd to complete
+            awaitUntil { bus.frameCountsByType[HawkNetProtocol.FRAME_SYNC_DONE] != null }
+            delay(100L)
+            assertTrue(
+                "Dead-end Peer with encounterScore == 0 must NOT pull hopCount=3 foreign record",
+                storeDeadEnd.getRelayBufferEnvelopes().none { it.uuid == hop3Uuid },
+            )
+            assertEquals(
+                "Holder must not waste airtime sending FRAME_RECORD for hopCount=3 to zero-gradient Peer",
+                0,
+                bus.frameCountsByType[HawkNetProtocol.FRAME_RECORD] ?: 0,
+            )
+
+            // 2. Warm meets Sub first -> builds encounterScore > 0 for Team 2713's Channel
+            bus.setLink(tSub.address, tWarm.address, rssi = -50)
+            engineSub.start()
+            engineWarm.start()
+            awaitUntil { storeWarm.getRelayBufferEnvelopes().any { it.uuid == subRec.uuid } }
+
+            // Warm walks out of range of Sub and into range of Holder
+            bus.removeLink(tSub.address, tWarm.address)
+            bus.setLink(tHolder.address, tWarm.address, rssi = -50)
+
+            // Warm has encounterScore > 0 -> MUST pull the hopCount=3 record (stored at hopCount=4)
+            awaitUntil { storeWarm.getRelayBufferEnvelopes().any { it.uuid == hop3Uuid } }
+            assertEquals(4, storeWarm.getRelayBufferEnvelopes().single { it.uuid == hop3Uuid }.hopCount)
+        } finally {
+            engineSub.stop()
+            engineHolder.stop()
+            engineDeadEnd.stop()
+            engineWarm.stop()
+        }
+    }
+
+    @Test
+    fun dataMulePrioritizesHighGradientChannelUnder64RecordCapAndDeliversToSubscriber() = runBlocking {
+        val nowMs = AtomicLong(3_000_000L)
+        val bus = SimulatedMeshBus()
+
+        val idStandsA = PeerIdentity.fromHex("00000001")
+        val idMule = PeerIdentity.fromHex("00000002")
+        val idPitsRelay = PeerIdentity.fromHex("00000003")
+        val idPitsA = PeerIdentity.fromHex("00000004")
+
+        val tStandsA = bus.registerPeer(idStandsA.peerIdHex, address = "SIM:STA")
+        val tMule = bus.registerPeer(idMule.peerIdHex, address = "SIM:MULE")
+        val tPitsRelay = bus.registerPeer(idPitsRelay.peerIdHex, address = "SIM:PREL")
+        val tPitsA = bus.registerPeer(idPitsA.peerIdHex, address = "SIM:PITA")
+
+        val storeMule = InMemoryMeshLocalStore()
+        val storePitsRelay = InMemoryMeshLocalStore()
+
+        val engineStandsA = MeshEngine(idStandsA, InMemoryMeshLocalStore(), tStandsA, config = fastTestConfig(), clock = nowMs::get)
+        val engineMule = MeshEngine(idMule, storeMule, tMule, config = fastTestConfig(), clock = nowMs::get)
+        val enginePitsRelay = MeshEngine(idPitsRelay, storePitsRelay, tPitsRelay, config = fastTestConfig(), clock = nowMs::get)
+        val enginePitsA = MeshEngine(idPitsA, InMemoryMeshLocalStore(), tPitsA, config = fastTestConfig(), clock = nowMs::get)
+
+        try {
+            val chStandsA = engineStandsA.joinChannel("team-2713-mule-a", name = "Team A")
+            val chPitsA = enginePitsA.joinChannel("team-2713-mule-a", name = "Team A")
+
+            val keyA = HawkNetCrypto.deriveKeyFromPassphrase("team-2713-mule-a")
+            val idBytesA = HawkNetCrypto.deriveChannelId(keyA)
+            val hexA = HawkNetProtocol.toHex(idBytesA)
+
+            val keyB = HawkNetCrypto.deriveKeyFromPassphrase("team-9999-mule-b")
+            val idBytesB = HawkNetCrypto.deriveChannelId(keyB)
+            val hexB = HawkNetProtocol.toHex(idBytesB)
+
+            // 1. Stands Team A subscriber publishes a heartbeat; Mule syncs in the stands and builds high encounterScore for Team A
+            val standsRec = chStandsA.publish(
+                RecordTypes.HEARTBEAT,
+                """{"loc":"stands"}""",
+                uuid = "cccccccc-0000-0000-0000-000000000001",
+            )
+            bus.setLink(tStandsA.address, tMule.address, rssi = -50)
+            engineStandsA.start()
+            engineMule.start()
+            awaitUntil { storeMule.getRelayBufferEnvelopes().any { it.uuid == standsRec.uuid } }
+
+            // 2. Seed PitsRelay with 50 Team A records + 50 newer Team B records (100 total > 64-record cap)
+            val teamAUuids = (1..50).map { idx ->
+                nowMs.addAndGet(10L)
+                val uuid = "dddddddd-aaaa-0000-0000-${"%012d".format(idx)}"
+                val env = HawkNetCrypto.sealEnvelope(
+                    keyBytes = keyA,
+                    uuid = uuid,
+                    channelId = idBytesA,
+                    createdAtMs = nowMs.get(),
+                    plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, "11223344", """{"team":"A","seq":$idx}"""),
+                )
+                storePitsRelay.insertIgnore(env.toStored(receivedAtMs = nowMs.get(), hopCountOverride = 1, isRelayBuffer = true))
+                uuid
+            }.toSet()
+
+            (1..50).forEach { idx ->
+                nowMs.addAndGet(10L)
+                val uuid = "dddddddd-bbbb-0000-0000-${"%012d".format(idx)}"
+                val env = HawkNetCrypto.sealEnvelope(
+                    keyBytes = keyB,
+                    uuid = uuid,
+                    channelId = idBytesB,
+                    createdAtMs = nowMs.get(),
+                    plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, "55667788", """{"team":"B","seq":$idx}"""),
+                )
+                storePitsRelay.insertIgnore(env.toStored(receivedAtMs = nowMs.get(), hopCountOverride = 1, isRelayBuffer = true))
+            }
+
+            // Mule walks out of range of stands and meets PitsRelay
+            bus.removeLink(tStandsA.address, tMule.address)
+            bus.setLink(tMule.address, tPitsRelay.address, rssi = -50)
+            enginePitsRelay.start()
+
+            // Mule pulls 64 records total (1 standsRec already held + 64 pulled = 65 in Relay Buffer)
+            awaitUntil(timeoutMs = 5_000L) { storeMule.getRelayBufferEnvelopes().size == 65 }
+
+            val muleRelay = storeMule.getRelayBufferEnvelopes()
+            val muleTeamA = muleRelay.filter { it.channelIdHex == hexA }.map { it.uuid }.toSet()
+            val muleTeamB = muleRelay.filter { it.channelIdHex == hexB }
+
+            assertTrue(
+                "Data mule must prioritize ALL 50 high-gradient Team A records ahead of zero-gradient Team B",
+                muleTeamA.containsAll(teamAUuids),
+            )
+            assertEquals("Remaining 14 slots of 64-record cap go to Team B", 14, muleTeamB.size)
+
+            // 3. Mule walks to Team A Peer in the pits and delivers all 50 Team A records + stands heartbeat
+            bus.removeLink(tMule.address, tPitsRelay.address)
+            bus.setLink(tMule.address, tPitsA.address, rssi = -50)
+            enginePitsA.start()
+
+            awaitUntil(timeoutMs = 5_000L) { chPitsA.observeRecords().first().size == 51 }
+            val deliveredUuids = chPitsA.observeRecords().first().map { it.uuid }.toSet()
+            assertTrue(deliveredUuids.containsAll(teamAUuids))
+            assertTrue(standsRec.uuid in deliveredUuids)
+        } finally {
+            engineStandsA.stop()
+            engineMule.stop()
+            enginePitsRelay.stop()
+            enginePitsA.stop()
+        }
+    }
+
+    @Test
+    fun relayBufferEvictsZeroGradientForeignRecordsBeforeHighGradientAndNeverSubscribed() = runBlocking {
+        val nowMs = AtomicLong(4_000_000L)
+        val bus = SimulatedMeshBus()
+
+        val idHighSub = PeerIdentity.fromHex("00000001")
+        val idZeroRelay = PeerIdentity.fromHex("00000002")
+        val idReceiver = PeerIdentity.fromHex("000000ff")
+
+        val tHighSub = bus.registerPeer(idHighSub.peerIdHex, address = "SIM:HS")
+        val tZeroRelay = bus.registerPeer(idZeroRelay.peerIdHex, address = "SIM:ZR")
+        val tReceiver = bus.registerPeer(idReceiver.peerIdHex, address = "SIM:RX")
+
+        val storeZeroRelay = InMemoryMeshLocalStore()
+        val storeReceiver = InMemoryMeshLocalStore()
+
+        // Cap fits ~3 records of ~1.5 KB (~4.8 KB), NOT 4 records (~6.4 KB)
+        val tightConfig = RelayBufferConfig(
+            maxTotalBytes = 5_500L,
+            maxPerChannelBytes = 5_500L,
+            foreignTtlSec = 7_200,
+            maxHops = 8,
+            maxForeignPullPerSession = 64,
+        )
+
+        val engineHighSub = MeshEngine(idHighSub, InMemoryMeshLocalStore(), tHighSub, config = fastTestConfig(), clock = nowMs::get)
+        val engineZeroRelay = MeshEngine(idZeroRelay, storeZeroRelay, tZeroRelay, config = fastTestConfig(), clock = nowMs::get)
+        val engineReceiver = MeshEngine(idReceiver, storeReceiver, tReceiver, config = fastTestConfig(tightConfig), clock = nowMs::get)
+
+        try {
+            val chSubR = engineReceiver.joinChannel("team-2713-evict-sub", name = "2713")
+            val chHigh = engineHighSub.joinChannel("team-5555-high-grad", name = "5555")
+
+            val subRec = chSubR.publish(
+                RecordTypes.MATCH_REPORT,
+                """{"sub":true,"pad":"${"s".repeat(1400)}"}""",
+                uuid = "eeeeeeee-0000-0000-0000-000000000001",
+            )
+
+            // 1. HighSub publishes 2 older records (~1.5 KB each = ~3.1 KB); Receiver syncs -> builds high encounterScore
+            val high1 = chHigh.publish(
+                RecordTypes.MATCH_REPORT,
+                """{"high":1,"pad":"${"h".repeat(1400)}"}""",
+                uuid = "eeeeeeee-1111-0000-0000-000000000001",
+            )
+            nowMs.addAndGet(100L)
+            val high2 = chHigh.publish(
+                RecordTypes.MATCH_REPORT,
+                """{"high":2,"pad":"${"h".repeat(1400)}"}""",
+                uuid = "eeeeeeee-1111-0000-0000-000000000002",
+            )
+
+            bus.setLink(tHighSub.address, tReceiver.address, rssi = -50)
+            engineHighSub.start()
+            engineReceiver.start()
+            awaitUntil {
+                val ids = storeReceiver.getRelayBufferEnvelopes().map { it.uuid }.toSet()
+                high1.uuid in ids && high2.uuid in ids
+            }
+
+            // 2. ZeroRelay holds 2 NEWER zero-gradient foreign records (~1.5 KB each) and syncs with Receiver
+            val zeroKey = HawkNetCrypto.generateChannelKey()
+            val zeroChannelId = HawkNetCrypto.deriveChannelId(zeroKey)
+            val zeroChannelHex = HawkNetProtocol.toHex(zeroChannelId)
+            val zeroUuids = (1..2).map { idx ->
+                nowMs.addAndGet(500L)
+                val uuid = "eeeeeeee-2222-0000-0000-${"%012d".format(idx)}"
+                val env = HawkNetCrypto.sealEnvelope(
+                    keyBytes = zeroKey,
+                    uuid = uuid,
+                    channelId = zeroChannelId,
+                    createdAtMs = nowMs.get(),
+                    plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, "99887766", """{"zero":$idx,"pad":"${"z".repeat(1400)}"}"""),
+                )
+                storeZeroRelay.insertIgnore(env.toStored(receivedAtMs = nowMs.get(), hopCountOverride = 1, isRelayBuffer = true))
+                uuid
+            }
+
+            bus.setLink(tZeroRelay.address, tReceiver.address, rssi = -50)
+            engineZeroRelay.start()
+            // Receiver can fit at most 1 of the 2 zero-gradient records alongside the 2 high-gradient records
+            awaitUntil { storeReceiver.getRelayBufferEnvelopes().any { it.channelIdHex == zeroChannelHex } }
+            delay(100L)
+
+            val relayAfterZero = storeReceiver.getRelayBufferEnvelopes().map { it.uuid }.toSet()
+            assertTrue("High-gradient record 1 must survive zero-gradient arrival", high1.uuid in relayAfterZero)
+            assertTrue("High-gradient record 2 must survive zero-gradient arrival", high2.uuid in relayAfterZero)
+            assertEquals("Only 1 zero-gradient record fits without evicting high-gradient", 1, relayAfterZero.count { it in zeroUuids })
+
+            // 3. HighSub publishes a 3rd high-gradient record -> must evict the zero-gradient record first!
+            nowMs.addAndGet(500L)
+            val high3 = chHigh.publish(
+                RecordTypes.MATCH_REPORT,
+                """{"high":3,"pad":"${"h".repeat(1400)}"}""",
+                uuid = "eeeeeeee-1111-0000-0000-000000000003",
+            )
+            awaitUntil { storeReceiver.getRelayBufferEnvelopes().any { it.uuid == high3.uuid } }
+
+            val relayFinal = storeReceiver.getRelayBufferEnvelopes()
+            val relayFinalUuids = relayFinal.map { it.uuid }.toSet()
+            assertEquals(
+                "All 3 high-gradient records must be retained and zero-gradient record evicted",
+                setOf(high1.uuid, high2.uuid, high3.uuid),
+                relayFinalUuids,
+            )
+            // Subscribed record is never evicted
+            assertEquals(listOf(subRec.uuid), chSubR.observeRecords().first().map { it.uuid })
+        } finally {
+            engineHighSub.stop()
+            engineZeroRelay.stop()
+            engineReceiver.stop()
+        }
+    }
+
+    @Test
+    fun zeroGradientServerDoesNotEchoClientGradientOrAdmitHopThreeRecord() = runBlocking {
+        val nowMs = AtomicLong(4_000_000L)
+        val bus = SimulatedMeshBus()
+
+        val idSub = PeerIdentity.fromHex("00000001")
+        val idHolder = PeerIdentity.fromHex("00000002")
+        // Pick a DeadEnd Peer ID such that Holder initiates (Holder = Client, DeadEnd = Server)
+        val deadEndHex = (3..255)
+            .map { "%08x".format(it) }
+            .first { HawkNetProtocol.shouldInitiate(idHolder.peerIdHex, it) }
+        val probeHex = (3..255)
+            .map { "%08x".format(it) }
+            .first { it != deadEndHex && HawkNetProtocol.shouldInitiate(idHolder.peerIdHex, it) }
+        val idDeadEnd = PeerIdentity.fromHex(deadEndHex)
+        val idProbe = PeerIdentity.fromHex(probeHex)
+
+        val tSub = bus.registerPeer(idSub.peerIdHex, address = "SIM:SUB")
+        val tHolder = bus.registerPeer(idHolder.peerIdHex, address = "SIM:HLD")
+        val tDeadEnd = bus.registerPeer(idDeadEnd.peerIdHex, address = "SIM:DED")
+        val tProbe = bus.registerPeer(idProbe.peerIdHex, address = "SIM:PRB")
+
+        val storeHolder = InMemoryMeshLocalStore()
+        val storeDeadEnd = InMemoryMeshLocalStore()
+        val storeProbe = InMemoryMeshLocalStore()
+
+        val engineSub = MeshEngine(idSub, InMemoryMeshLocalStore(), tSub, config = fastTestConfig(), clock = nowMs::get)
+        val engineHolder = MeshEngine(idHolder, storeHolder, tHolder, config = fastTestConfig(), clock = nowMs::get)
+        val engineDeadEnd = MeshEngine(idDeadEnd, storeDeadEnd, tDeadEnd, config = fastTestConfig(), clock = nowMs::get)
+        val engineProbe = MeshEngine(idProbe, storeProbe, tProbe, config = fastTestConfig(), clock = nowMs::get)
+
+        try {
+            val chSub = engineSub.joinChannel("team-2713-echo-test", name = "2713")
+            val chKey = HawkNetCrypto.deriveKeyFromPassphrase("team-2713-echo-test")
+            val chIdBytes = HawkNetCrypto.deriveChannelId(chKey)
+            val chIdHex = HawkNetProtocol.toHex(chIdBytes)
+
+            // 1. Holder meets Sub -> builds direct encounterScore = 191 (minHops = 1)
+            val subRec = chSub.publish(
+                RecordTypes.HEARTBEAT,
+                """{"from":"sub"}""",
+                uuid = "ffffffff-0000-0000-0000-000000000001",
+            )
+            bus.setLink(tSub.address, tHolder.address, rssi = -50)
+            engineSub.start()
+            engineHolder.start()
+            awaitUntil { storeHolder.getRelayBufferEnvelopes().any { it.uuid == subRec.uuid } }
+
+            // Disconnect Holder from Sub and replace Holder's buffer with a hopCount=3 record for the same Channel
+            bus.removeLink(tSub.address, tHolder.address)
+            storeHolder.deleteByUuids(listOf(subRec.uuid))
+            val hop3Uuid = "ffffffff-0000-0000-0000-000000000003"
+            val hop3Env = HawkNetCrypto.sealEnvelope(
+                keyBytes = chKey,
+                uuid = hop3Uuid,
+                channelId = chIdBytes,
+                createdAtMs = nowMs.get(),
+                plaintext = RecordPlaintext(RecordTypes.MATCH_REPORT, "cafebabe", """{"hop":3}"""),
+            )
+            storeHolder.insertIgnore(hop3Env.toStored(receivedAtMs = nowMs.get(), hopCountOverride = 3, isRelayBuffer = true))
+            engineHolder.onLocalRecordsChanged()
+            delay(50L)
+
+            // 2. Holder (Client, encounterScore=191) meets DeadEnd (Server, encounterScore=0)
+            bus.resetTelemetry()
+            val holderInitiationsBefore = tHolder.initiatedSessions
+            bus.setLink(tHolder.address, tDeadEnd.address, rssi = -50)
+            engineDeadEnd.start()
+
+            awaitUntil {
+                tHolder.initiatedSessions > holderInitiationsBefore &&
+                    (bus.frameCountsByType[HawkNetProtocol.FRAME_SYNC_DONE] ?: 0) >= 2
+            }
+            delay(100L)
+
+            // (a) DeadEnd's Round-1 Manifest must NOT echo Holder's gradient back
+            val sessionManifests = bus.decodedMessages.filterIsInstance<HawkNetMessage.Manifest>()
+            assertTrue("Expected at least 2 Manifests (Client + Server)", sessionManifests.size >= 2)
+            val clientManifestCh = sessionManifests[0].channels.single { it.channelIdHex == chIdHex }
+            assertEquals("Holder should advertise its direct encounterScore=191", 191, clientManifestCh.encounterScore)
+            val serverEchoScore = sessionManifests[1].channels
+                .firstOrNull { it.channelIdHex == chIdHex }
+                ?.encounterScore ?: 0
+            assertEquals("Zero-gradient Server must NOT echo Client's gradient in Round-1 Manifest", 0, serverEchoScore)
+
+            // (b) DeadEnd Server must NOT receive the hopCount=3 Record
+            assertTrue(
+                "Zero-gradient Server must NOT receive hopCount=3 Record from Client",
+                storeDeadEnd.getRelayBufferEnvelopes().none { it.uuid == hop3Uuid },
+            )
+
+            // (c) Holder's encounterScore must NOT self-amplify after syncing with DeadEnd
+            bus.removeLink(tHolder.address, tDeadEnd.address)
+            bus.resetTelemetry()
+            val holderInitiationsBeforeProbe = tHolder.initiatedSessions
+            bus.setLink(tHolder.address, tProbe.address, rssi = -50)
+            engineProbe.start()
+
+            awaitUntil {
+                tHolder.initiatedSessions > holderInitiationsBeforeProbe &&
+                    (bus.frameCountsByType[HawkNetProtocol.FRAME_SYNC_DONE] ?: 0) >= 2
+            }
+            val probeManifests = bus.decodedMessages.filterIsInstance<HawkNetMessage.Manifest>()
+            val holderScoreAfterDeadEnd = probeManifests.first().channels
+                .single { it.channelIdHex == chIdHex }
+                .encounterScore
+            assertEquals(
+                "Client encounterScore must NOT self-amplify after syncing with a zero-gradient Server",
+                191,
+                holderScoreAfterDeadEnd,
+            )
+        } finally {
+            engineSub.stop()
+            engineHolder.stop()
+            engineDeadEnd.stop()
+            engineProbe.stop()
         }
     }
 

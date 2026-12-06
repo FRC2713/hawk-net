@@ -7,6 +7,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import org.frc2713.hawknet.ble.AndroidBleTransport
+import org.frc2713.hawknet.ble.AndroidDevicePowerMonitor
 import org.frc2713.hawknet.data.HawkNetDatabase
 import org.frc2713.hawknet.data.PeerIdentityStore
 import org.frc2713.hawknet.data.RoomMeshLocalStore
@@ -134,12 +135,21 @@ class HawkNetClient private constructor(
                 context = appContext,
                 serviceUuid = config.serviceUuid,
             )
+            val powerMonitor = AndroidDevicePowerMonitor(
+                context = appContext,
+                isServiceRunning = HawkNetService.isRunning,
+            )
             val engine = MeshEngine(
                 identity = identityStore.toPeerIdentity(),
                 store = localStore,
                 transport = transport,
-                config = MeshEngineConfig(relayBuffer = config.relayBuffer),
+                config = MeshEngineConfig(
+                    relayBuffer = config.relayBuffer,
+                    powerMode = config.powerMode,
+                    relayRole = config.relayRole,
+                ),
                 onLog = { line -> Log.i(TAG, line) },
+                powerStateProvider = powerMonitor,
             )
             return HawkNetClient(identityStore, engine)
         }

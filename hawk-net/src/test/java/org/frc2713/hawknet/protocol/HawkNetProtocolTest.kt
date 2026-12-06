@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.protocol
 
+import org.frc2713.hawknet.RelayWillingness
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,6 +8,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Random
 import java.util.UUID
 
 class HawkNetProtocolTest {
@@ -52,10 +54,137 @@ class HawkNetProtocolTest {
     }
 
     @Test
-    fun deterministicTieBreaking() {
-        assertTrue(HawkNetProtocol.shouldInitiate("f0000001", "0fffffff"))
-        assertFalse(HawkNetProtocol.shouldInitiate("0fffffff", "f0000001"))
+    fun serviceDataRoundTripsAllRelayWillingnessLevelsWithoutTouchingVersionOrReservedBits() {
+        val peerId = byteArrayOf(0x11, 0x22, 0x33, 0x44)
+        val digest = HawkNetProtocol.computeStateDigest(listOf("uuid-willingness"))
+
+        val expectedWireValues = listOf(
+            RelayWillingness.MINIMAL to 0,
+            RelayWillingness.NORMAL to 1,
+            RelayWillingness.PREFERRED to 2,
+            RelayWillingness.BACKBONE to 3,
+        )
+
+        for ((willingness, wireValue) in expectedWireValues) {
+            assertEquals(wireValue, willingness.wireValue)
+
+            // Default reserved bits (2..3 = 0)
+            val encodedDefault = HawkNetProtocol.encodeServiceData(
+                peerIdBytes = peerId,
+                stateDigest = digest,
+                flags = HawkNetProtocol.encodeScanFlags(willingness),
+            )
+            assertEquals(12, encodedDefault.size)
+            assertEquals(((1 shl 4) or wireValue).toByte(), encodedDefault[0])
+
+            val decodedDefault = HawkNetProtocol.decodeServiceData(encodedDefault)!!
+            assertEquals(HawkNetProtocol.PROTOCOL_VERSION, decodedDefault.protocolVersion)
+            assertEquals(wireValue, decodedDefault.flags)
+            assertEquals(willingness, decodedDefault.relayWillingness)
+
+            // Non-zero reserved bits (bits 2..3 = 0b1100 = 0x0C) are preserved and do not affect willingness decoding
+            val flagsWithReserved = HawkNetProtocol.encodeScanFlags(willingness, reservedFlags = 0x0C)
+            val encodedReserved = HawkNetProtocol.encodeServiceData(
+                peerIdBytes = peerId,
+                stateDigest = digest,
+                flags = flagsWithReserved,
+            )
+            assertEquals(((1 shl 4) or 0x0C or wireValue).toByte(), encodedReserved[0])
+
+            val decodedReserved = HawkNetProtocol.decodeServiceData(encodedReserved)!!
+            assertEquals(HawkNetProtocol.PROTOCOL_VERSION, decodedReserved.protocolVersion)
+            assertEquals(0x0C or wireValue, decodedReserved.flags)
+            assertEquals(willingness, decodedReserved.relayWillingness)
+        }
+    }
+
+    @Test
+    fun pairwiseHashTieBreakingMatchesKnownSha256TestVectors() {
+        // SHA-256(00000001 || 00000002)[0] = 0x0f -> bit 0 is 1 -> higher Peer ID (00000002) initiates
+        assertTrue(HawkNetProtocol.shouldInitiate("00000002", "00000001"))
+        assertFalse(HawkNetProtocol.shouldInitiate("00000001", "00000002"))
+
+        // SHA-256(0fffffff || f0000001)[0] = 0xa4 -> bit 0 is 0 -> lower Peer ID (0fffffff) initiates
+        assertTrue(HawkNetProtocol.shouldInitiate("0fffffff", "f0000001"))
+        assertFalse(HawkNetProtocol.shouldInitiate("f0000001", "0fffffff"))
+
+        // Anti-reflexive: identical Peer IDs never initiate
         assertFalse(HawkNetProtocol.shouldInitiate("12345678", "12345678"))
+        assertFalse(HawkNetProtocol.shouldInitiate("a1b2c3d4", "A1B2C3D4"))
+    }
+
+    @Test
+    fun pairwiseHashTieBreakingIsSymmetricAndAntiReflexiveAcrossManyPeerIds() {
+        val rng = Random(2713L)
+        val peerIds = LinkedHashSet<String>(256)
+        while (peerIds.size < 256) {
+            val bytes = ByteArray(HawkNetProtocol.PEER_ID_BYTES)
+            rng.nextBytes(bytes)
+            peerIds.add(HawkNetProtocol.toHex(bytes))
+        }
+        val list = peerIds.toList()
+
+        for (i in list.indices) {
+            assertFalse("Peer must never initiate with itself", HawkNetProtocol.shouldInitiate(list[i], list[i]))
+            for (j in i + 1 until list.size) {
+                val aToB = HawkNetProtocol.shouldInitiate(list[i], list[j])
+                val bToA = HawkNetProtocol.shouldInitiate(list[j], list[i])
+                assertTrue(
+                    "Exactly one Peer must initiate on edge (${list[i]}, ${list[j]})",
+                    aToB xor bToA,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun pairwiseHashTieBreakingDistributesOutDegreeAcrossClique() {
+        val rng = Random(27132026L)
+        val cliqueSize = 64
+        val peerIds = LinkedHashSet<String>(cliqueSize)
+        while (peerIds.size < cliqueSize) {
+            val bytes = ByteArray(HawkNetProtocol.PEER_ID_BYTES)
+            rng.nextBytes(bytes)
+            peerIds.add(HawkNetProtocol.toHex(bytes))
+        }
+        val peers = peerIds.toList().sorted()
+        val outDegrees = IntArray(cliqueSize)
+        var higherInitiatesCount = 0
+        var totalEdges = 0
+
+        for (i in peers.indices) {
+            for (j in i + 1 until peers.size) {
+                totalEdges++
+                if (HawkNetProtocol.shouldInitiate(peers[i], peers[j])) {
+                    outDegrees[i]++
+                } else {
+                    outDegrees[j]++
+                    higherInitiatesCount++
+                }
+            }
+        }
+
+        val maxPossible = cliqueSize - 1
+        for (i in peers.indices) {
+            assertTrue(
+                "Peer ${peers[i]} out-degree ${outDegrees[i]} should be > 0",
+                outDegrees[i] > 0,
+            )
+            assertTrue(
+                "Peer ${peers[i]} out-degree ${outDegrees[i]} should be < $maxPossible",
+                outDegrees[i] < maxPossible,
+            )
+            // Expected mean is 31.5, stddev ~3.97; every Peer in a 64-Peer clique should be well balanced.
+            assertTrue(
+                "Peer ${peers[i]} out-degree ${outDegrees[i]} outside balanced range [15, 48]",
+                outDegrees[i] in 15..48,
+            )
+        }
+        val higherFraction = higherInitiatesCount.toDouble() / totalEdges
+        assertTrue(
+            "Higher-ID initiation fraction $higherFraction should be near 0.5",
+            higherFraction in 0.45..0.55,
+        )
     }
 
     @Test
@@ -114,22 +243,34 @@ class HawkNetProtocolTest {
 
     @Test
     fun manifestAndWantRoundTrip() {
-        val chSubscribed = ChannelManifest(
+        val chSubscribed = ChannelManifest.fromUuids(
             channelIdHex = "0102030405060708",
             isSubscribed = true,
             uuids = (1..10).map { UUID.randomUUID().toString() },
         )
-        val chSubscribedEmpty = ChannelManifest(
+        val chSubscribedEmpty = ChannelManifest.fromUuids(
             channelIdHex = "aabbccddeeff0011",
             isSubscribed = true,
             uuids = emptyList(),
         )
-        val chRelaying = ChannelManifest(
+        val chRelaying = ChannelManifest.fromUuids(
             channelIdHex = "fedcba9876543210",
             isSubscribed = false,
             uuids = (1..5).map { UUID.randomUUID().toString() },
         )
-        val manifest = HawkNetMessage.Manifest(listOf(chSubscribed, chSubscribedEmpty, chRelaying))
+        val chBucketed = ChannelManifest.fromUuids(
+            channelIdHex = "1122334455667788",
+            isSubscribed = true,
+            uuids = (1..40).map { "aaaaaaaa-0000-0000-0000-${"%012d".format(it)}" },
+        )
+        assertFalse(chSubscribed.isBucketed)
+        assertFalse(chSubscribedEmpty.isBucketed)
+        assertFalse(chRelaying.isBucketed)
+        assertTrue(chBucketed.isBucketed)
+        assertEquals(HawkNetProtocol.MANIFEST_BUCKET_COUNT, chBucketed.bucketHashes.size)
+        assertTrue(chBucketed.uuids.isEmpty())
+
+        val manifest = HawkNetMessage.Manifest(listOf(chSubscribed, chSubscribedEmpty, chRelaying, chBucketed))
 
         for (mtu in listOf(23, 247)) {
             val frames = FrameCodec.encode(manifest, transferId = 1, mtu = mtu)
@@ -149,5 +290,180 @@ class HawkNetProtocolTest {
         val doneFrames = FrameCodec.encode(HawkNetMessage.SyncDone, transferId = 3, mtu = 247)
         assertEquals(1, doneFrames.size)
         assertEquals(HawkNetMessage.SyncDone, FrameReassembler().onFrame(doneFrames[0]))
+    }
+
+    @Test
+    fun bucketedManifestBinaryLayoutAndBoundaryAt32Records() {
+        val uuids32 = (1..32).map { "bbbbbbbb-0000-0000-0000-${"%012d".format(it)}" }
+        val inlineAt32 = ChannelManifest.fromUuids("0102030405060708", isSubscribed = true, uuids = uuids32)
+        assertFalse("32 records must remain inline", inlineAt32.isBucketed)
+        assertEquals(32, inlineAt32.uuids.size)
+
+        val uuids33 = uuids32 + "bbbbbbbb-0000-0000-0000-000000000033"
+        val bucketedAt33 = ChannelManifest.fromUuids("0102030405060708", isSubscribed = true, uuids = uuids33)
+        assertTrue("33 records must switch to bucketed mode", bucketedAt33.isBucketed)
+        assertTrue(bucketedAt33.uuids.isEmpty())
+
+        // Exact raw wire size for 1 bucketed channel:
+        // 2B count + 8B channelId + 1B flags + 1B minHops + 1B encounterScore + 8B digest + 64B buckets = 85 bytes
+        val rawBucketed = ManifestCodec.encode(listOf(bucketedAt33))
+        assertEquals(2 + 8 + 1 + 2 + 8 + 64, rawBucketed.size)
+        // flags byte at offset 2 + 8 = 10: bit 0 (isSubscribed=1) | bit 1 (isBucketed=1) = 0x03
+        assertEquals(0x03.toByte(), rawBucketed[10])
+        // Subscribed channel gradient at offsets 11..12: minHopsToSubscriber=0, encounterScore=255
+        assertEquals(0x00.toByte(), rawBucketed[11])
+        assertEquals(0xFF.toByte(), rawBucketed[12])
+        assertEquals(listOf(bucketedAt33), ManifestCodec.decode(rawBucketed))
+
+        // Foreign bucketed channel has flags = 0x02 (isSubscribed=0, isBucketed=1), unknown gradient (255, 0)
+        val foreignBucketed = ChannelManifest.fromUuids("fedcba9876543210", isSubscribed = false, uuids = uuids33)
+        val rawForeign = ManifestCodec.encode(listOf(foreignBucketed))
+        assertEquals(0x02.toByte(), rawForeign[10])
+        assertEquals(0xFF.toByte(), rawForeign[11])
+        assertEquals(0x00.toByte(), rawForeign[12])
+        assertEquals(listOf(foreignBucketed), ManifestCodec.decode(rawForeign))
+    }
+
+    @Test
+    fun manifestBinaryCodecRoundTripsMinHopsAndEncounterScore() {
+        val subscribed = ChannelManifest.fromUuids(
+            channelIdHex = "0102030405060708",
+            isSubscribed = true,
+            uuids = listOf("11111111-0000-0000-0000-000000000001"),
+        )
+        val directEncounter = ChannelManifest.fromUuids(
+            channelIdHex = "1122334455667788",
+            isSubscribed = false,
+            uuids = emptyList(),
+            minHopsToSubscriber = 1,
+            encounterScore = 191,
+        )
+        val transitiveBucketed = ChannelManifest.fromUuids(
+            channelIdHex = "8877665544332211",
+            isSubscribed = false,
+            uuids = (1..35).map { "aaaaaaaa-0000-0000-0000-${"%012d".format(it)}" },
+            minHopsToSubscriber = 3,
+            encounterScore = 72,
+        )
+        val unknownGradient = ChannelManifest.fromUuids(
+            channelIdHex = "fedcba9876543210",
+            isSubscribed = false,
+            uuids = listOf("22222222-0000-0000-0000-000000000002"),
+            minHopsToSubscriber = HawkNetProtocol.UNKNOWN_HOPS,
+            encounterScore = 0,
+        )
+
+        val entries = listOf(subscribed, directEncounter, transitiveBucketed, unknownGradient)
+        val raw = ManifestCodec.encode(entries)
+        val decodedRaw = ManifestCodec.decode(raw)
+        assertEquals(entries, decodedRaw)
+        assertEquals(0, decodedRaw[0].minHopsToSubscriber)
+        assertEquals(255, decodedRaw[0].encounterScore)
+        assertEquals(1, decodedRaw[1].minHopsToSubscriber)
+        assertEquals(191, decodedRaw[1].encounterScore)
+        assertEquals(3, decodedRaw[2].minHopsToSubscriber)
+        assertEquals(72, decodedRaw[2].encounterScore)
+        assertEquals(255, decodedRaw[3].minHopsToSubscriber)
+        assertEquals(0, decodedRaw[3].encounterScore)
+
+        // Frame-level round-trip over MTU 23 and MTU 247
+        val msg = HawkNetMessage.Manifest(entries)
+        for (mtu in listOf(23, 247)) {
+            val frames = FrameCodec.encode(msg, transferId = 42, mtu = mtu)
+            val reassembler = FrameReassembler()
+            var decoded: HawkNetMessage? = null
+            for (f in frames) decoded = reassembler.onFrame(f)
+            assertEquals(msg, decoded)
+        }
+    }
+
+    @Test
+    fun bucketReqAndBucketUuidsFrameRoundTrip() {
+        val reqMsg = HawkNetMessage.BucketReq(
+            listOf(
+                ChannelBucketRequest(channelIdHex = "0102030405060708", bucketBitmask = 0x0005),
+                ChannelBucketRequest(channelIdHex = "fedcba9876543210", bucketBitmask = HawkNetProtocol.ALL_BUCKETS_MASK),
+            ),
+        )
+        // Raw wire size: 2B channelCount + 2 * (8B channelId + 2B uint16 mask) = 22 bytes
+        val rawReq = BucketCodec.encodeRequest(reqMsg.requests)
+        assertEquals(2 + 2 * (8 + 2), rawReq.size)
+        assertEquals(reqMsg.requests, BucketCodec.decodeRequest(rawReq))
+
+        for (mtu in listOf(23, 247)) {
+            val frames = FrameCodec.encode(reqMsg, transferId = 10, mtu = mtu)
+            assertEquals(HawkNetProtocol.FRAME_BUCKET_REQ, frames[0][1])
+            val reassembler = FrameReassembler()
+            var decoded: HawkNetMessage? = null
+            for (f in frames) decoded = reassembler.onFrame(f)
+            assertEquals(reqMsg, decoded)
+        }
+
+        val uuidsMsg = HawkNetMessage.BucketUuids(
+            listOf(
+                ChannelBucketUuids(
+                    channelIdHex = "0102030405060708",
+                    uuids = (1..12).map { "cccccccc-0000-0000-0000-${"%012d".format(it)}" },
+                ),
+                ChannelBucketUuids(
+                    channelIdHex = "fedcba9876543210",
+                    uuids = emptyList(),
+                ),
+            ),
+        )
+        val rawUuids = BucketCodec.encodeUuids(uuidsMsg.channels)
+        assertEquals(uuidsMsg.channels, BucketCodec.decodeUuids(rawUuids))
+
+        for (mtu in listOf(23, 247)) {
+            val frames = FrameCodec.encode(uuidsMsg, transferId = 11, mtu = mtu)
+            assertEquals(HawkNetProtocol.FRAME_BUCKET_UUIDS, frames[0][1])
+            val reassembler = FrameReassembler()
+            var decoded: HawkNetMessage? = null
+            for (f in frames) decoded = reassembler.onFrame(f)
+            assertEquals(uuidsMsg, decoded)
+        }
+    }
+
+    @Test
+    fun channelDigestAndBucketHashesAreDeterministicAndClockIndependent() {
+        // Empty channel digest is first 8 bytes of SHA-256("") = e3b0c44298fc1c14
+        val emptyChannelDigest = HawkNetProtocol.toHex(HawkNetProtocol.computeChannelDigest(emptyList()))
+        assertEquals("e3b0c44298fc1c14", emptyChannelDigest)
+
+        // Empty bucket hash is first 4 bytes of SHA-256("") = 0xe3b0c442
+        val emptyBuckets = HawkNetProtocol.computeBucketHashes(emptyList())
+        assertEquals(HawkNetProtocol.MANIFEST_BUCKET_COUNT, emptyBuckets.size)
+        val expectedEmptyBucketHash = 0xe3b0c442.toInt()
+        for (h in emptyBuckets) {
+            assertEquals(expectedEmptyBucketHash, h)
+        }
+
+        // Order-independence: channelDigest and bucketHashes depend only on the UUID set
+        val uuids = listOf(
+            "00000000-0000-0000-0000-000000000003",
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+        )
+        assertArrayEquals(
+            HawkNetProtocol.computeChannelDigest(uuids),
+            HawkNetProtocol.computeChannelDigest(uuids.reversed()),
+        )
+        assertEquals(
+            HawkNetProtocol.computeBucketHashes(uuids),
+            HawkNetProtocol.computeBucketHashes(uuids.reversed()),
+        )
+
+        // Every UUID maps to a bucket in 0..15 and changes only its own bucket hash
+        val singleUuid = "11111111-2222-3333-4444-555555555555"
+        val bucketIdx = HawkNetProtocol.bucketForUuid(singleUuid)
+        assertTrue("Bucket index $bucketIdx must be in 0..15", bucketIdx in 0..15)
+        val singleBuckets = HawkNetProtocol.computeBucketHashes(listOf(singleUuid))
+        for (i in 0 until HawkNetProtocol.MANIFEST_BUCKET_COUNT) {
+            if (i == bucketIdx) {
+                assertNotEquals(expectedEmptyBucketHash, singleBuckets[i])
+            } else {
+                assertEquals(expectedEmptyBucketHash, singleBuckets[i])
+            }
+        }
     }
 }
