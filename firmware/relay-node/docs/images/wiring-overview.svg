@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 560" width="1040" height="560" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
   <rect width="1040" height="560" fill="#FFFFFF"/>
   <text x="30" y="40" font-size="22" font-weight="700" font-style="italic">RELAY PEER WIRING</text>
-  <text x="30" y="62" fill="#555">Match pad names to the silkscreen on your parts. Layout is schematic, not physical.</text>
+  <text x="30" y="62" fill="#555">Match pad names to the silkscreen on your parts. Layout is schematic, not physical. Charger labels follow the Adafruit bq24074 board.</text>
 
   <!-- 18650 cell -->
   <rect x="40" y="180" width="180" height="90" rx="12" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
   <rect x="220" y="208" width="10" height="34" rx="2" fill="#A3A19E" stroke="#333"/>
   <text x="130" y="222" text-anchor="middle" font-weight="700" font-size="16">18650 cell</text>
-  <text x="130" y="242" text-anchor="middle">in holder</text>
+  <text x="130" y="242" text-anchor="middle">protected, in holder</text>
   <text x="246" y="192" font-weight="700" fill="#BA0C2F">+ red lead</text>
   <text x="165" y="312" text-anchor="middle" font-weight="700">− black lead</text>
 
@@ -15,17 +15,19 @@
   <rect x="330" y="150" width="190" height="150" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
   <rect x="400" y="138" width="50" height="16" rx="4" fill="#A3A19E" stroke="#333"/>
   <text x="425" y="128" text-anchor="middle" font-weight="700">USB-C  CHARGE</text>
-  <text x="425" y="222" text-anchor="middle" font-weight="700" font-size="16">TP4056 charger</text>
-  <text x="425" y="242" text-anchor="middle">with protection</text>
+  <text x="425" y="232" text-anchor="middle" font-weight="700" font-size="16">bq24074</text>
+  <text x="425" y="250" text-anchor="middle" font-size="12">power-path charger</text>
   <rect x="326" y="194" width="12" height="12" fill="#BA0C2F"/>
   <rect x="326" y="244" width="12" height="12" fill="#333"/>
   <rect x="512" y="194" width="12" height="12" fill="#BA0C2F"/>
   <rect x="512" y="244" width="12" height="12" fill="#333"/>
-  <text x="344" y="205" font-weight="700">B+</text>
-  <text x="344" y="255" font-weight="700">B−</text>
-  <text x="506" y="205" text-anchor="end" font-weight="700">OUT+</text>
-  <text x="506" y="255" text-anchor="end" font-weight="700">OUT−</text>
+  <text x="344" y="205" font-weight="700">LIPO</text>
+  <text x="344" y="255" font-weight="700">GND</text>
+  <text x="506" y="205" text-anchor="end" font-weight="700">OUT</text>
+  <text x="506" y="255" text-anchor="end" font-weight="700">GND</text>
 
+  <text x="425" y="325" text-anchor="middle" font-size="12" fill="#555">OUT runs from USB when plugged in (≤ 4.4 V),</text>
+  <text x="425" y="341" text-anchor="middle" font-size="12" fill="#555">from the cell when not</text>
   <!-- cell to charger -->
   <line x1="230" y1="200" x2="326" y2="200" stroke="#BA0C2F" stroke-width="4"/>
   <polyline points="40,250 30,250 30,290 300,290 300,250 326,250" fill="none" stroke="#000" stroke-width="4"/>

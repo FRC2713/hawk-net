@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
+  <rect width="960" height="470" fill="#FFFFFF"/>
+  <text x="30" y="40" font-size="22" font-weight="700" font-style="italic">POWER-PATH CHARGER: WHAT GOES WHERE</text>
+  <text x="30" y="62" fill="#555">Labels from the Adafruit bq24074 charger (#4755). Schematic only: pad positions on your board will differ, so go by the silkscreen.</text>
+
+  <!-- board -->
+  <rect x="200" y="100" width="340" height="250" rx="10" fill="#1F4E79" stroke="#333" stroke-width="2"/>
+  <rect x="170" y="190" width="44" height="60" rx="6" fill="#A3A19E" stroke="#333" stroke-width="2"/>
+  <text x="150" y="215" text-anchor="end" font-weight="700">USB-C in</text>
+  <text x="150" y="233" text-anchor="end" font-size="12" fill="#555">CHARGE port</text>
+  <rect x="300" y="190" width="70" height="60" fill="#222"/><text x="335" y="224" text-anchor="middle" fill="#FFF" font-size="11">bq24074</text>
+  <circle cx="250" cy="130" r="6" fill="#3DBE5C"/><text x="262" y="134" fill="#FFF" font-size="11">PGOOD</text>
+  <circle cx="250" cy="320" r="6" fill="#F28C28"/><text x="262" y="324" fill="#FFF" font-size="11">CHG</text>
+
+  <!-- used pads -->
+  <g font-weight="700" font-size="13" fill="#FFF" text-anchor="end">
+    <rect x="498" y="120" width="28" height="24" rx="3" fill="#C8A951" stroke="#333"/><text x="490" y="137">OUT</text>
+    <rect x="498" y="160" width="28" height="24" rx="3" fill="#C8A951" stroke="#333"/><text x="490" y="177">GND</text>
+    <rect x="498" y="250" width="28" height="24" rx="3" fill="#C8A951" stroke="#333"/><text x="490" y="267">LIPO</text>
+    <rect x="498" y="290" width="28" height="24" rx="3" fill="#C8A951" stroke="#333"/><text x="490" y="307">GND</text>
+  </g>
+  <!-- unused pads -->
+  <g font-size="11" fill="#CFE3F3">
+    <text x="300" y="282">VBUS · CE · ISET</text>
+    <text x="300" y="298">THERM · EN1 · EN2</text>
+    <text x="300" y="314">leave alone</text>
+  </g>
+
+  <!-- wires -->
+  <line x1="526" y1="132" x2="620" y2="132" stroke="#BA0C2F" stroke-width="4"/>
+  <line x1="526" y1="172" x2="620" y2="172" stroke="#000" stroke-width="4"/>
+  <line x1="526" y1="262" x2="620" y2="262" stroke="#BA0C2F" stroke-width="4"/>
+  <line x1="526" y1="302" x2="620" y2="302" stroke="#000" stroke-width="4"/>
+  <g>
+    <text x="632" y="137"><tspan font-weight="700">OUT</tspan> → toggle switch center lug</text>
+    <text x="632" y="177"><tspan font-weight="700">GND</tspan> → XIAO BAT− pad</text>
+    <text x="632" y="267"><tspan font-weight="700">LIPO</tspan> → cell holder red lead (+)</text>
+    <text x="632" y="307"><tspan font-weight="700">GND</tspan> → cell holder black lead (−)</text>
+  </g>
+  <text x="632" y="200" font-size="12" fill="#555">load side: OUT is the JST "Load Out" net</text>
+  <text x="632" y="330" font-size="12" fill="#555">battery side: LIPO is the JST "Lipo Batt" net</text>
+
+  <!-- notes -->
+  <rect x="30" y="372" width="900" height="80" fill="#F2F2F2"/>
+  <rect x="30" y="372" width="4" height="80" fill="#BA0C2F"/>
+  <text x="46" y="394"><tspan font-weight="700">LEDs:</tspan> PGOOD = USB power present. CHG = charging; it goes out when the cell is full.</text>
+  <text x="46" y="414"><tspan font-weight="700">Defaults are right:</tspan> 1 A charge, no jumpers to change. Don't cut the 1.0A or THERM jumpers.</text>
+  <text x="46" y="434"><tspan font-weight="700">Use a protected cell.</tspan> This charger has no low-voltage cutoff; the cell's built-in protection stops over-discharge.</text>
+</svg>

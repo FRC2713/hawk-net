@@ -24,7 +24,7 @@
   <polyline points="397,284 397,330 640,330" fill="none" stroke="#BA0C2F" stroke-width="4"/>
   <rect x="352" y="270" width="16" height="30" rx="3" fill="none" stroke="#333" stroke-dasharray="3 2"/>
   <rect x="389" y="270" width="16" height="30" rx="3" fill="none" stroke="#333" stroke-dasharray="3 2"/>
-  <text x="120" y="320" font-weight="700">from TP4056 OUT+</text>
+  <text x="120" y="320" font-weight="700">from charger OUT</text>
   <text x="640" y="320" text-anchor="end" font-weight="700">to XIAO BAT+</text>
 
   <text x="323" y="300" text-anchor="end" font-size="12">empty</text>

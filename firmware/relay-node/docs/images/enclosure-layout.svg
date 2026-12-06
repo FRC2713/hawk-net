@@ -1,71 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
-  <rect width="1000" height="560" fill="#FFFFFF"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
+  <rect width="1000" height="600" fill="#FFFFFF"/>
   <text x="30" y="40" font-size="22" font-weight="700" font-style="italic">INSIDE LAYOUT (TOP VIEW, LID OFF)</text>
-  <text x="30" y="62" fill="#555">Drawn to scale for a 100 x 50 mm interior (6 px per mm). Wires not shown.</text>
+  <text x="30" y="62" fill="#555">To scale for a 100 x 55 mm interior, 6 px per mm. Charger drawn at 35 x 25 mm: measure yours. Wires not shown.</text>
 
-  <!-- dimension: width -->
   <line x1="160" y1="92" x2="760" y2="92" stroke="#333"/>
   <line x1="160" y1="86" x2="160" y2="98" stroke="#333"/><line x1="760" y1="86" x2="760" y2="98" stroke="#333"/>
   <text x="460" y="86" text-anchor="middle" font-size="12">100 mm inside</text>
-  <!-- dimension: depth -->
-  <line x1="138" y1="110" x2="138" y2="410" stroke="#333"/>
-  <line x1="132" y1="110" x2="144" y2="110" stroke="#333"/><line x1="132" y1="410" x2="144" y2="410" stroke="#333"/>
-  <text x="128" y="264" text-anchor="end" font-size="12">50 mm</text>
+  <line x1="138" y1="110" x2="138" y2="440" stroke="#333"/>
+  <line x1="132" y1="110" x2="144" y2="110" stroke="#333"/><line x1="132" y1="440" x2="144" y2="440" stroke="#333"/>
+  <text x="128" y="279" text-anchor="end" font-size="12">55 mm</text>
 
-  <!-- box walls -->
-  <rect x="148" y="98" width="624" height="324" rx="8" fill="#A3A19E"/>
-  <rect x="160" y="110" width="600" height="300" fill="#FFFFFF"/>
-  <text x="460" y="448" text-anchor="middle" font-weight="700">FRONT WALL</text>
-  
-  <!-- cell holder -->
-  <rect x="229" y="116" width="462" height="126" rx="10" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
-  <rect x="245" y="134" width="430" height="90" rx="44" fill="#DCDCDC" stroke="#888"/>
-  <text x="460" y="184" text-anchor="middle" font-weight="700">18650 cell holder</text>
+  <rect x="148" y="98" width="624" height="354" rx="8" fill="#A3A19E"/>
+  <rect x="160" y="110" width="600" height="330" fill="#FFFFFF"/>
+  <text x="460" y="478" text-anchor="middle" font-weight="700">FRONT WALL</text>
+
+  <!-- cell holder 80 x 21 -->
+  <rect x="220" y="116" width="480" height="126" rx="10" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <rect x="236" y="134" width="448" height="90" rx="44" fill="#DCDCDC" stroke="#888"/>
+  <text x="460" y="184" text-anchor="middle" font-weight="700">Protected 18650 in holder</text>
   <text x="460" y="202" text-anchor="middle" font-size="12">along the back wall</text>
 
-  <!-- TP4056 -->
-  <rect x="160" y="288" width="168" height="102" rx="4" fill="#1F4E79" stroke="#333" stroke-width="2"/>
-  <rect x="148" y="320" width="22" height="38" rx="4" fill="#A3A19E" stroke="#333"/>
-  <text x="250" y="336" text-anchor="middle" fill="#FFF" font-weight="700">TP4056</text>
-  <text x="250" y="354" text-anchor="middle" fill="#CFE3F3" font-size="12">USB-C → left wall</text>
-
-  <!-- XIAO -->
-  <rect x="634" y="288" width="126" height="105" rx="8" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
-  <rect x="750" y="322" width="22" height="38" rx="4" fill="#A3A19E" stroke="#333"/>
-  <circle cx="738" cy="318" r="4" fill="#F28C28"/>
-  <circle cx="652" cy="376" r="6" fill="#C8A951" stroke="#333"/>
-  <text x="694" y="336" text-anchor="middle" font-weight="700">XIAO</text>
-  <text x="694" y="354" text-anchor="middle" font-size="12">USB-C → right</text>
+  <!-- charger 35 x 25 -->
+  <rect x="160" y="284" width="210" height="150" rx="6" fill="#1F4E79" stroke="#333" stroke-width="2"/>
+  <rect x="148" y="338" width="22" height="42" rx="4" fill="#A3A19E" stroke="#333"/>
+  <text x="265" y="350" text-anchor="middle" fill="#FFF" font-weight="700">bq24074 charger</text>
+  <text x="265" y="368" text-anchor="middle" fill="#CFE3F3" font-size="12">USB-C → left wall</text>
+  <rect x="376" y="284" width="10" height="150" fill="#BA0C2F" opacity="0.85"/>
 
   <!-- switch -->
-  <rect x="421" y="278" width="78" height="132" rx="4" fill="#F2F2F2" stroke="#333" stroke-width="2" stroke-dasharray="5 3"/>
-  <text x="460" y="336" text-anchor="middle" font-weight="700" font-size="13">switch</text>
-  <text x="460" y="352" text-anchor="middle" font-size="11">body + lugs</text>
-  <circle cx="460" cy="416" r="20" fill="#DADADA" stroke="#333" stroke-width="2"/>
+  <rect x="421" y="308" width="78" height="132" rx="4" fill="#F2F2F2" stroke="#333" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="460" y="366" text-anchor="middle" font-weight="700" font-size="13">switch</text>
+  <text x="460" y="382" text-anchor="middle" font-size="11">body + lugs</text>
+  <circle cx="460" cy="446" r="20" fill="#DADADA" stroke="#333" stroke-width="2"/>
 
-  <!-- antenna bulkhead (lid) -->
-  <circle cx="570" cy="320" r="20" fill="none" stroke="#BA0C2F" stroke-width="2.5" stroke-dasharray="6 4"/>
-  <circle cx="570" cy="320" r="5" fill="#BA0C2F"/>
-  <!-- led window (lid) -->
-  <circle cx="738" cy="318" r="10" fill="none" stroke="#BA0C2F" stroke-width="2" stroke-dasharray="4 3"/>
-  <!-- pigtail -->
-  <path d="M652 376 C 620 400, 600 360, 570 340" fill="none" stroke="#A3A19E" stroke-width="3" stroke-dasharray="6 3"/>
+  <!-- XIAO -->
+  <rect x="634" y="315" width="126" height="107" rx="8" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <rect x="750" y="350" width="22" height="36" rx="4" fill="#A3A19E" stroke="#333"/>
+  <circle cx="738" cy="345" r="4" fill="#F28C28"/>
+  <circle cx="652" cy="404" r="6" fill="#C8A951" stroke="#333"/>
+  <text x="694" y="362" text-anchor="middle" font-weight="700">XIAO</text>
+  <text x="694" y="380" text-anchor="middle" font-size="12">USB-C → right</text>
+  <rect x="618" y="315" width="10" height="107" fill="#BA0C2F" opacity="0.85"/>
 
-  <!-- side labels -->
+  <!-- antenna (lid) -->
+  <circle cx="570" cy="330" r="20" fill="none" stroke="#BA0C2F" stroke-width="2.5" stroke-dasharray="6 4"/>
+  <circle cx="570" cy="330" r="5" fill="#BA0C2F"/>
+  <path d="M652 404 C 620 430, 590 400, 575 350" fill="none" stroke="#A3A19E" stroke-width="3" stroke-dasharray="6 3"/>
+  <circle cx="738" cy="345" r="10" fill="none" stroke="#BA0C2F" stroke-width="2" stroke-dasharray="4 3"/>
+
   <g font-size="13">
-    <text x="30" y="330" font-weight="700">LEFT WALL</text>
-    <text x="30" y="348">CHARGE</text>
-    <text x="30" y="364">USB-C slot</text>
-    <text x="790" y="330" font-weight="700">RIGHT WALL</text>
-    <text x="790" y="348">DATA USB-C slot</text>
-    <text x="790" y="364">(flashing)</text>
+    <text x="30" y="350" font-weight="700">LEFT WALL</text>
+    <text x="30" y="368">CHARGE</text>
+    <text x="30" y="384">USB-C</text>
+    <text x="790" y="360" font-weight="700">RIGHT WALL</text>
+    <text x="790" y="378">DATA USB-C</text>
+    <text x="790" y="394">(flashing)</text>
   </g>
 
-  <!-- legend -->
   <g font-size="13">
-    <circle cx="180" cy="490" r="9" fill="none" stroke="#BA0C2F" stroke-width="2" stroke-dasharray="4 3"/>
-    <text x="196" y="495">In the lid: RP-SMA antenna bulkhead (6.5 mm) and LED window (3 mm) over the orange LED</text>
-    <rect x="171" y="510" width="18" height="18" fill="none" stroke="#333" stroke-dasharray="5 3"/>
-    <text x="196" y="524">Toggle switch through the front wall; its body reaches about 20 mm into the box</text>
+    <circle cx="180" cy="520" r="9" fill="none" stroke="#BA0C2F" stroke-width="2" stroke-dasharray="4 3"/>
+    <text x="196" y="525">In the lid: RP-SMA antenna bulkhead (6.5 mm) and LED window (3 mm) over the orange LED</text>
+    <rect x="171" y="540" width="18" height="18" fill="none" stroke="#333" stroke-dasharray="5 3"/>
+    <text x="196" y="554">Toggle switch through the front wall; its body reaches about 20 mm into the box</text>
+    <rect x="172" y="570" width="16" height="16" fill="#BA0C2F" opacity="0.85"/>
+    <text x="196" y="583">Printed backstops: take the push when a cable is plugged into each board</text>
   </g>
 </svg>
