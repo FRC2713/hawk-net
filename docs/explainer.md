@@ -1,6 +1,6 @@
 # HawkNet, explained
 
-This page is for scouts, programmers and anyone else on the team who wants to know what HawkNet does without reading the code. No networking background needed. If you want the byte-level details afterwards, read [PROTOCOL.md](../PROTOCOL.md).
+This page explains what HawkNet does and how it works, starting from the basics. No networking background needed. For the byte-level details, read [PROTOCOL.md](../PROTOCOL.md).
 
 ## The problem
 
