@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 290" width="900" height="290" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
+  <rect width="900" height="290" fill="#FFFFFF"/>
+  <text x="30" y="40" font-size="22" font-weight="700" font-style="italic">STATUS LED PATTERNS</text>
+  <text x="30" y="62" fill="#555">Orange user LED on the XIAO. Up = LED on. The firmware updates the LED every 0.5 s.</text>
+
+  <!-- axis -->
+  <g stroke="#E0E0E0">
+    <line x1="160" y1="90" x2="160" y2="250"/><line x1="280" y1="90" x2="280" y2="250"/><line x1="400" y1="90" x2="400" y2="250"/>
+    <line x1="520" y1="90" x2="520" y2="250"/><line x1="640" y1="90" x2="640" y2="250"/><line x1="760" y1="90" x2="760" y2="250"/><line x1="880" y1="90" x2="880" y2="250"/>
+  </g>
+  <g font-size="12" text-anchor="middle" fill="#555">
+    <text x="160" y="270">0 s</text><text x="280" y="270">1 s</text><text x="400" y="270">2 s</text><text x="520" y="270">3 s</text><text x="640" y="270">4 s</text><text x="760" y="270">5 s</text><text x="880" y="270">6 s</text>
+  </g>
+
+  <!-- idle -->
+  <text x="30" y="128" font-weight="700">Idle</text>
+  <text x="30" y="146" font-size="12">advertising, scanning</text>
+  <polyline points="160,150 160,110 220,110 220,150 520,150 520,110 580,110 580,150 880,150" fill="none" stroke="#F28C28" stroke-width="3.5"/>
+  <text x="700" y="136" font-size="12">short pulse every 3 s</text>
+
+  <!-- sync -->
+  <text x="30" y="208" font-weight="700">Syncing</text>
+  <text x="30" y="226" font-size="12">Sync Session active</text>
+  <polyline points="160,230 160,190 220,190 220,230 280,230 280,190 340,190 340,230 400,230 400,190 460,190 460,230 520,230 520,190 580,190 580,230 640,230 640,190 700,190 700,230 760,230 760,190 820,190 820,230 880,230" fill="none" stroke="#F28C28" stroke-width="3.5"/>
+</svg>
