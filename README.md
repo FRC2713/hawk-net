@@ -6,7 +6,33 @@ FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the sta
 
 In `v1.0.0`, every team running a HawkNet-powered app shares one venue-wide BLE Mesh so neighboring teams' tablets relay traffic across the stands, while every team's Records stay end-to-end encrypted inside AES-256-GCM Channels.
 
+## Quickstart
+
+### With an AI coding agent (Claude Code, Cursor, Codex, Antigravity, Copilot)
+
+Paste this prompt into your scouting app's coding session:
+
+```text
+Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0.
+Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and follow it exactly.
+
+Specifically:
+1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0 if this app uses Jetpack Compose).
+2. Wire HawkNetClient.create(this) with runtime HawkNetClient.REQUIRED_PERMISSIONS checks and start()/stop() in onStart()/onStop(). Keep the default Service UUID so we share the venue Mesh.
+3. Let the lead scout create an encrypted Channel via createChannel() and share it with ChannelInviteQrDialog, and let other tablets join via ChannelInviteJoinDialog (which includes the built-in CameraX QR scanner). Do not hardcode Channel keys or passphrases in git.
+4. Publish our scouting JSON reports through channel.publish(RecordTypes.MATCH_REPORT, json) and observe synced reports with channel.observeRecordsByType(RecordTypes.MATCH_REPORT).
+5. If using Compose, add HawkNetStatusBadge in the top bar wired to HawkNetInspectorSheet so scouters can see nearby Peers and sync status.
+```
+
+### Manual setup
+
+1. Add `maven("https://jitpack.io")` to `settings.gradle.kts` and `implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0")` (plus optional `:hawk-net-ui:v1.0.0`) to `app/build.gradle.kts`.
+2. Create `HawkNetClient.create(this)`, request `HawkNetClient.REQUIRED_PERMISSIONS`, and call `start()` / `stop()` in `onStart()` / `onStop()`.
+3. Join or create an encrypted Channel (`createChannel()`, `joinFromUri(qrUri)`, or `joinChannel(passphrase)`), then call `channel.publish(...)` and `channel.observeRecordsByType(...)`. See [Examples](#examples) below for complete Kotlin and Compose snippets.
+
 ## How it works
+
+Building a non-Android Peer (iOS, Flutter, desktop, or Raspberry Pi)? See [PROTOCOL.md](PROTOCOL.md) for the complete, byte-exact v1 wire specification.
 
 Every Peer running an app with `hawk-net` acts as both a BLE Peripheral and a BLE Central.
 
