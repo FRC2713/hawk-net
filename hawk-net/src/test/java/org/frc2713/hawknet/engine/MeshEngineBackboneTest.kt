@@ -140,6 +140,29 @@ class MeshEngineBackboneTest {
     }
 
     @Test
+    fun partialRelayBufferOverridePreservesRoleScalingForUnmodifiedFields() {
+        val partialTtl = RelayBufferConfig(foreignTtlSec = 3_600)
+
+        val backbone = RelayBufferConfig.effectiveFor(partialTtl, RelayWillingness.BACKBONE)
+        assertEquals(3_600, backbone.foreignTtlSec)
+        assertEquals(RelayBufferConfig.BACKBONE_MAX_TOTAL_BYTES, backbone.maxTotalBytes)
+        assertEquals(RelayBufferConfig.BACKBONE_MAX_PER_CHANNEL_BYTES, backbone.maxPerChannelBytes)
+        assertEquals(RelayBufferConfig.DEFAULT_MAX_FOREIGN_PULL_PER_SESSION, backbone.maxForeignPullPerSession)
+
+        val minimal = RelayBufferConfig.effectiveFor(partialTtl, RelayWillingness.MINIMAL)
+        assertEquals(3_600, minimal.foreignTtlSec)
+        assertEquals(RelayBufferConfig.DEFAULT_MAX_TOTAL_BYTES, minimal.maxTotalBytes)
+        assertEquals(RelayBufferConfig.DEFAULT_MAX_PER_CHANNEL_BYTES, minimal.maxPerChannelBytes)
+        assertEquals(RelayBufferConfig.MINIMAL_MAX_FOREIGN_PULL_PER_SESSION, minimal.maxForeignPullPerSession)
+
+        // Custom small maxTotalBytes with default maxPerChannelBytes clamps safely under BACKBONE
+        val smallTotal = RelayBufferConfig(maxTotalBytes = 512L * 1024L)
+        val backboneSmall = RelayBufferConfig.effectiveFor(smallTotal, RelayWillingness.BACKBONE)
+        assertEquals(512L * 1024L, backboneSmall.maxTotalBytes)
+        assertEquals(512L * 1024L, backboneSmall.maxPerChannelBytes)
+    }
+
+    @Test
     fun candidateScorerWeightsForeignRelayWillingnessAlongsideLinkQualityWhilePreservingSameChannelPriority() {
         val scorer = LinkQualityCandidateScorer()
 

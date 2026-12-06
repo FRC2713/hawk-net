@@ -345,6 +345,92 @@ class MeshEngineTrickleTest {
     }
 
     @Test
+    fun batterySaverTransitionsToQuietDuringActiveOutgoingSyncAndReturnsToIdleAfter() = runBlocking {
+        val nowMs = AtomicLong(1_000_000L)
+        val bus = SimulatedMeshBus()
+        val idA = PeerIdentity.fromHex("00000041")
+        // Pick B so that A is always the Client initiating the outgoing Sync Session
+        val idBHex = (0x42..0xff)
+            .map { "%08x".format(it) }
+            .first { HawkNetProtocol.shouldInitiate(idA.peerIdHex, it) }
+        val idB = PeerIdentity.fromHex(idBHex)
+
+        val transportA = bus.registerPeer(idA.peerIdHex, address = "SIM:41")
+        val transportB = bus.registerPeer(idB.peerIdHex, address = "SIM:42")
+        bus.setLink(transportA.address, transportB.address, rssi = -50)
+
+        val engineA = MeshEngine(
+            identity = idA,
+            store = InMemoryMeshLocalStore(),
+            transport = transportA,
+            config = trickleTestConfig(powerMode = HawkNetPowerMode.BATTERY_SAVER).copy(
+                syncRetryCooldownMs = 20_000L,
+            ),
+            clock = nowMs::get,
+        )
+        val engineB = MeshEngine(
+            identity = idB,
+            store = InMemoryMeshLocalStore(),
+            transport = transportB,
+            config = trickleTestConfig(powerMode = HawkNetPowerMode.ADAPTIVE),
+            clock = nowMs::get,
+        )
+
+        try {
+            val chA = engineA.joinChannel("battery-saver-sync", name = "2713")
+            engineB.joinChannel("battery-saver-sync", name = "2713")
+
+            // Seed A with a record so A pushes to B (A receives 0 records during sync)
+            chA.publish(RecordTypes.MATCH_REPORT, """{"match":99}""")
+
+            // Block initial connection so A fails once, then ages into IDLE while waiting on 20s retry cooldown
+            bus.setLinkConnectFailure(transportA.address, transportB.address, fail = true)
+            engineA.start()
+            engineB.start()
+            awaitUntil { transportA.initiatedSessions >= 1 }
+
+            // Advance to +16s (past 15s trickleQuietAfterMs, before 20s retry cooldown) -> A enters IDLE
+            nowMs.addAndGet(16_000L)
+            transportA.deliverAdvertisement(transportB.address, -50, transportB.lastAdvertisedServiceData!!)
+            awaitUntil { engineA.stats.value.radioMode == HawkNetRadioMode.IDLE }
+            assertEquals(HawkNetRadioMode.IDLE, transportA.currentRadioMode)
+
+            // Capture radioMode while A is actively running the outgoing Sync Session
+            var observedRadioModeDuringSync: HawkNetRadioMode? = null
+            bus.setLinkFrameHook(transportA.address, transportB.address) {
+                if (observedRadioModeDuringSync == null) {
+                    observedRadioModeDuringSync = engineA.stats.value.radioMode
+                }
+            }
+
+            // Unblock link and advance past 20s cooldown so A initiates the Sync Session from IDLE
+            bus.setLinkConnectFailure(transportA.address, transportB.address, fail = false)
+            nowMs.addAndGet(5_000L)
+            transportA.deliverAdvertisement(transportB.address, -50, transportB.lastAdvertisedServiceData!!)
+            awaitUntil { engineB.stats.value.subscribedRecordCount == 1 }
+            awaitUntil { engineA.peers.value.none { it.isSyncing } }
+
+            assertEquals(
+                "BATTERY_SAVER must transition to QUIET during an active outgoing Sync Session",
+                HawkNetRadioMode.QUIET,
+                observedRadioModeDuringSync,
+            )
+            assertEquals(
+                "BATTERY_SAVER must return to IDLE after the outgoing Sync Session completes",
+                HawkNetRadioMode.IDLE,
+                engineA.stats.value.radioMode,
+            )
+            assertTrue(
+                "BATTERY_SAVER must never enter ACTIVE",
+                HawkNetRadioMode.ACTIVE !in transportA.radioModeUpdates,
+            )
+        } finally {
+            engineA.stop()
+            engineB.stop()
+        }
+    }
+
+    @Test
     fun stalePeerTimeoutWidensTo25sDefaultAnd30sDuringIdle() = runBlocking {
         val nowMs = AtomicLong(1_000_000L)
         val bus = SimulatedMeshBus()

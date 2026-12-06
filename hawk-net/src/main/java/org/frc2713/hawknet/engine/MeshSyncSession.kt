@@ -259,9 +259,9 @@ internal object MeshSyncSession {
                 when (message) {
                     is HawkNetMessage.Manifest -> {
                         remoteManifest = message.channels
-                        callbacks.onRemoteManifest(message.channels)
                         val snapshot = callbacks.getLocalManifestSnapshot()
                         localSnapshot = snapshot
+                        callbacks.onRemoteManifest(message.channels)
                         sendMessage(HawkNetMessage.Manifest(snapshot.manifest))
                         val bucketReqs = ManifestReconciler.computeBucketRequests(
                             localSnapshot = snapshot,

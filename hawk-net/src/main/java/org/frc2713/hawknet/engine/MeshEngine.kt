@@ -414,8 +414,9 @@ internal class MeshEngine(
         publishPeerList()
     }
 
-    private fun buildSyncCallbacks(peerIdHex: String?, remoteAddress: String): MeshSyncCallbacks =
-        MeshSyncCallbacks(
+    private fun buildSyncCallbacks(peerIdHex: String?, remoteAddress: String): MeshSyncCallbacks {
+        val preSessionGradients = encounterTable.gradientsSnapshot(clock())
+        return MeshSyncCallbacks(
             getLocalManifestSnapshot = { buildLocalManifestSnapshot() },
             computeWantedUuids = { remote -> computeWantedUuids(remote) },
             getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote) },
@@ -427,9 +428,16 @@ internal class MeshEngine(
                 )
             },
             onRecordSent = { env -> handleRecordSent(env) },
-            onRecordReceived = { env -> handleReceivedRecord(env, sourcePeerIdHex = peerIdHex) },
+            onRecordReceived = { env ->
+                handleReceivedRecord(
+                    envelope = env,
+                    sourcePeerIdHex = peerIdHex,
+                    preSessionGradients = preSessionGradients,
+                )
+            },
             log = { appendLog(it) },
         )
+    }
 
     private fun resolveLocalWillingness(powerState: DevicePowerState): RelayWillingness =
         RelayWillingnessResolver.resolve(
@@ -496,7 +504,11 @@ internal class MeshEngine(
         }
     }
 
-    private suspend fun handleReceivedRecord(envelope: RecordEnvelope, sourcePeerIdHex: String? = null): Boolean {
+    private suspend fun handleReceivedRecord(
+        envelope: RecordEnvelope,
+        sourcePeerIdHex: String? = null,
+        preSessionGradients: Map<String, ChannelGradient>? = null,
+    ): Boolean {
         ensureChannelsLoaded()
         if (envelope.protocolVersion != HawkNetProtocol.PROTOCOL_VERSION) {
             appendLog("Dropped envelope ${envelope.uuid.take(8)}: unsupported version ${envelope.protocolVersion}")
@@ -530,9 +542,13 @@ internal class MeshEngine(
             )
             store.insertIgnore(stored)
         } else {
-            if (envelope.hopCount > HawkNetProtocol.SPRAY_MAX_HOPS &&
-                !encounterTable.hasPositiveGradient(envelope.channelIdHex, now)
-            ) {
+            val hasPositiveGradient = if (preSessionGradients != null) {
+                val g = preSessionGradients[envelope.channelIdHex]
+                g != null && g.encounterScore > 0 && g.minHopsToSubscriber < HawkNetProtocol.UNKNOWN_HOPS
+            } else {
+                encounterTable.hasPositiveGradient(envelope.channelIdHex, now)
+            }
+            if (envelope.hopCount > HawkNetProtocol.SPRAY_MAX_HOPS && !hasPositiveGradient) {
                 appendLog("Dropped hop-${envelope.hopCount} foreign envelope ${envelope.uuid.take(8)}: zero gradient")
                 return false
             }
@@ -783,6 +799,7 @@ internal class MeshEngine(
                     val targetDigestAtStart = candidate.digestHex
                     activeSessionDirtiedByOtherSource = false
                     activeSyncPeerId = candidate.peerIdHex
+                    evaluateTrickle(now)
                     candidate.isSyncing = true
                     candidate.lastSyncAttemptMs = now
                     publishPeerList()
@@ -816,6 +833,7 @@ internal class MeshEngine(
                         candidate.isSyncing = false
                         candidate.lastSyncAttemptMs = clock()
                         activeSyncPeerId = null
+                        evaluateTrickle(clock())
                         publishPeerList()
                     }
                 }
@@ -941,26 +959,32 @@ internal class MeshEngine(
         }
     }
 
-    private fun recordTrickleActivity(reason: String) {
-        val now = clock()
+    private fun applyTrickleLocked(nowMs: Long, reason: String?): Pair<String?, Boolean> {
         var transitionLog: String? = null
         var statsChanged = false
-        synchronized(trickleLock) {
+        val targetRadioMode = desiredRadioModeLocked(nowMs)
+        if (targetRadioMode != currentRadioMode) {
+            val previous = currentRadioMode
+            currentRadioMode = targetRadioMode
+            transport.updateRadioMode(targetRadioMode)
+            val suffix = reason?.let { " ($it)" } ?: ""
+            transitionLog = "Radio mode $previous -> $targetRadioMode$suffix"
+            statsChanged = true
+        }
+        val targetScanMode = desiredScanModeFor(currentRadioMode)
+        if (targetScanMode != appliedScanMode && (nowMs - lastScanStartMs) >= config.scanModeCooldownMs) {
+            appliedScanMode = targetScanMode
+            lastScanStartMs = nowMs
+            transport.updateScanMode(targetScanMode)
+        }
+        return transitionLog to statsChanged
+    }
+
+    private fun recordTrickleActivity(reason: String) {
+        val now = clock()
+        val (transitionLog, statsChanged) = synchronized(trickleLock) {
             lastActivityMs = now
-            val targetRadioMode = desiredRadioModeLocked(now)
-            if (targetRadioMode != currentRadioMode) {
-                val previous = currentRadioMode
-                currentRadioMode = targetRadioMode
-                transport.updateRadioMode(targetRadioMode)
-                transitionLog = "Radio mode $previous -> $targetRadioMode ($reason)"
-                statsChanged = true
-            }
-            val targetScanMode = desiredScanModeFor(currentRadioMode)
-            if (targetScanMode != appliedScanMode && (now - lastScanStartMs) >= config.scanModeCooldownMs) {
-                appliedScanMode = targetScanMode
-                lastScanStartMs = now
-                transport.updateScanMode(targetScanMode)
-            }
+            applyTrickleLocked(now, reason)
         }
         transitionLog?.let { appendLog(it) }
         if (statsChanged) {
@@ -970,23 +994,8 @@ internal class MeshEngine(
 
     private fun evaluateTrickle(nowMs: Long) {
         if (!_isRunning.value) return
-        var transitionLog: String? = null
-        var statsChanged = false
-        synchronized(trickleLock) {
-            val targetRadioMode = desiredRadioModeLocked(nowMs)
-            if (targetRadioMode != currentRadioMode) {
-                val previous = currentRadioMode
-                currentRadioMode = targetRadioMode
-                transport.updateRadioMode(targetRadioMode)
-                transitionLog = "Radio mode $previous -> $targetRadioMode"
-                statsChanged = true
-            }
-            val targetScanMode = desiredScanModeFor(currentRadioMode)
-            if (targetScanMode != appliedScanMode && (nowMs - lastScanStartMs) >= config.scanModeCooldownMs) {
-                appliedScanMode = targetScanMode
-                lastScanStartMs = nowMs
-                transport.updateScanMode(targetScanMode)
-            }
+        val (transitionLog, statsChanged) = synchronized(trickleLock) {
+            applyTrickleLocked(nowMs, reason = null)
         }
         transitionLog?.let { appendLog(it) }
         if (statsChanged) {

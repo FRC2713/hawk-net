@@ -383,26 +383,37 @@ internal class AndroidBleTransport(
     }
 
     private val advertisingSetCallback = object : AdvertisingSetCallback() {
+        private fun fallbackToLegacyAdvertising(
+            adv: BluetoothLeAdvertiser?,
+            reason: String,
+            mode: HawkNetRadioMode? = null,
+        ) {
+            val fallback = synchronized(advStateLock) {
+                callbacks?.onTransportLog("$reason; falling back to legacy")
+                if (adv != null) {
+                    switchToLegacyLocked(adv)
+                } else {
+                    useLegacyAdvertising = true
+                }
+                latestServiceData?.let { it to (mode ?: currentRadioMode) }
+            }
+            if (fallback != null && adv != null) {
+                restartLegacyAdvertisingImmediate(adv, fallback.first, fallback.second)
+            }
+        }
+
         override fun onAdvertisingSetStarted(
             advertisingSet: AdvertisingSet?,
             txPower: Int,
             status: Int,
         ) {
-            var fallbackData: ByteArray? = null
-            var fallbackMode: HawkNetRadioMode = currentRadioMode
             val adv = advertiser
+            var fallbackReason: String? = null
 
             synchronized(advStateLock) {
                 isAdvertisingSetStarting = false
                 if (status != ADVERTISE_SUCCESS || advertisingSet == null) {
-                    callbacks?.onTransportLog("AdvertisingSet start failed (status=$status); falling back to legacy")
-                    if (adv != null) {
-                        switchToLegacyLocked(adv)
-                    } else {
-                        useLegacyAdvertising = true
-                    }
-                    fallbackData = latestServiceData
-                    fallbackMode = currentRadioMode
+                    fallbackReason = "AdvertisingSet start failed (status=$status)"
                 } else {
                     currentAdvertisingSet = advertisingSet
                     callbacks?.onTransportLog("AdvertisingSet started (mode=$startedSetRadioMode, digest=$lastAdvertisedDigestPreview)")
@@ -421,9 +432,7 @@ internal class AndroidBleTransport(
                 }
             }
 
-            if (fallbackData != null && adv != null) {
-                restartLegacyAdvertisingImmediate(adv, fallbackData!!, fallbackMode)
-            }
+            fallbackReason?.let { fallbackToLegacyAdvertising(adv, it) }
         }
 
         override fun onAdvertisingSetStopped(advertisingSet: AdvertisingSet?) {
@@ -450,8 +459,8 @@ internal class AndroidBleTransport(
             status: Int,
         ) {
             val adv = advertiser
-            var fallbackData: ByteArray? = null
-            var fallbackMode: HawkNetRadioMode = currentRadioMode
+            var fallbackReason: String? = null
+            var fallbackMode: HawkNetRadioMode? = null
 
             synchronized(advStateLock) {
                 if (advertisingSet == null || currentAdvertisingSet !== advertisingSet) return
@@ -462,23 +471,16 @@ internal class AndroidBleTransport(
                         try {
                             advertisingSet.setAdvertisingParameters(buildAdvertisingSetParameters(targetMode))
                         } catch (e: Exception) {
-                            callbacks?.onTransportLog("setAdvertisingParameters failed (${e.message}); falling back to legacy")
-                            if (adv != null) switchToLegacyLocked(adv)
-                            fallbackData = latestServiceData
+                            fallbackReason = "setAdvertisingParameters failed (${e.message})"
                             fallbackMode = targetMode
                         }
                     } else {
-                        callbacks?.onTransportLog("Disable advertising failed (status=$status); falling back to legacy")
-                        if (adv != null) switchToLegacyLocked(adv)
-                        fallbackData = latestServiceData
-                        fallbackMode = currentRadioMode
+                        fallbackReason = "Disable advertising failed (status=$status)"
                     }
                 }
             }
 
-            if (fallbackData != null && adv != null) {
-                restartLegacyAdvertisingImmediate(adv, fallbackData!!, fallbackMode)
-            }
+            fallbackReason?.let { fallbackToLegacyAdvertising(adv, it, fallbackMode) }
         }
 
         override fun onAdvertisingParametersUpdated(
@@ -487,8 +489,7 @@ internal class AndroidBleTransport(
             status: Int,
         ) {
             val adv = advertiser
-            var fallbackData: ByteArray? = null
-            var fallbackMode: HawkNetRadioMode = currentRadioMode
+            var fallbackReason: String? = null
 
             synchronized(advStateLock) {
                 if (advertisingSet == null || currentAdvertisingSet !== advertisingSet) return
@@ -504,16 +505,11 @@ internal class AndroidBleTransport(
                         callbacks?.onTransportLog("Advertising interval updated (mode=$startedSetRadioMode)")
                     }
                 } else {
-                    callbacks?.onTransportLog("Advertising parameters update failed (status=$status); falling back to legacy")
-                    if (adv != null) switchToLegacyLocked(adv)
-                    fallbackData = latestServiceData
-                    fallbackMode = currentRadioMode
+                    fallbackReason = "Advertising parameters update failed (status=$status)"
                 }
             }
 
-            if (fallbackData != null && adv != null) {
-                restartLegacyAdvertisingImmediate(adv, fallbackData!!, fallbackMode)
-            }
+            fallbackReason?.let { fallbackToLegacyAdvertising(adv, it) }
         }
     }
 

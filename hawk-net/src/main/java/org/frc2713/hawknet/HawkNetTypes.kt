@@ -242,26 +242,41 @@ data class RelayBufferConfig(
         private val DEFAULT = RelayBufferConfig()
 
         /**
-         * Returns the effective [RelayBufferConfig] for [willingness] when [configured] was not
-         * explicitly customized by the caller.
+         * Returns the effective [RelayBufferConfig] for [willingness], scaling each role-affected
+         * field independently when it remains at its default value while preserving any
+         * caller-customized fields.
          */
         fun effectiveFor(
             configured: RelayBufferConfig,
             willingness: RelayWillingness,
-        ): RelayBufferConfig {
-            if (configured != DEFAULT) return configured
-            return when (willingness) {
-                RelayWillingness.BACKBONE -> configured.copy(
-                    maxTotalBytes = BACKBONE_MAX_TOTAL_BYTES,
-                    maxPerChannelBytes = BACKBONE_MAX_PER_CHANNEL_BYTES,
+        ): RelayBufferConfig = when (willingness) {
+            RelayWillingness.BACKBONE -> {
+                val scaledMaxTotalBytes = if (configured.maxTotalBytes == DEFAULT.maxTotalBytes) {
+                    BACKBONE_MAX_TOTAL_BYTES
+                } else {
+                    configured.maxTotalBytes
+                }
+                val scaledMaxPerChannelBytes = if (configured.maxPerChannelBytes == DEFAULT.maxPerChannelBytes) {
+                    minOf(BACKBONE_MAX_PER_CHANNEL_BYTES, scaledMaxTotalBytes)
+                } else {
+                    configured.maxPerChannelBytes
+                }
+                configured.copy(
+                    maxTotalBytes = scaledMaxTotalBytes,
+                    maxPerChannelBytes = scaledMaxPerChannelBytes,
                 )
-                RelayWillingness.MINIMAL -> configured.copy(
-                    maxForeignPullPerSession = MINIMAL_MAX_FOREIGN_PULL_PER_SESSION,
-                )
-                RelayWillingness.NORMAL,
-                RelayWillingness.PREFERRED,
-                -> configured
             }
+            RelayWillingness.MINIMAL -> {
+                val scaledMaxForeignPull = if (configured.maxForeignPullPerSession == DEFAULT.maxForeignPullPerSession) {
+                    MINIMAL_MAX_FOREIGN_PULL_PER_SESSION
+                } else {
+                    configured.maxForeignPullPerSession
+                }
+                configured.copy(maxForeignPullPerSession = scaledMaxForeignPull)
+            }
+            RelayWillingness.NORMAL,
+            RelayWillingness.PREFERRED,
+            -> configured
         }
     }
 }

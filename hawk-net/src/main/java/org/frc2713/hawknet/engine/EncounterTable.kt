@@ -18,7 +18,8 @@ internal class EncounterTable {
     private data class Entry(
         var minHopsToSubscriber: Int,
         var score: Double,
-        var updatedAtMs: Long,
+        var lastEncounterMs: Long,
+        var lastDecayedAtMs: Long,
     )
 
     private val lock = Any()
@@ -47,7 +48,8 @@ internal class EncounterTable {
                     entries[channelId] = Entry(
                         minHopsToSubscriber = 1,
                         score = newScore,
-                        updatedAtMs = nowMs,
+                        lastEncounterMs = nowMs,
+                        lastDecayedAtMs = nowMs,
                     )
                 } else if (remote.minHopsToSubscriber in 1..MAX_TRANSITIVE_REMOTE_HOPS && remote.encounterScore > 0) {
                     val pRemote = (remote.encounterScore / MAX_SCORE_DOUBLE).coerceIn(0.0, 1.0)
@@ -59,7 +61,8 @@ internal class EncounterTable {
                         entries[channelId] = Entry(
                             minHopsToSubscriber = minOf(existingHops, candidateHops),
                             score = newScore,
-                            updatedAtMs = nowMs,
+                            lastEncounterMs = nowMs,
+                            lastDecayedAtMs = nowMs,
                         )
                     }
                 }
@@ -83,7 +86,7 @@ internal class EncounterTable {
                 return null
             }
             entry.score = decayed
-            entry.updatedAtMs = maxOf(entry.updatedAtMs, nowMs)
+            entry.lastDecayedAtMs = maxOf(entry.lastDecayedAtMs, nowMs)
             return ChannelGradient(
                 minHopsToSubscriber = entry.minHopsToSubscriber,
                 encounterScore = decayed.roundToInt().coerceIn(0, HawkNetProtocol.MAX_ENCOUNTER_SCORE),
@@ -140,13 +143,13 @@ internal class EncounterTable {
                 iter.remove()
             } else {
                 entry.score = decayed
-                entry.updatedAtMs = maxOf(entry.updatedAtMs, nowMs)
+                entry.lastDecayedAtMs = maxOf(entry.lastDecayedAtMs, nowMs)
             }
         }
     }
 
     private fun decayedScore(entry: Entry, nowMs: Long): Double {
-        val elapsedMs = nowMs - entry.updatedAtMs
+        val elapsedMs = nowMs - entry.lastDecayedAtMs
         if (elapsedMs <= 0L) return entry.score
         val factor = 0.5.pow(elapsedMs.toDouble() / HALF_LIFE_MS.toDouble())
         return entry.score * factor
@@ -156,7 +159,7 @@ internal class EncounterTable {
         while (entries.size > MAX_ENTRIES) {
             val victim = entries.entries.minWithOrNull(
                 compareBy<Map.Entry<String, Entry>> { it.value.score }
-                    .thenBy { it.value.updatedAtMs }
+                    .thenBy { it.value.lastEncounterMs }
                     .thenBy { it.key },
             ) ?: break
             entries.remove(victim.key)

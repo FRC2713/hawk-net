@@ -29,6 +29,14 @@ data class HawkNetStatusUiState(
 )
 
 /**
+ * Presentation metadata for displaying a non-default [RelayWillingness] pill badge on a Peer row.
+ */
+data class RelayWillingnessBadge(
+    val label: String,
+    val colorArgb: Long,
+)
+
+/**
  * Pure-JVM presentation formatters for HawkNet UI components.
  */
 object HawkNetUiFormatter {
@@ -130,10 +138,13 @@ object HawkNetUiFormatter {
         RelayWillingness.BACKBONE -> "Dedicated Backbone · 16 MB buffer"
     }
 
-    fun relayWillingnessBadgeLabel(willingness: RelayWillingness): String? = when (willingness) {
-        RelayWillingness.BACKBONE -> "Backbone"
-        RelayWillingness.PREFERRED -> "Preferred"
-        RelayWillingness.MINIMAL -> "Minimal"
+    fun relayWillingnessBadge(willingness: RelayWillingness): RelayWillingnessBadge? = when (willingness) {
+        RelayWillingness.BACKBONE -> RelayWillingnessBadge(label = "Backbone", colorArgb = 0xFF6C5CE7)
+        RelayWillingness.PREFERRED -> RelayWillingnessBadge(label = "Preferred", colorArgb = 0xFF0984E3)
+        RelayWillingness.MINIMAL -> RelayWillingnessBadge(label = "Minimal", colorArgb = 0xFF636E72)
         RelayWillingness.NORMAL -> null
     }
+
+    fun relayWillingnessBadgeLabel(willingness: RelayWillingness): String? =
+        relayWillingnessBadge(willingness)?.label
 }

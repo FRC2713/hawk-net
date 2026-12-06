@@ -134,5 +134,10 @@ class HawkNetUiStateTest {
         assertEquals("Preferred", HawkNetUiFormatter.relayWillingnessBadgeLabel(RelayWillingness.PREFERRED))
         assertEquals("Minimal", HawkNetUiFormatter.relayWillingnessBadgeLabel(RelayWillingness.MINIMAL))
         assertNull(HawkNetUiFormatter.relayWillingnessBadgeLabel(RelayWillingness.NORMAL))
+
+        assertEquals(RelayWillingnessBadge("Backbone", 0xFF6C5CE7), HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.BACKBONE))
+        assertEquals(RelayWillingnessBadge("Preferred", 0xFF0984E3), HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.PREFERRED))
+        assertEquals(RelayWillingnessBadge("Minimal", 0xFF636E72), HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.MINIMAL))
+        assertNull(HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.NORMAL))
     }
 }

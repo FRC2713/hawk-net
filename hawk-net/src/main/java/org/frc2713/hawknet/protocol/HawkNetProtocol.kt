@@ -452,6 +452,48 @@ internal sealed class HawkNetMessage {
     data class BucketUuids(val channels: List<ChannelBucketUuids>) : HawkNetMessage()
 }
 
+private fun ByteArrayOutputStream.putShort(v: Int) {
+    write((v ushr 8) and 0xFF)
+    write(v and 0xFF)
+}
+
+private fun ByteArrayOutputStream.putInt(v: Int) {
+    write((v ushr 24) and 0xFF)
+    write((v ushr 16) and 0xFF)
+    write((v ushr 8) and 0xFF)
+    write(v and 0xFF)
+}
+
+private fun ByteArrayOutputStream.putUuidList(uuids: List<String>, label: String) {
+    putInt(uuids.size)
+    for (uuid in uuids) {
+        val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
+        require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
+            "$label UUID length invalid: ${uuidBytes.size}"
+        }
+        write(uuidBytes.size)
+        write(uuidBytes)
+    }
+}
+
+private fun ByteBuffer.getUuidList(label: String): List<String> {
+    require(remaining() >= 4) { "Truncated $label uuidCount" }
+    val uuidCount = int
+    require(uuidCount >= 0) { "Negative uuidCount in $label" }
+    val uuids = ArrayList<String>(uuidCount.coerceAtMost(1024))
+    for (j in 0 until uuidCount) {
+        require(remaining() >= 1) { "Truncated $label UUID length" }
+        val uuidLen = get().toInt() and 0xFF
+        require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && remaining() >= uuidLen) {
+            "Invalid $label UUID length: $uuidLen"
+        }
+        val uuidBytes = ByteArray(uuidLen)
+        get(uuidBytes)
+        uuids.add(String(uuidBytes, Charsets.UTF_8))
+    }
+    return uuids
+}
+
 internal object ManifestCodec {
     private const val FLAG_SUBSCRIBED = 0x01
     private const val FLAG_BUCKETED = 0x02
@@ -475,18 +517,7 @@ internal object ManifestCodec {
     fun encode(channels: List<ChannelManifest>): ByteArray {
         require(channels.size <= 0xFFFF) { "Manifest channel count exceeds 65535" }
         val out = ByteArrayOutputStream()
-        fun putShort(v: Int) {
-            out.write((v ushr 8) and 0xFF)
-            out.write(v and 0xFF)
-        }
-        fun putInt(v: Int) {
-            out.write((v ushr 24) and 0xFF)
-            out.write((v ushr 16) and 0xFF)
-            out.write((v ushr 8) and 0xFF)
-            out.write(v and 0xFF)
-        }
-
-        putShort(channels.size)
+        out.putShort(channels.size)
         for (ch in channels) {
             val idBytes = HawkNetProtocol.fromHex(ch.channelIdHex)
             require(idBytes.size == HawkNetProtocol.CHANNEL_ID_BYTES)
@@ -502,18 +533,10 @@ internal object ManifestCodec {
             out.write(digestBytes)
             if (ch.isBucketed) {
                 for (bucketHash in ch.bucketHashes) {
-                    putInt(bucketHash)
+                    out.putInt(bucketHash)
                 }
             } else {
-                putInt(ch.uuids.size)
-                for (uuid in ch.uuids) {
-                    val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
-                    require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
-                        "Manifest UUID length invalid: ${uuidBytes.size}"
-                    }
-                    out.write(uuidBytes.size)
-                    out.write(uuidBytes)
-                }
+                out.putUuidList(ch.uuids, label = "Manifest")
             }
         }
         return out.toByteArray()
@@ -557,20 +580,7 @@ internal object ManifestCodec {
                     ),
                 )
             } else {
-                require(buf.remaining() >= 4) { "Truncated manifest inline uuidCount" }
-                val uuidCount = buf.int
-                require(uuidCount >= 0) { "Negative uuidCount in manifest" }
-                val uuids = ArrayList<String>(uuidCount.coerceAtMost(1024))
-                for (j in 0 until uuidCount) {
-                    require(buf.remaining() >= 1) { "Truncated manifest UUID length" }
-                    val uuidLen = buf.get().toInt() and 0xFF
-                    require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && buf.remaining() >= uuidLen) {
-                        "Invalid manifest UUID length: $uuidLen"
-                    }
-                    val uuidBytes = ByteArray(uuidLen)
-                    buf.get(uuidBytes)
-                    uuids.add(String(uuidBytes, Charsets.UTF_8))
-                }
+                val uuids = buf.getUuidList(label = "manifest")
                 channels.add(
                     ChannelManifest(
                         channelIdHex = HawkNetProtocol.toHex(idBytes),
@@ -638,31 +648,12 @@ internal object BucketCodec {
     fun encodeUuids(channels: List<ChannelBucketUuids>): ByteArray {
         require(channels.size <= 0xFFFF) { "Bucket UUIDs channel count exceeds 65535" }
         val out = ByteArrayOutputStream()
-        fun putShort(v: Int) {
-            out.write((v ushr 8) and 0xFF)
-            out.write(v and 0xFF)
-        }
-        fun putInt(v: Int) {
-            out.write((v ushr 24) and 0xFF)
-            out.write((v ushr 16) and 0xFF)
-            out.write((v ushr 8) and 0xFF)
-            out.write(v and 0xFF)
-        }
-
-        putShort(channels.size)
+        out.putShort(channels.size)
         for (ch in channels) {
             val idBytes = HawkNetProtocol.fromHex(ch.channelIdHex)
             require(idBytes.size == HawkNetProtocol.CHANNEL_ID_BYTES)
             out.write(idBytes)
-            putInt(ch.uuids.size)
-            for (uuid in ch.uuids) {
-                val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
-                require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
-                    "Bucket UUID length invalid: ${uuidBytes.size}"
-                }
-                out.write(uuidBytes.size)
-                out.write(uuidBytes)
-            }
+            out.putUuidList(ch.uuids, label = "Bucket")
         }
         return out.toByteArray()
     }
@@ -678,19 +669,7 @@ internal object BucketCodec {
             }
             val idBytes = ByteArray(HawkNetProtocol.CHANNEL_ID_BYTES)
             buf.get(idBytes)
-            val uuidCount = buf.int
-            require(uuidCount >= 0) { "Negative uuidCount in bucket UUIDs" }
-            val uuids = ArrayList<String>(uuidCount.coerceAtMost(1024))
-            for (j in 0 until uuidCount) {
-                require(buf.remaining() >= 1) { "Truncated bucket UUID length" }
-                val uuidLen = buf.get().toInt() and 0xFF
-                require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && buf.remaining() >= uuidLen) {
-                    "Invalid bucket UUID length: $uuidLen"
-                }
-                val uuidBytes = ByteArray(uuidLen)
-                buf.get(uuidBytes)
-                uuids.add(String(uuidBytes, Charsets.UTF_8))
-            }
+            val uuids = buf.getUuidList(label = "bucket UUIDs")
             channels.add(ChannelBucketUuids(HawkNetProtocol.toHex(idBytes), uuids))
         }
         require(!buf.hasRemaining()) { "Trailing bytes in bucket UUIDs payload" }

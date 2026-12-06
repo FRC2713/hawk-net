@@ -35,14 +35,10 @@ import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayBufferConfig
-import org.frc2713.hawknet.RelayWillingness
 
 private val PeerSyncingColor = Color(0xFFF39C12)
 private val PeerInSyncColor = Color(0xFF2ECC71)
 private val PeerNeedsSyncColor = Color(0xFFBA0C2F)
-private val WillingnessBackboneColor = Color(0xFF6C5CE7)
-private val WillingnessPreferredColor = Color(0xFF0984E3)
-private val WillingnessMinimalColor = Color(0xFF636E72)
 
 /**
  * Drop-in Material 3 bottom sheet inspecting live [HawkNetStats] telemetry, subscribed Channels,
@@ -326,21 +322,14 @@ fun HawkNetInspectorContent(
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp,
                                 )
-                                val badgeLabel = HawkNetUiFormatter.relayWillingnessBadgeLabel(peer.relayWillingness)
-                                if (badgeLabel != null) {
-                                    val badgeColor = when (peer.relayWillingness) {
-                                        RelayWillingness.BACKBONE -> WillingnessBackboneColor
-                                        RelayWillingness.PREFERRED -> WillingnessPreferredColor
-                                        RelayWillingness.MINIMAL -> WillingnessMinimalColor
-                                        RelayWillingness.NORMAL -> WillingnessMinimalColor
-                                    }
+                                HawkNetUiFormatter.relayWillingnessBadge(peer.relayWillingness)?.let { badge ->
                                     Box(
                                         modifier = Modifier
-                                            .background(badgeColor, RoundedCornerShape(4.dp))
+                                            .background(Color(badge.colorArgb), RoundedCornerShape(4.dp))
                                             .padding(horizontal = 6.dp, vertical = 2.dp),
                                     ) {
                                         Text(
-                                            text = badgeLabel,
+                                            text = badge.label,
                                             color = Color.White,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
