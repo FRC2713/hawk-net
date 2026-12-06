@@ -103,7 +103,21 @@ internal object HawkNetProtocol {
     }
 
     fun shouldInitiate(localPeerIdHex: String, remotePeerIdHex: String): Boolean {
-        return localPeerIdHex > remotePeerIdHex
+        val local = localPeerIdHex.lowercase()
+        val remote = remotePeerIdHex.lowercase()
+        if (local == remote) return false
+        val localBytes = fromHex(local)
+        val remoteBytes = fromHex(remote)
+        require(localBytes.size == PEER_ID_BYTES) { "localPeerId must be $PEER_ID_BYTES bytes" }
+        require(remoteBytes.size == PEER_ID_BYTES) { "remotePeerId must be $PEER_ID_BYTES bytes" }
+        val localIsHigher = local > remote
+        val minBytes = if (localIsHigher) remoteBytes else localBytes
+        val maxBytes = if (localIsHigher) localBytes else remoteBytes
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(minBytes)
+        md.update(maxBytes)
+        val higherInitiates = (md.digest()[0].toInt() and 0x01) == 1
+        return localIsHigher == higherInitiates
     }
 
     fun gzip(input: ByteArray): ByteArray {

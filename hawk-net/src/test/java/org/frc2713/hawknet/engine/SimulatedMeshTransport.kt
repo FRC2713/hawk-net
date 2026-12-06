@@ -8,6 +8,7 @@ import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 internal class SimulatedMeshBus(
@@ -16,7 +17,12 @@ internal class SimulatedMeshBus(
 ) {
     private val peersByAddress = ConcurrentHashMap<String, SimulatedMeshTransport>()
     private val links = ConcurrentHashMap<Pair<String, String>, Int>()
+    private val activeEdges = ConcurrentHashMap<Pair<String, String>, AtomicInteger>()
+    private val dualInitCollisions = AtomicInteger(0)
     private var explicitTopology = false
+
+    val simultaneousDualInitCollisions: Int
+        get() = dualInitCollisions.get()
 
     fun registerPeer(peerIdHex: String, address: String = "SIM:$peerIdHex"): SimulatedMeshTransport {
         val transport = SimulatedMeshTransport(this, address)
@@ -53,6 +59,20 @@ internal class SimulatedMeshBus(
         if (!server.isStarted) return null
         if (rssiBetween(client.address, server.address) == null) return null
 
+        val edge = client.address to server.address
+        val reverseEdge = server.address to client.address
+        activeEdges.computeIfAbsent(edge) { AtomicInteger(0) }.incrementAndGet()
+        if ((activeEdges[reverseEdge]?.get() ?: 0) > 0) {
+            dualInitCollisions.incrementAndGet()
+        }
+
+        val edgeClosed = AtomicBoolean(false)
+        val releaseEdge = {
+            if (edgeClosed.compareAndSet(false, true)) {
+                activeEdges[edge]?.decrementAndGet()
+            }
+        }
+
         val clientToServer = Channel<ByteArray>(Channel.UNLIMITED)
         val serverToClient = Channel<ByteArray>(Channel.UNLIMITED)
         val mtu = minOf(client.maxMtu, server.maxMtu, defaultMtu)
@@ -62,12 +82,14 @@ internal class SimulatedMeshBus(
             mtu = mtu,
             outbound = clientToServer,
             inbound = serverToClient,
+            onClose = releaseEdge,
         )
         val serverConn = SimulatedMeshConnection(
             remoteAddress = client.address,
             mtu = mtu,
             outbound = serverToClient,
             inbound = clientToServer,
+            onClose = releaseEdge,
         )
         server.deliverIncomingConnection(serverConn)
         return clientConn
@@ -176,6 +198,7 @@ private class SimulatedMeshConnection(
     override val mtu: Int,
     private val outbound: Channel<ByteArray>,
     private val inbound: Channel<ByteArray>,
+    private val onClose: () -> Unit = {},
 ) : MeshConnection {
     override val incomingFrames: ReceiveChannel<ByteArray> = inbound
 
@@ -184,6 +207,7 @@ private class SimulatedMeshConnection(
     }
 
     override fun close() {
+        onClose()
         outbound.close()
         inbound.close()
     }
