@@ -368,6 +368,20 @@ Measured on 7 Samsung Galaxy Tab A11+ 5G (`SM-X238U`, Android 16) tablets using 
 | Simultaneous match submits across all tablets | 6 s |
 | 50-report (~100 KB raw) fan-out from farthest tablet | 7 s |
 
+### Android cost of Apple Peers
+
+iPhones, iPads, and Macs join as GATT-only Peers ([PROTOCOL.md §2](PROTOCOL.md#gatt-only-peers-corebluetooth)). None of the numbers above include them. This is what supporting them costs an Android tablet. It comes from reading the code, not from measurements.
+
+With no Apple devices nearby, nothing measurable changes. Advertising and scanning send the same packets at the same intervals. The GATT server has one more 12-byte read-only characteristic (`BEACON`), refreshed with a 12-byte copy whenever the advertisement changes. The scheduler's initiator check compares two more booleans next to the SHA-256 it already runs. Sync Sessions are unchanged.
+
+With Apple devices nearby, the tablet does more of the work:
+
+- **It accepts every connection from them.** Two tablets each open about half the Sync Sessions between them. An Apple Peer opens all of its sessions with a tablet, because the tablet may never see its advertisement. The number of sessions per pair is about the same, but a tablet next to several iPhones takes all of them, whenever the iPhones choose.
+- **Connection slots are the real limit.** Many Android Bluetooth chips hold only about 7 connections at once, and incoming and outgoing connections share them. A burst of iPhones connecting can delay the tablet's own sessions with other tablets.
+- **Fallback `BEACON` reads.** An Apple Peer that misses a tablet's Scan Response connects only to read the 12-byte Beacon. The tablet starts a server session that ends when the iPhone disconnects. This should be rare in the foreground. If a backgrounded iPhone never receives Scan Responses, it would repeat this every 15 to 60 s per tablet.
+
+The last two need measuring on real tablets (open questions on [#23](https://github.com/FRC2713/hawk-net/issues/23)). If iPhones turn out to crowd tablets, the Android fix is local and leaves the wire format alone: cap concurrent incoming connections from Peers whose Beacon has `GATT_ONLY` set.
+
 ## Building and testing locally
 
 Requires JDK 21 and Android SDK platform 35. Run Gradle from the `android/` folder (put your `local.properties` there too):
@@ -393,5 +407,5 @@ adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 - [PROTOCOL.md](PROTOCOL.md): platform-neutral v1 wire-protocol specification for iOS, Flutter, desktop, and Raspberry Pi implementers.
 - [conformance/](conformance/README.md): byte-exact test vectors to check any implementation against the spec.
 - [llms.txt](llms.txt): concise integration recipes and guardrails for AI coding assistants.
-- [GLOSSARY.md](GLOSSARY.md): canonical definitions for Mesh, Peer, Peer ID, Channel, Channel Invite, Relay Buffer, Envelope, Record, Record Type, State Digest, Manifest, and Sync Session.
+- [GLOSSARY.md](GLOSSARY.md): canonical definitions for Mesh, Peer, Peer ID, Beacon, GATT-only Peer, Channel, Channel Invite, Relay Buffer, Envelope, Record, Record Type, State Digest, Manifest, and Sync Session.
 - [LICENSE](LICENSE): MIT License.
