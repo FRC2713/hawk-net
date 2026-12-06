@@ -45,6 +45,9 @@ internal object HawkNetProtocol {
     const val MANIFEST_BUCKET_COUNT = 16
     const val MANIFEST_BUCKET_HASH_BYTES = 4
     const val ALL_BUCKETS_MASK = 0xFFFF
+    const val UNKNOWN_HOPS = 255
+    const val MAX_ENCOUNTER_SCORE = 255
+    const val SPRAY_MAX_HOPS = 2
     const val MAX_UUID_BYTES = 64
     const val MAX_RECORD_TYPE_BYTES = 64
     const val MAX_RECORD_JSON_BYTES = 32 * 1024
@@ -355,6 +358,8 @@ internal data class ChannelManifest(
     val channelDigestHex: String,
     val uuids: List<String> = emptyList(),
     val bucketHashes: List<Int> = emptyList(),
+    val minHopsToSubscriber: Int = if (isSubscribed) 0 else HawkNetProtocol.UNKNOWN_HOPS,
+    val encounterScore: Int = if (isSubscribed) HawkNetProtocol.MAX_ENCOUNTER_SCORE else 0,
 ) {
     val isBucketed: Boolean
         get() = bucketHashes.isNotEmpty()
@@ -365,6 +370,12 @@ internal data class ChannelManifest(
         }
         require(channelDigestHex.length == HawkNetProtocol.CHANNEL_DIGEST_BYTES * 2) {
             "channelDigestHex must be ${HawkNetProtocol.CHANNEL_DIGEST_BYTES * 2} hex chars"
+        }
+        require(minHopsToSubscriber in 0..0xFF) {
+            "minHopsToSubscriber must be 0..255"
+        }
+        require(encounterScore in 0..0xFF) {
+            "encounterScore must be 0..255"
         }
         require(bucketHashes.isEmpty() || bucketHashes.size == HawkNetProtocol.MANIFEST_BUCKET_COUNT) {
             "bucketHashes must be empty (inline) or ${HawkNetProtocol.MANIFEST_BUCKET_COUNT} entries (bucketed)"
@@ -380,6 +391,8 @@ internal data class ChannelManifest(
             isSubscribed: Boolean,
             uuids: List<String>,
             inlineThreshold: Int = HawkNetProtocol.MANIFEST_INLINE_THRESHOLD,
+            minHopsToSubscriber: Int = if (isSubscribed) 0 else HawkNetProtocol.UNKNOWN_HOPS,
+            encounterScore: Int = if (isSubscribed) HawkNetProtocol.MAX_ENCOUNTER_SCORE else 0,
         ): ChannelManifest {
             val digestHex = HawkNetProtocol.toHex(HawkNetProtocol.computeChannelDigest(uuids))
             return if (uuids.size <= inlineThreshold) {
@@ -388,6 +401,8 @@ internal data class ChannelManifest(
                     isSubscribed = isSubscribed,
                     channelDigestHex = digestHex,
                     uuids = uuids,
+                    minHopsToSubscriber = minHopsToSubscriber,
+                    encounterScore = encounterScore,
                 )
             } else {
                 ChannelManifest(
@@ -395,6 +410,8 @@ internal data class ChannelManifest(
                     isSubscribed = isSubscribed,
                     channelDigestHex = digestHex,
                     bucketHashes = HawkNetProtocol.computeBucketHashes(uuids),
+                    minHopsToSubscriber = minHopsToSubscriber,
+                    encounterScore = encounterScore,
                 )
             }
         }
@@ -445,6 +462,8 @@ internal object ManifestCodec {
      *   For each channel:
      *     8B channelId
      *     1B flags (bit 0 = isSubscribed, bit 1 = isBucketed)
+     *     1B minHopsToSubscriber (uint8: 0 = subscribed, 1..7 = shortest known hops, 255 = unknown)
+     *     1B encounterScore (uint8: 0..255 PRoPHET delivery predictability; 255 = subscribed)
      *     8B channelDigest
      *     If isBucketed == 0 (inline, uuidCount <= 32):
      *       4B uuidCount (int32)
@@ -478,6 +497,8 @@ internal object ManifestCodec {
             if (ch.isSubscribed) flags = flags or FLAG_SUBSCRIBED
             if (ch.isBucketed) flags = flags or FLAG_BUCKETED
             out.write(flags)
+            out.write(ch.minHopsToSubscriber and 0xFF)
+            out.write(ch.encounterScore and 0xFF)
             out.write(digestBytes)
             if (ch.isBucketed) {
                 for (bucketHash in ch.bucketHashes) {
@@ -504,7 +525,7 @@ internal object ManifestCodec {
         val channelCount = buf.short.toInt() and 0xFFFF
         val channels = ArrayList<ChannelManifest>(channelCount)
         for (i in 0 until channelCount) {
-            require(buf.remaining() >= HawkNetProtocol.CHANNEL_ID_BYTES + 1 + HawkNetProtocol.CHANNEL_DIGEST_BYTES) {
+            require(buf.remaining() >= HawkNetProtocol.CHANNEL_ID_BYTES + 1 + 2 + HawkNetProtocol.CHANNEL_DIGEST_BYTES) {
                 "Truncated manifest channel entry"
             }
             val idBytes = ByteArray(HawkNetProtocol.CHANNEL_ID_BYTES)
@@ -512,6 +533,8 @@ internal object ManifestCodec {
             val flags = buf.get().toInt() and 0xFF
             val isSubscribed = (flags and FLAG_SUBSCRIBED) != 0
             val isBucketed = (flags and FLAG_BUCKETED) != 0
+            val minHopsToSubscriber = buf.get().toInt() and 0xFF
+            val encounterScore = buf.get().toInt() and 0xFF
             val digestBytes = ByteArray(HawkNetProtocol.CHANNEL_DIGEST_BYTES)
             buf.get(digestBytes)
             val digestHex = HawkNetProtocol.toHex(digestBytes)
@@ -529,6 +552,8 @@ internal object ManifestCodec {
                         isSubscribed = isSubscribed,
                         channelDigestHex = digestHex,
                         bucketHashes = hashes,
+                        minHopsToSubscriber = minHopsToSubscriber,
+                        encounterScore = encounterScore,
                     ),
                 )
             } else {
@@ -552,6 +577,8 @@ internal object ManifestCodec {
                         isSubscribed = isSubscribed,
                         channelDigestHex = digestHex,
                         uuids = uuids,
+                        minHopsToSubscriber = minHopsToSubscriber,
+                        encounterScore = encounterScore,
                     ),
                 )
             }

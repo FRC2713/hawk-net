@@ -65,9 +65,25 @@ internal object ManifestReconciler {
         return true
     }
 
+    fun isForwardableToRemote(
+        envelope: StoredEnvelope,
+        remoteManifest: List<ChannelManifest>?,
+        nowMs: Long,
+        config: RelayBufferConfig,
+    ): Boolean {
+        if (!isForwardable(envelope, nowMs, config)) return false
+        if (envelope.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
+        if (remoteManifest == null) return true
+        val remoteChannel = remoteManifest.firstOrNull { it.channelIdHex == envelope.channelIdHex } ?: return false
+        return remoteChannel.isSubscribed ||
+            remoteChannel.encounterScore > 0 ||
+            remoteChannel.minHopsToSubscriber < HawkNetProtocol.UNKNOWN_HOPS
+    }
+
     /**
-     * Builds per-Channel Manifests tagged with Subscribed vs. Relaying status and inline vs. bucketed mode,
-     * alongside the newest-first UUID snapshot per Channel for answering Round 2 bucket requests.
+     * Builds per-Channel Manifests tagged with Subscribed vs. Relaying status, 2-byte PRoPHET gradient,
+     * and inline vs. bucketed mode, alongside the newest-first UUID snapshot per Channel for answering
+     * Round 2 bucket requests.
      */
     fun buildLocalManifestSnapshot(
         subscribedChannelIds: Set<String>,
@@ -75,6 +91,7 @@ internal object ManifestReconciler {
         nowMs: Long,
         config: RelayBufferConfig,
         inlineThreshold: Int = HawkNetProtocol.MANIFEST_INLINE_THRESHOLD,
+        foreignGradients: Map<String, ChannelGradient> = emptyMap(),
     ): LocalManifestSnapshot {
         val grouped = HashMap<String, MutableList<StoredEnvelope>>()
         for (env in envelopes) {
@@ -99,23 +116,41 @@ internal object ManifestReconciler {
                 isSubscribed = true,
                 uuids = uuids,
                 inlineThreshold = inlineThreshold,
+                minHopsToSubscriber = 0,
+                encounterScore = HawkNetProtocol.MAX_ENCOUNTER_SCORE,
             )
         }
 
-        val relayingManifests = grouped.keys
-            .filter { it !in subscribedChannelIds }
+        val foreignChannelIds = HashSet<String>()
+        for (channelId in grouped.keys) {
+            if (channelId !in subscribedChannelIds) foreignChannelIds.add(channelId)
+        }
+        for ((channelId, gradient) in foreignGradients) {
+            if (channelId !in subscribedChannelIds && gradient.encounterScore >= EncounterTable.MANIFEST_INCLUSION_THRESHOLD) {
+                foreignChannelIds.add(channelId)
+            }
+        }
+
+        val relayingManifests = foreignChannelIds
             .sorted()
             .mapNotNull { channelId ->
                 val uuids = grouped[channelId]?.sortedWith(newestFirst)?.map { it.uuid }.orEmpty()
-                if (uuids.isEmpty()) {
+                val gradient = foreignGradients[channelId]
+                val hasEncounterEntry = gradient != null &&
+                    gradient.encounterScore >= EncounterTable.MANIFEST_INCLUSION_THRESHOLD
+                if (uuids.isEmpty() && !hasEncounterEntry) {
                     null
                 } else {
-                    uuidsByChannel[channelId] = uuids
+                    if (uuids.isNotEmpty()) {
+                        uuidsByChannel[channelId] = uuids
+                    }
                     ChannelManifest.fromUuids(
                         channelIdHex = channelId,
                         isSubscribed = false,
                         uuids = uuids,
                         inlineThreshold = inlineThreshold,
+                        minHopsToSubscriber = gradient?.minHopsToSubscriber ?: HawkNetProtocol.UNKNOWN_HOPS,
+                        encounterScore = gradient?.encounterScore ?: 0,
                     )
                 }
             }
@@ -194,6 +229,8 @@ internal object ManifestReconciler {
                     isSubscribed = ch.isSubscribed,
                     channelDigestHex = ch.channelDigestHex,
                     uuids = resolved.uuids,
+                    minHopsToSubscriber = ch.minHopsToSubscriber,
+                    encounterScore = ch.encounterScore,
                 )
             } else {
                 ch
@@ -205,14 +242,15 @@ internal object ManifestReconciler {
      * Computes the ordered list of missing Record UUIDs to request from a remote Peer:
      * 1. Mutually Subscribed Channels (uncapped, newest-first)
      * 2. Locally Subscribed Channels that the remote Peer is Relaying (uncapped, newest-first)
-     * 3. Foreign Channels for our Relay Buffer (round-robin newest-first across foreign channels,
-     *    capped at [maxForeignPullPerSession]).
+     * 3. Foreign Channels for our Relay Buffer, ranked by descending local PRoPHET `encounterScore`
+     *    (round-robin newest-first within the same score tier), capped at [maxForeignPullPerSession].
      */
     fun computeWantedUuids(
         localSubscribedChannelIds: Set<String>,
         localKnownUuids: Set<String>,
         remoteManifest: List<ChannelManifest>,
         maxForeignPullPerSession: Int,
+        foreignEncounterScores: Map<String, Int> = emptyMap(),
     ): List<String> {
         val wanted = ArrayList<String>()
         val seen = HashSet<String>()
@@ -237,31 +275,44 @@ internal object ManifestReconciler {
             }
         }
 
-        // Tier 3: Foreign Channels (capped at maxForeignPullPerSession, round-robin newest-first)
+        // Tier 3: Foreign Channels (capped at maxForeignPullPerSession, ranked by descending encounterScore,
+        // round-robin newest-first within each score tier)
         if (maxForeignPullPerSession > 0) {
-            val foreignQueues = remoteManifest
+            val foreignByScore = remoteManifest
+                .asSequence()
                 .filter { it.channelIdHex !in localSubscribedChannelIds }
-                .map { ch ->
-                    ArrayDeque(ch.uuids.filter { it !in localKnownUuids && it !in seen })
-                }
-                .filter { it.isNotEmpty() }
-
-            var pulledForeign = 0
-            while (pulledForeign < maxForeignPullPerSession) {
-                var progressed = false
-                for (queue in foreignQueues) {
-                    while (queue.isNotEmpty()) {
-                        val candidate = queue.removeFirst()
-                        if (seen.add(candidate)) {
-                            wanted.add(candidate)
-                            pulledForeign++
-                            progressed = true
-                            break
-                        }
+                .mapNotNull { ch ->
+                    val queue = ArrayDeque(ch.uuids.filter { it !in localKnownUuids && it !in seen })
+                    if (queue.isEmpty()) {
+                        null
+                    } else {
+                        val score = foreignEncounterScores[ch.channelIdHex] ?: 0
+                        score to queue
                     }
-                    if (pulledForeign >= maxForeignPullPerSession) break
                 }
-                if (!progressed) break
+                .groupBy({ it.first }, { it.second })
+
+            val sortedScores = foreignByScore.keys.sortedDescending()
+            var pulledForeign = 0
+            for (score in sortedScores) {
+                val tierQueues = foreignByScore[score].orEmpty()
+                while (pulledForeign < maxForeignPullPerSession) {
+                    var progressed = false
+                    for (queue in tierQueues) {
+                        while (queue.isNotEmpty()) {
+                            val candidate = queue.removeFirst()
+                            if (seen.add(candidate)) {
+                                wanted.add(candidate)
+                                pulledForeign++
+                                progressed = true
+                                break
+                            }
+                        }
+                        if (pulledForeign >= maxForeignPullPerSession) break
+                    }
+                    if (!progressed) break
+                }
+                if (pulledForeign >= maxForeignPullPerSession) break
             }
         }
 

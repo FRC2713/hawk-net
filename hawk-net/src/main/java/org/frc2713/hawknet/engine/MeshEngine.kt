@@ -54,7 +54,12 @@ internal class MeshEngine(
     private val statsMutex = Mutex()
     @Volatile
     private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
-    private val relayBuffer = RelayBufferManager(store) { effectiveRelayBufferConfig() }
+    private val encounterTable = EncounterTable()
+    private val relayBuffer = RelayBufferManager(
+        store = store,
+        configProvider = ::effectiveRelayBufferConfig,
+        encounterScoreProvider = encounterTable::scoreFor,
+    )
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -246,6 +251,7 @@ internal class MeshEngine(
                 joinedAtMs = existing?.stored?.joinedAtMs ?: clock(),
             )
             store.upsertChannel(stored)
+            encounterTable.removeChannel(channelIdHex)
             promoteBufferedEnvelopesForChannel(channelIdHex, keyCopy)
             val created = buildHandle(stored)
             channelsById[channelIdHex] = ChannelEntry(stored, created)
@@ -412,7 +418,7 @@ internal class MeshEngine(
         MeshSyncCallbacks(
             getLocalManifestSnapshot = { buildLocalManifestSnapshot() },
             computeWantedUuids = { remote -> computeWantedUuids(remote) },
-            getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
+            getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote) },
             onRemoteManifest = { remote ->
                 recordRemoteManifest(
                     peerIdHex = peerIdHex,
@@ -451,11 +457,13 @@ internal class MeshEngine(
 
     private suspend fun buildLocalManifestSnapshot(): LocalManifestSnapshot {
         ensureChannelsLoaded()
+        val now = clock()
         return ManifestReconciler.buildLocalManifestSnapshot(
             subscribedChannelIds = channelsById.keys.toSet(),
             envelopes = store.getAllEnvelopes(),
-            nowMs = clock(),
+            nowMs = now,
             config = effectiveRelayBufferConfig(),
+            foreignGradients = encounterTable.gradientsSnapshot(now),
         )
     }
 
@@ -466,17 +474,25 @@ internal class MeshEngine(
             localKnownUuids = store.getAllUuidsSorted().toSet(),
             remoteManifest = remoteManifest,
             maxForeignPullPerSession = effectiveRelayBufferConfig().maxForeignPullPerSession,
+            foreignEncounterScores = encounterTable.scoresSnapshot(clock()),
         )
     }
 
-    private suspend fun getForwardableEnvelopesInOrder(uuids: List<String>): List<StoredEnvelope> {
+    private suspend fun getForwardableEnvelopesInOrder(
+        uuids: List<String>,
+        remoteManifest: List<ChannelManifest>,
+    ): List<StoredEnvelope> {
         if (uuids.isEmpty()) return emptyList()
         val now = clock()
         val effectiveConfig = effectiveRelayBufferConfig()
         val byUuid = store.getByUuids(uuids).associateBy { it.uuid }
         return uuids.mapNotNull { uuid ->
             val env = byUuid[uuid] ?: return@mapNotNull null
-            if (ManifestReconciler.isForwardable(env, now, effectiveConfig)) env else null
+            if (ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig)) {
+                env
+            } else {
+                null
+            }
         }
     }
 
@@ -514,6 +530,12 @@ internal class MeshEngine(
             )
             store.insertIgnore(stored)
         } else {
+            if (envelope.hopCount > HawkNetProtocol.SPRAY_MAX_HOPS &&
+                !encounterTable.hasPositiveGradient(envelope.channelIdHex, now)
+            ) {
+                appendLog("Dropped hop-${envelope.hopCount} foreign envelope ${envelope.uuid.take(8)}: zero gradient")
+                return false
+            }
             val stored = envelope.toStored(
                 receivedAtMs = now,
                 hopCountOverride = nextHopCount,
@@ -834,6 +856,11 @@ internal class MeshEngine(
         remoteAddress: String,
         remoteManifest: List<ChannelManifest>,
     ) {
+        encounterTable.recordRemoteManifest(
+            remoteManifest = remoteManifest,
+            localSubscribedChannelIds = channelsById.keys.toSet(),
+            nowMs = clock(),
+        )
         val remoteSubs = remoteManifest
             .asSequence()
             .filter { it.isSubscribed }
