@@ -103,7 +103,9 @@ class HawkNetStatsTest {
             chA2.leave()
             assertEquals(0, engineA2.stats.value.nearbySameChannelPeers)
 
-            // Advancing clock past stalePeerTimeoutMs drops nearbyPeersTotal and nearbySameChannelPeers on A1
+            // Peers stop advertising; advancing clock past stalePeerTimeoutMs drops nearbyPeersTotal and nearbySameChannelPeers on A1
+            engineA2.stop()
+            engineB.stop()
             nowMs.addAndGet(10_000L)
             awaitUntil {
                 engineA1.stats.value.nearbyPeersTotal == 0 &&
