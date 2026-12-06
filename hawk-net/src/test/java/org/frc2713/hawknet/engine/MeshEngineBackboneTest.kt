@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.engine
 
+import org.frc2713.hawknet.incompressiblePad
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -582,7 +583,7 @@ class MeshEngineBackboneTest {
             try {
                 val chForeign = engineForeign.joinChannel("team-8888-backbone", name = "8888")
                 // 30 records x ~22 KB = ~660 KB (> 512 KB NORMAL cap, < 1 MB BACKBONE cap)
-                val pad = "z".repeat(22_000)
+                val pad = incompressiblePad(22_000)
                 for (i in 1..30) {
                     chForeign.publish(
                         RecordTypes.MATCH_REPORT,

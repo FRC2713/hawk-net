@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.engine
 
+import org.frc2713.hawknet.incompressiblePad
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -349,7 +350,7 @@ class MeshEngineTest {
             val chA = engineA.createChannel(name = "MTU Test")
             val chB = engineB.joinFromUri(chA.toInviteUri())
 
-            val largePayload = """{"notes":"${"z".repeat(4096)}"}"""
+            val largePayload = """{"notes":"${incompressiblePad(4096)}"}"""
             val rec = chA.publish(
                 recordType = RecordTypes.SUPER_SCOUT_NOTE,
                 jsonPayload = largePayload,
@@ -551,6 +552,59 @@ class MeshEngineTest {
         } finally {
             engines.forEach { it.stop() }
         }
+    }
+
+    @Test
+    fun decryptedRecordCacheNeverServesStalePlaintextForReusedUuid() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val store = InMemoryMeshLocalStore()
+        val id = PeerIdentity.fromHex("c1c2c3c4")
+        val engine = MeshEngine(id, store, bus.registerPeer(id.peerIdHex, address = "SIM:C1"), config = fastTestConfig())
+        val channel = engine.joinChannel(passphrase = "cache-test", name = "Cache")
+        val uuid = "cccccccc-0000-0000-0000-000000000001"
+
+        channel.publish(RecordTypes.MATCH_REPORT, """{"v":1}""", uuid = uuid)
+        assertEquals("""{"v":1}""", channel.observeRecords().first().single().jsonPayload)
+
+        // Same UUID, different ciphertext (fresh IV) -> cache must miss and decrypt the new Envelope.
+        channel.clearLocalRecords()
+        val key = HawkNetCrypto.deriveKeyFromPassphrase("cache-test")
+        val replacement = HawkNetCrypto.sealEnvelope(
+            keyBytes = key,
+            uuid = uuid,
+            channelId = HawkNetProtocol.fromHex(channel.channelIdHex),
+            createdAtMs = 2_000L,
+            plaintext = RecordPlaintext(RecordTypes.PIT_REPORT, id.peerIdHex, """{"v":2}"""),
+        )
+        store.insertIgnore(replacement.toStored(receivedAtMs = 2_000L))
+
+        val reread = channel.observeRecords().first().single()
+        assertEquals("""{"v":2}""", reread.jsonPayload)
+        assertEquals(RecordTypes.PIT_REPORT, reread.recordType)
+        assertEquals(reread, channel.getLatestByType(RecordTypes.PIT_REPORT))
+        assertEquals(null, channel.getLatestByType(RecordTypes.MATCH_REPORT))
+    }
+
+    @Test
+    fun getLatestByTypeReturnsNewestMatchingRecord() = runBlocking {
+        val nowMs = AtomicLong(10_000L)
+        val bus = SimulatedMeshBus()
+        val id = PeerIdentity.fromHex("d1d2d3d4")
+        val engine = MeshEngine(
+            id,
+            InMemoryMeshLocalStore(),
+            bus.registerPeer(id.peerIdHex, address = "SIM:D1"),
+            config = fastTestConfig(),
+            clock = nowMs::get,
+        )
+        val channel = engine.createChannel(name = "Latest")
+        channel.publish(RecordTypes.MATCH_REPORT, """{"n":1}""")
+        nowMs.addAndGet(10)
+        val newestMatch = channel.publish(RecordTypes.MATCH_REPORT, """{"n":2}""")
+        nowMs.addAndGet(10)
+        channel.publish(RecordTypes.PIT_REPORT, """{"n":3}""")
+
+        assertEquals(newestMatch, channel.getLatestByType(RecordTypes.MATCH_REPORT))
     }
 
     private fun fastTestConfig() = MeshEngineConfig(

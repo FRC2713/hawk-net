@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.protocol
 
+import org.frc2713.hawknet.incompressiblePad
 import org.frc2713.hawknet.RelayWillingness
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -191,7 +192,7 @@ class HawkNetProtocolTest {
     fun binaryEnvelopeRoundTripAndChunkedTransferAcrossSmallAndLargeMtu() {
         val key = HawkNetCrypto.generateChannelKey()
         val channelId = HawkNetCrypto.deriveChannelId(key)
-        val bigJson = "{\"uuid\":\"${UUID.randomUUID()}\",\"notes\":\"${"x".repeat(4000)}\"}"
+        val bigJson = "{\"uuid\":\"${UUID.randomUUID()}\",\"notes\":\"${incompressiblePad(4000)}\"}"
         val env = HawkNetCrypto.sealEnvelope(
             keyBytes = key,
             uuid = "11111111-2222-3333-4444-555555555555",
@@ -464,6 +465,94 @@ class HawkNetProtocolTest {
             } else {
                 assertEquals(expectedEmptyBucketHash, singleBuckets[i])
             }
+        }
+    }
+
+    @Test
+    fun recordFrameBodyIsCrcPlusRawEnvelopeWithoutGzip() {
+        val key = HawkNetCrypto.generateChannelKey()
+        val env = HawkNetCrypto.sealEnvelope(
+            keyBytes = key,
+            uuid = "33333333-2222-3333-4444-555555555555",
+            channelId = HawkNetCrypto.deriveChannelId(key),
+            createdAtMs = 1764730000000L,
+            plaintext = RecordPlaintext("match_report", "a1b2c3d4", """{"team_number":2713}"""),
+        )
+        val frames = FrameCodec.encode(HawkNetMessage.Record(env), transferId = 1, mtu = 517)
+        assertEquals(1, frames.size)
+        val body = frames[0].copyOfRange(HawkNetProtocol.FRAME_HEADER_BYTES, frames[0].size)
+        val wire = env.toWireBytes()
+        assertEquals(4 + wire.size, body.size)
+        assertArrayEquals(wire, body.copyOfRange(4, body.size))
+        assertEquals(HawkNetProtocol.crc32(wire), java.nio.ByteBuffer.wrap(body, 0, 4).int)
+
+        // A corrupted body byte must fail the CRC check rather than decode.
+        val corrupted = frames[0].copyOf().apply { this[size - 1] = (this[size - 1].toInt() xor 0x01).toByte() }
+        try {
+            FrameReassembler().onFrame(corrupted)
+            throw AssertionError("Expected CRC32 mismatch")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("CRC32"))
+        }
+    }
+
+    @Test
+    fun frameReassemblerBoundsInFlightTransfersAndEvictsOldest() {
+        val reassembler = FrameReassembler()
+        val manifests = (0 until 20).map { i ->
+            FrameCodec.encode(HawkNetMessage.Want((0 until 50).map { "uuid-$i-$it" }), transferId = i, mtu = 23)
+        }
+        manifests.forEach { frames ->
+            assertTrue(frames.size > 1)
+            assertNull(reassembler.onFrame(frames[0]))
+        }
+        assertEquals(HawkNetProtocol.MAX_IN_FLIGHT_TRANSFERS, reassembler.inFlightCount)
+
+        // The most recent transfer still completes; the evicted oldest one cannot.
+        val newest = manifests.last()
+        var result: HawkNetMessage? = null
+        for (f in newest.drop(1)) result = reassembler.onFrame(f)
+        assertEquals(HawkNetMessage.Want((0 until 50).map { "uuid-19-$it" }), result)
+
+        var oldestResult: HawkNetMessage? = null
+        for (f in manifests.first().drop(1)) oldestResult = reassembler.onFrame(f)
+        assertNull(oldestResult)
+    }
+
+    @Test
+    fun frameReassemblerDropsTransfersExceedingBodyCap() {
+        val reassembler = FrameReassembler()
+        val chunk = ByteArray(504)
+        val totalChunks = HawkNetProtocol.MAX_REASSEMBLED_BODY_BYTES / chunk.size + 2
+        var dropped = false
+        for (i in 0 until totalChunks) {
+            val frame = ByteArray(HawkNetProtocol.FRAME_HEADER_BYTES + chunk.size)
+            java.nio.ByteBuffer.wrap(frame)
+                .put(HawkNetProtocol.PROTOCOL_VERSION.toByte())
+                .put(HawkNetProtocol.FRAME_WANT)
+                .putShort(9)
+                .putShort(i.toShort())
+                .putShort(totalChunks.toShort())
+            assertNull(reassembler.onFrame(frame))
+            if (reassembler.inFlightCount == 0) {
+                dropped = true
+                break
+            }
+        }
+        assertTrue("Oversized transfer must be dropped once it exceeds the body cap", dropped)
+    }
+
+    @Test
+    fun hexHelpersRoundTripMixedCaseAndRejectGarbage() {
+        val bytes = byteArrayOf(0x00, 0x7F, 0x80.toByte(), 0xFF.toByte(), 0x2A)
+        assertEquals("007f80ff2a", HawkNetProtocol.toHex(bytes))
+        assertEquals("80ff", HawkNetProtocol.toHex(bytes, 2, 2))
+        assertArrayEquals(bytes, HawkNetProtocol.fromHex("007F80fF2a"))
+        try {
+            HawkNetProtocol.fromHex("zz")
+            throw AssertionError("Expected IllegalArgumentException")
+        } catch (_: IllegalArgumentException) {
+            // expected
         }
     }
 }

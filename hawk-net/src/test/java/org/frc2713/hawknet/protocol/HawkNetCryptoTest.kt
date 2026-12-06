@@ -144,8 +144,72 @@ class HawkNetCryptoTest {
         assertAeadFailure { HawkNetCrypto.openEnvelope(key, envelope.copy(createdAtMs = envelope.createdAtMs + 1)) }
         assertAeadFailure { HawkNetCrypto.openEnvelope(key, envelope.copy(ttlSec = envelope.ttlSec + 60)) }
         assertAeadFailure { HawkNetCrypto.openEnvelope(key, envelope.copy(maxHops = envelope.maxHops + 1)) }
-        assertAeadFailure { HawkNetCrypto.openEnvelope(key, envelope.copy(flags = 1)) }
+        assertAeadFailure { HawkNetCrypto.openEnvelope(key, envelope.copy(flags = envelope.flags xor 0x02)) }
         assertAeadFailure { HawkNetCrypto.openEnvelope(key, envelope.copy(protocolVersion = 2)) }
+    }
+
+    @Test
+    fun compressiblePlaintextIsDeflatedBeforeSealingAndRoundTrips() {
+        val key = HawkNetCrypto.generateChannelKey()
+        val channelId = HawkNetCrypto.deriveChannelId(key)
+        val actions = (1..40).joinToString(",") { """{"t":$it,"action":"score_coral","level":"L4"}""" }
+        val plaintext = RecordPlaintext("match_report", "a1b2c3d4", """{"team_number":2713,"actions":[$actions]}""")
+        val envelope = HawkNetCrypto.sealEnvelope(
+            keyBytes = key,
+            uuid = "aaaaaaaa-0000-0000-0000-000000000001",
+            channelId = channelId,
+            createdAtMs = 1_764_730_000_000L,
+            plaintext = plaintext,
+        )
+
+        assertEquals(HawkNetProtocol.ENVELOPE_FLAG_DEFLATE, envelope.flags and HawkNetProtocol.ENVELOPE_FLAG_DEFLATE)
+        val rawPlaintextBytes = 1 + 12 + 1 + 8 + plaintext.jsonPayload.toByteArray(Charsets.UTF_8).size
+        val sealedOverhead = HawkNetCrypto.GCM_IV_BYTES + HawkNetCrypto.GCM_TAG_BYTES
+        assertTrue(
+            "Sealed ciphertext (${envelope.payloadBytes.size - sealedOverhead} B) must be well under raw plaintext ($rawPlaintextBytes B)",
+            (envelope.payloadBytes.size - sealedOverhead) * 3 < rawPlaintextBytes,
+        )
+        assertEquals(plaintext, HawkNetCrypto.openEnvelope(key, envelope))
+        // Clearing the DEFLATE flag must not be a way to smuggle compressed bytes past AAD.
+        assertAeadFailure { HawkNetCrypto.openEnvelope(key, envelope.copy(flags = 0)) }
+    }
+
+    @Test
+    fun incompressiblePlaintextIsSealedUncompressedWithFlagCleared() {
+        val key = HawkNetCrypto.generateChannelKey()
+        val plaintext = RecordPlaintext("hb", "a1b2c3d4", "{}")
+        val envelope = HawkNetCrypto.sealEnvelope(
+            keyBytes = key,
+            uuid = "aaaaaaaa-0000-0000-0000-000000000002",
+            channelId = HawkNetCrypto.deriveChannelId(key),
+            createdAtMs = 1_764_730_000_000L,
+            // A caller-supplied DEFLATE bit must never be trusted when the plaintext was not compressed.
+            flags = HawkNetProtocol.ENVELOPE_FLAG_DEFLATE,
+            plaintext = plaintext,
+        )
+        assertEquals(0, envelope.flags and HawkNetProtocol.ENVELOPE_FLAG_DEFLATE)
+        assertEquals(plaintext, HawkNetCrypto.openEnvelope(key, envelope))
+    }
+
+    @Test
+    fun maxSizeJsonPayloadStillFitsEnvelopeAfterSealing() {
+        val key = HawkNetCrypto.generateChannelKey()
+        val random = java.util.Random(7)
+        val json = buildString {
+            append("{\"n\":\"")
+            while (length < HawkNetProtocol.MAX_RECORD_JSON_BYTES - 2) append(('a' + random.nextInt(26)))
+            append("\"}")
+        }
+        val plaintext = RecordPlaintext("match_report", "a1b2c3d4", json)
+        val envelope = HawkNetCrypto.sealEnvelope(
+            keyBytes = key,
+            uuid = "aaaaaaaa-0000-0000-0000-000000000003",
+            channelId = HawkNetCrypto.deriveChannelId(key),
+            createdAtMs = 1_764_730_000_000L,
+            plaintext = plaintext,
+        )
+        assertTrue(envelope.payloadBytes.size <= HawkNetProtocol.MAX_ENVELOPE_PAYLOAD_BYTES)
+        assertEquals(plaintext, HawkNetCrypto.openEnvelope(key, envelope))
     }
 
     private fun assertAeadFailure(block: () -> Unit) {

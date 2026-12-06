@@ -35,6 +35,12 @@ internal class BleGattServerController(
 
     private val connectionsByAddress = ConcurrentHashMap<String, ServerMeshConnection>()
 
+    /**
+     * Pre-API-33 notifies go through the single shared [txChar]'s mutable `value`, so concurrent
+     * notifies to different Peers must not interleave the set-value + notify pair.
+     */
+    private val legacyNotifyLock = Any()
+
     fun start(onIncomingConnection: (MeshConnection) -> Unit): Boolean {
         if (gattServer != null) return true
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -107,7 +113,7 @@ internal class BleGattServerController(
         @Volatile
         override var mtu: Int = HawkNetProtocol.DEFAULT_MTU
 
-        private val inbound = Channel<ByteArray>(Channel.UNLIMITED)
+        private val inbound = Channel<ByteArray>(INBOUND_FRAME_CAPACITY)
         override val incomingFrames: ReceiveChannel<ByteArray> = inbound
 
         private val notifyMutex = Mutex()
@@ -115,7 +121,13 @@ internal class BleGattServerController(
         private var notifyWaiter: CompletableDeferred<Int>? = null
 
         fun onFrameReceived(bytes: ByteArray) {
-            inbound.trySend(bytes)
+            val result = inbound.trySend(bytes)
+            if (result.isFailure && !result.isClosed) {
+                // A stalled consumer would otherwise buffer frames without limit; dropping a chunk would
+                // silently corrupt reassembly, so fail the Sync Session instead.
+                log("Server: inbound frame queue full for ${device.address}; closing connection")
+                inbound.close()
+            }
         }
 
         fun onNotificationSent(status: Int) {
@@ -132,10 +144,12 @@ internal class BleGattServerController(
                 val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     server.notifyCharacteristicChanged(device, char, false, frame) == BluetoothGatt.GATT_SUCCESS
                 } else {
-                    @Suppress("DEPRECATION")
-                    char.value = frame
-                    @Suppress("DEPRECATION")
-                    server.notifyCharacteristicChanged(device, char, false)
+                    synchronized(legacyNotifyLock) {
+                        @Suppress("DEPRECATION")
+                        char.value = frame
+                        @Suppress("DEPRECATION")
+                        server.notifyCharacteristicChanged(device, char, false)
+                    }
                 }
                 if (!started) {
                     notifyWaiter = null
@@ -204,5 +218,10 @@ internal class BleGattServerController(
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
             connectionsByAddress[device.address]?.onNotificationSent(status)
         }
+    }
+
+    private companion object {
+        /** Bounded per-connection inbound queue (~512 KB worst case at the max 512-byte ATT payload). */
+        const val INBOUND_FRAME_CAPACITY = 1_024
     }
 }

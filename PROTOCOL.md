@@ -95,10 +95,20 @@ Examples:
 
 ### Compression and CRC32 integrity
 
-- For `MANIFEST` (`0x01`), `WANT` (`0x02`), `RECORD` (`0x03`), `BUCKET_REQ` (`0x05`), and `BUCKET_UUIDS` (`0x06`), the reassembled message body is:
+- For `MANIFEST` (`0x01`), `WANT` (`0x02`), `BUCKET_REQ` (`0x05`), and `BUCKET_UUIDS` (`0x06`), the reassembled message body is:
   `4B CRC32 (big-endian, IEEE 802.3 over uncompressed raw bytes) || gzip(raw)`
 - Receivers MUST enforce a decompression cap (`135,168` bytes, equal to `MAX_ENVELOPE_PAYLOAD_BYTES * 4`) and verify that `CRC32(gunzip(compressed)) == expectedCrc` before decoding the message.
+- For `RECORD` (`0x03`), the reassembled message body is **not** gzipped, because AES-256-GCM ciphertext is incompressible and gzip would only add ~20 bytes of header per Record. Record plaintext is compressed *before* encryption instead (Section 4):
+  `4B CRC32 (big-endian, IEEE 802.3 over raw bytes) || raw Envelope`
+- Receivers MUST verify `CRC32(raw) == expectedCrc` before decoding a `RECORD`.
 - For `SYNC_DONE` (`0x04`), the message body is empty (`0` bytes), encoded as a single 8-byte frame with `chunkIndex = 0` and `totalChunks = 1`.
+
+### Reassembly limits
+
+Receivers bound per-connection reassembly state so a stalled or hostile Peer cannot exhaust memory:
+- At most `8` concurrently reassembling transfers (`MAX_IN_FLIGHT_TRANSFERS`), keyed by `(frameType, transferId)`. Starting a ninth evicts the oldest incomplete transfer.
+- At most `136,192` bytes (`MAX_REASSEMBLED_BODY_BYTES = MAX_ENVELOPE_PAYLOAD_BYTES * 4 + 1024`) of chunk payload per transfer. A transfer that exceeds this is discarded.
+- A frame whose `totalChunks` disagrees with an in-flight transfer of the same key discards that transfer.
 
 ## 4. Cryptography and opaque Channel IDs
 
@@ -134,6 +144,16 @@ Before encryption, the Record's private fields are packed into a big-endian bina
 | `originPeerId` | `originPeerIdLen` B | UTF-8 `Peer ID` hex string of the authoring Peer |
 | `jsonPayload` | remaining bytes | UTF-8 JSON string, maximum `32,768` bytes (`32 KB`) |
 
+### Plaintext compression (Envelope `flags` bit 0)
+
+Before encryption, the sender compresses the packed plaintext with raw DEFLATE (RFC 1951, no zlib or gzip header). It keeps the compressed form only if it is strictly smaller than the packed plaintext.
+- If compressed: set Envelope `flags` bit 0 (`ENVELOPE_FLAG_DEFLATE = 0x01`) and encrypt the DEFLATE stream.
+- Otherwise: clear bit 0 and encrypt the packed plaintext as-is.
+
+Because `flags` is bound in the AAD, a relay cannot toggle the compression bit without failing GCM verification. After decrypting, a receiver whose Envelope has bit 0 set MUST inflate the plaintext with an output cap of `32,866` bytes (`1 + 64 + 1 + 32 + 32,768`). It MUST reject the Record if the stream is truncated, has trailing bytes, or exceeds the cap. Senders MUST NOT set bit 0 on an uncompressed plaintext.
+
+Typical ~2 KB JSON scouting reports compress about 2.5-3x, so this reduces BLE airtime for every Record. Gzipping ciphertext does not help, because ciphertext is incompressible.
+
 ### AES-256-GCM encryption and AAD binding
 
 Records are encrypted with `AES-256-GCM` (`AES/GCM/NoPadding`):
@@ -141,6 +161,7 @@ Records are encrypted with `AES-256-GCM` (`AES/GCM/NoPadding`):
 - **IV (nonce):** Fresh random 12-byte (`GCM_IV_BYTES = 12`) value per Record.
 - **Authentication tag:** 128 bits (`GCM_TAG_BYTES = 16`).
 - **AAD:** The exact immutable cleartext `Envelope` prefix (`aadBytes` defined in Section 5).
+- **Plaintext:** the packed plaintext above, raw-DEFLATE compressed when `flags` bit 0 is set.
 - **Sealed payload (`payloadBytes`):** `12B IV || ciphertext || 16B GCM tag`. Minimum length is `28` bytes; maximum is `33,792` bytes (`32 KB + 1024 B`).
 
 Because `protocolVersion`, `flags`, `channelId`, `uuid`, `createdAtMs`, `ttlSec`, and `maxHops` are bound as AAD, any modification to those metadata fields or transplantation of a ciphertext into another Channel fails GCM tag verification on member Peers. `hopCount` is intentionally excluded from AAD so relay Peers can increment it on each hop without holding the Channel key.
@@ -152,7 +173,7 @@ The raw (uncompressed) body of a `RECORD` message is a single big-endian binary 
 | Section | Field | Length | Type / Constraints |
 | --- | --- | --- | --- |
 | **AAD** | `protocolVersion` | 1 B | uint8, must be `1` |
-| **AAD** | `flags` | 1 B | uint8, `0` in v1 |
+| **AAD** | `flags` | 1 B | uint8. Bit 0 (`0x01`) = plaintext is raw-DEFLATE compressed (Section 4). Bits 1..7 reserved `0`. |
 | **AAD** | `channelId` | 8 B | Opaque derived Channel ID |
 | **AAD** | `uuidLen` | 1 B | uint8, `1..64` |
 | **AAD** | `uuid` | `uuidLen` B | UTF-8 Record UUID |
@@ -169,7 +190,7 @@ When a Peer receives an `Envelope`:
 1. Reject if `protocolVersion != 1` or `payloadBytes.size < 28`.
 2. Compute `effectiveMaxHops = min(envelope.maxHops, localConfig.maxHops)`. Reject if `envelope.hopCount >= effectiveMaxHops`.
 3. Set stored `hopCount = min(envelope.hopCount + 1, 255)`.
-4. If the Peer is subscribed to `channelId`: decrypt and verify the AES-256-GCM tag with `aadBytes`. Reject tampered or transplanted Envelopes. Store durably (`isRelayBuffer = false`).
+4. If the Peer is subscribed to `channelId`: decrypt and verify the AES-256-GCM tag with `aadBytes`, then inflate the plaintext if `flags` bit 0 is set. Reject tampered or transplanted Envelopes and plaintext that does not inflate. Store durably (`isRelayBuffer = false`).
 5. If the Peer is not subscribed to `channelId`: store in the bounded `Relay Buffer` (`isRelayBuffer = true`) subject to the guardrails in Section 7.
 6. If a Peer later joins a Channel for which it already holds buffered Envelopes, it verifies each buffered Envelope against the Channel key, deletes any invalid entries, and promotes valid entries to durable Subscribed storage.
 

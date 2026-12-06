@@ -31,6 +31,9 @@ internal object HawkNetProtocol {
     const val SCAN_FLAG_WILLINGNESS_MASK = 0x03
     const val SCAN_FLAG_RESERVED_MASK = 0x0C
     const val DEFAULT_ENVELOPE_FLAGS = 0
+
+    /** Envelope `flags` bit 0: the sealed plaintext is raw-DEFLATE compressed before AES-256-GCM. */
+    const val ENVELOPE_FLAG_DEFLATE = 0x01
     const val DEFAULT_TTL_SEC = 7_200
     const val DEFAULT_MAX_HOPS = 8
 
@@ -65,6 +68,18 @@ internal object HawkNetProtocol {
     const val FRAME_BUCKET_REQ: Byte = 0x05
     const val FRAME_BUCKET_UUIDS: Byte = 0x06
 
+    /** Cap on concurrently reassembling transfers per connection; oldest transfer is evicted first. */
+    const val MAX_IN_FLIGHT_TRANSFERS = 8
+
+    /** Cap on the reassembled body of one message (4B CRC32 + compressed/raw body). */
+    const val MAX_REASSEMBLED_BODY_BYTES = MAX_ENVELOPE_PAYLOAD_BYTES * 4 + 1024
+
+    private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+    private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
+
+    /** Thread-confined reusable SHA-256 digest; callers must not retain it across suspension points. */
+    fun sha256(): MessageDigest = sha256Local.get().also { it.reset() }
+
     fun computeStateDigest(sortedUuids: List<String>): ByteArray =
         sha256OverSortedUuids(sortedUuids).copyOf(DIGEST_BYTES)
 
@@ -74,7 +89,7 @@ internal object HawkNetProtocol {
     }
 
     fun bucketForUuid(uuid: String): Int {
-        val md = MessageDigest.getInstance("SHA-256")
+        val md = sha256()
         val hash = md.digest(uuid.toByteArray(Charsets.UTF_8))
         return (hash[0].toInt() and 0xFF) ushr 4
     }
@@ -101,7 +116,7 @@ internal object HawkNetProtocol {
     }
 
     private fun sha256OverSortedUuids(sortedUuids: List<String>): ByteArray {
-        val md = MessageDigest.getInstance("SHA-256")
+        val md = sha256()
         for (i in sortedUuids.indices) {
             if (i > 0) md.update('\n'.code.toByte())
             md.update(sortedUuids[i].toByteArray(Charsets.UTF_8))
@@ -109,14 +124,26 @@ internal object HawkNetProtocol {
         return md.digest()
     }
 
-    fun toHex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+    fun toHex(bytes: ByteArray): String = toHex(bytes, 0, bytes.size)
+
+    fun toHex(bytes: ByteArray, offset: Int, length: Int): String {
+        val out = CharArray(length * 2)
+        for (i in 0 until length) {
+            val v = bytes[offset + i].toInt() and 0xFF
+            out[i * 2] = HEX_DIGITS[v ushr 4]
+            out[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
+        }
+        return String(out)
+    }
 
     fun fromHex(hex: String): ByteArray {
-        val normalized = hex.lowercase()
-        require(normalized.length % 2 == 0) { "Hex string must have even length" }
-        val out = ByteArray(normalized.length / 2)
+        require(hex.length % 2 == 0) { "Hex string must have even length" }
+        val out = ByteArray(hex.length / 2)
         for (i in out.indices) {
-            out[i] = normalized.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            val hi = Character.digit(hex[i * 2], 16)
+            val lo = Character.digit(hex[i * 2 + 1], 16)
+            require(hi >= 0 && lo >= 0) { "Invalid hex character in \"$hex\"" }
+            out[i] = ((hi shl 4) or lo).toByte()
         }
         return out
     }
@@ -156,8 +183,8 @@ internal object HawkNetProtocol {
         val version = (versionAndFlags ushr 4) and 0x0F
         val flags = versionAndFlags and 0x0F
         if (version != PROTOCOL_VERSION) return null
-        val peerIdHex = toHex(data.copyOfRange(1, 1 + PEER_ID_BYTES))
-        val digestHex = toHex(data.copyOfRange(1 + PEER_ID_BYTES, SERVICE_DATA_BYTES))
+        val peerIdHex = toHex(data, 1, PEER_ID_BYTES)
+        val digestHex = toHex(data, 1 + PEER_ID_BYTES, DIGEST_BYTES)
         return ServiceData(
             protocolVersion = version,
             flags = flags,
@@ -177,7 +204,7 @@ internal object HawkNetProtocol {
         val localIsHigher = local > remote
         val minBytes = if (localIsHigher) remoteBytes else localBytes
         val maxBytes = if (localIsHigher) localBytes else remoteBytes
-        val md = MessageDigest.getInstance("SHA-256")
+        val md = sha256()
         md.update(minBytes)
         md.update(maxBytes)
         val higherInitiates = (md.digest()[0].toInt() and 0x01) == 1
@@ -190,10 +217,15 @@ internal object HawkNetProtocol {
         return bos.toByteArray()
     }
 
-    fun gunzip(input: ByteArray, maxOutputBytes: Int = MAX_ENVELOPE_PAYLOAD_BYTES * 4): ByteArray {
-        GZIPInputStream(ByteArrayInputStream(input)).use { gis ->
+    fun gunzip(
+        input: ByteArray,
+        offset: Int = 0,
+        length: Int = input.size - offset,
+        maxOutputBytes: Int = MAX_ENVELOPE_PAYLOAD_BYTES * 4,
+    ): ByteArray {
+        GZIPInputStream(ByteArrayInputStream(input, offset, length)).use { gis ->
             val out = ByteArrayOutputStream()
-            val buf = ByteArray(1024)
+            val buf = ByteArray(4096)
             var total = 0
             while (true) {
                 val n = gis.read(buf)
@@ -206,9 +238,9 @@ internal object HawkNetProtocol {
         }
     }
 
-    fun crc32(bytes: ByteArray): Int {
+    fun crc32(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): Int {
         val crc = CRC32()
-        crc.update(bytes)
+        crc.update(bytes, offset, length)
         return crc.value.toInt()
     }
 }
@@ -698,7 +730,8 @@ internal object FrameCodec {
             }
             is HawkNetMessage.Record -> {
                 frameType = HawkNetProtocol.FRAME_RECORD
-                bodyBytes = wrapWithCrcAndGzip(message.envelope.toWireBytes())
+                // Envelope ciphertext is incompressible (plaintext is DEFLATEd before sealing), so no gzip.
+                bodyBytes = wrapWithCrc(message.envelope.toWireBytes())
             }
             HawkNetMessage.SyncDone -> {
                 frameType = HawkNetProtocol.FRAME_SYNC_DONE
@@ -735,6 +768,13 @@ internal object FrameCodec {
         return frames
     }
 
+    private fun wrapWithCrc(raw: ByteArray): ByteArray {
+        val out = ByteArray(4 + raw.size)
+        ByteBuffer.wrap(out, 0, 4).order(ByteOrder.BIG_ENDIAN).putInt(HawkNetProtocol.crc32(raw))
+        System.arraycopy(raw, 0, out, 4, raw.size)
+        return out
+    }
+
     private fun wrapWithCrcAndGzip(raw: ByteArray): ByteArray {
         val crc = HawkNetProtocol.crc32(raw)
         val gz = HawkNetProtocol.gzip(raw)
@@ -748,13 +788,23 @@ internal object FrameCodec {
     fun unwrapAndVerify(body: ByteArray): ByteArray {
         require(body.size >= 4) { "Truncated payload" }
         val expectedCrc = ByteBuffer.wrap(body, 0, 4).order(ByteOrder.BIG_ENDIAN).int
-        val compressed = body.copyOfRange(4, body.size)
-        val raw = HawkNetProtocol.gunzip(compressed)
+        val raw = HawkNetProtocol.gunzip(body, offset = 4)
         val actualCrc = HawkNetProtocol.crc32(raw)
         require(actualCrc == expectedCrc) {
             "CRC32 mismatch: expected $expectedCrc, got $actualCrc"
         }
         return raw
+    }
+
+    /** Verifies an uncompressed `CRC32 || raw` body (used by `RECORD`) and returns the raw bytes. */
+    fun unwrapAndVerifyUncompressed(body: ByteArray): ByteArray {
+        require(body.size >= 4) { "Truncated payload" }
+        val expectedCrc = ByteBuffer.wrap(body, 0, 4).order(ByteOrder.BIG_ENDIAN).int
+        val actualCrc = HawkNetProtocol.crc32(body, offset = 4)
+        require(actualCrc == expectedCrc) {
+            "CRC32 mismatch: expected $expectedCrc, got $actualCrc"
+        }
+        return body.copyOfRange(4, body.size)
     }
 
     private fun writeHeader(
@@ -775,9 +825,17 @@ internal object FrameCodec {
 
 internal class FrameReassembler {
     private data class Key(val frameType: Byte, val transferId: Int)
-    private data class InFlight(val totalChunks: Int, val chunks: Array<ByteArray?>, var received: Int = 0)
+    private class InFlight(val totalChunks: Int) {
+        val chunks: Array<ByteArray?> = arrayOfNulls(totalChunks)
+        var received: Int = 0
+        var bytes: Int = 0
+    }
 
-    private val inFlight = HashMap<Key, InFlight>()
+    // Insertion-ordered so the oldest stalled transfer is evicted first when the cap is hit.
+    private val inFlight = LinkedHashMap<Key, InFlight>()
+
+    internal val inFlightCount: Int
+        get() = inFlight.size
 
     fun onFrame(frame: ByteArray): HawkNetMessage? {
         if (frame.size < HawkNetProtocol.FRAME_HEADER_BYTES) return null
@@ -790,24 +848,45 @@ internal class FrameReassembler {
         val totalChunks = buf.short.toInt() and 0xFFFF
         if (totalChunks <= 0 || chunkIndex >= totalChunks) return null
 
-        val payload = frame.copyOfRange(HawkNetProtocol.FRAME_HEADER_BYTES, frame.size)
+        val payloadLen = frame.size - HawkNetProtocol.FRAME_HEADER_BYTES
         val key = Key(frameType, transferId)
-        val state = inFlight.getOrPut(key) { InFlight(totalChunks, arrayOfNulls(totalChunks)) }
-        if (state.totalChunks != totalChunks) {
+
+        // Fast path: single-chunk message never touches the in-flight map.
+        if (totalChunks == 1) {
+            inFlight.remove(key)
+            if (payloadLen > HawkNetProtocol.MAX_REASSEMBLED_BODY_BYTES) return null
+            return decodeMessage(frameType, frame.copyOfRange(HawkNetProtocol.FRAME_HEADER_BYTES, frame.size))
+        }
+
+        var state = inFlight[key]
+        if (state != null && state.totalChunks != totalChunks) {
             inFlight.remove(key)
             return null
         }
+        if (state == null) {
+            while (inFlight.size >= HawkNetProtocol.MAX_IN_FLIGHT_TRANSFERS) {
+                val oldest = inFlight.keys.iterator()
+                oldest.next()
+                oldest.remove()
+            }
+            state = InFlight(totalChunks)
+            inFlight[key] = state
+        }
 
         if (state.chunks[chunkIndex] == null) {
-            state.chunks[chunkIndex] = payload
+            if (state.bytes + payloadLen > HawkNetProtocol.MAX_REASSEMBLED_BODY_BYTES) {
+                inFlight.remove(key)
+                return null
+            }
+            state.chunks[chunkIndex] = frame.copyOfRange(HawkNetProtocol.FRAME_HEADER_BYTES, frame.size)
             state.received++
+            state.bytes += payloadLen
         }
 
         if (state.received < state.totalChunks) return null
         inFlight.remove(key)
 
-        val totalBytes = state.chunks.sumOf { it?.size ?: 0 }
-        val combined = ByteArray(totalBytes)
+        val combined = ByteArray(state.bytes)
         var offset = 0
         for (chunk in state.chunks) {
             val c = chunk ?: return null
@@ -831,7 +910,7 @@ internal class FrameReassembler {
                 HawkNetMessage.Want(uuids)
             }
             HawkNetProtocol.FRAME_RECORD -> {
-                val raw = FrameCodec.unwrapAndVerify(body)
+                val raw = FrameCodec.unwrapAndVerifyUncompressed(body)
                 HawkNetMessage.Record(RecordEnvelope.fromWireBytes(raw))
             }
             HawkNetProtocol.FRAME_BUCKET_REQ -> {

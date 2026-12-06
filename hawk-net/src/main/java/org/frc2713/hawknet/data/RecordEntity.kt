@@ -9,6 +9,7 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["channelIdHex", "receivedAtMs"]),
         Index(value = ["isRelayBuffer", "receivedAtMs"]),
+        Index(value = ["receivedAtMs"]),
     ],
 )
 internal data class RecordEntity(

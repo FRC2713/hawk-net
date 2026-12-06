@@ -62,9 +62,9 @@ sequenceDiagram
     B->>A: MANIFEST (per-Channel subscribed/relaying UUIDs)
     B->>A: WANT (subscribed first, then capped foreign)
     A->>B: WANT (subscribed first, then capped foreign)
-    B->>A: RECORD frames (encrypted Envelopes, gzip + CRC32)
+    B->>A: RECORD frames (DEFLATE-then-encrypt Envelopes + CRC32)
     B->>A: SYNC_DONE
-    A->>B: RECORD frames (encrypted Envelopes, gzip + CRC32)
+    A->>B: RECORD frames (DEFLATE-then-encrypt Envelopes + CRC32)
     A->>B: SYNC_DONE
     A->>B: Disconnect cleanly
     Note over A,B: Both recompute State Digest and re-advertise

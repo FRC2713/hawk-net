@@ -3,6 +3,8 @@ package org.frc2713.hawknet.data
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.frc2713.hawknet.engine.MeshLocalStore
+import org.frc2713.hawknet.engine.RelayBufferEntry
+import org.frc2713.hawknet.engine.RelayBufferSnapshot
 import org.frc2713.hawknet.engine.StoredChannel
 import org.frc2713.hawknet.engine.StoredEnvelope
 
@@ -41,6 +43,32 @@ internal class RoomMeshLocalStore(
     override suspend fun getRelayBufferEnvelopes(): List<StoredEnvelope> {
         return recordDao.getRelayBufferOldestFirst().map { it.toStored() }
     }
+
+    override suspend fun getRelayBufferEntries(): List<RelayBufferEntry> {
+        return recordDao.getRelayBufferEntriesOldestFirst().map {
+            RelayBufferEntry(
+                uuid = it.uuid,
+                channelIdHex = it.channelIdHex,
+                createdAtMs = it.createdAtMs,
+                ttlSec = it.ttlSec,
+                receivedAtMs = it.receivedAtMs,
+                wireSizeBytes = it.wireSizeBytes,
+            )
+        }
+    }
+
+    override suspend fun getRelayBufferTotals(): RelayBufferSnapshot {
+        val totals = recordDao.getRelayBufferTotals()
+        return RelayBufferSnapshot(recordCount = totals.recordCount, totalBytes = totals.totalBytes)
+    }
+
+    override suspend fun countSubscribedRecords(subscribedChannelIds: Set<String>): Int {
+        if (subscribedChannelIds.isEmpty()) return 0
+        return recordDao.countNonRelayByChannel()
+            .sumOf { if (it.channelIdHex in subscribedChannelIds) it.recordCount else 0 }
+    }
+
+    override suspend fun containsUuid(uuid: String): Boolean = recordDao.containsUuid(uuid)
 
     override suspend fun getAllUuidsSorted(): List<String> {
         return recordDao.getAllUuidsSorted()
@@ -91,6 +119,8 @@ private fun StoredChannel.toEntity(): ChannelEntity = ChannelEntity(
     joinedAtMs = joinedAtMs,
 )
 
+// Room materializes a fresh ByteArray per cursor row and copies on bind, so record payloads are passed
+// through without defensive copies (payloads up to ~33 KB each).
 private fun RecordEntity.toStored(): StoredEnvelope = StoredEnvelope(
     uuid = uuid,
     channelIdHex = channelIdHex,
@@ -100,7 +130,7 @@ private fun RecordEntity.toStored(): StoredEnvelope = StoredEnvelope(
     ttlSec = ttlSec,
     hopCount = hopCount,
     maxHops = maxHops,
-    payloadBytes = payloadBytes.copyOf(),
+    payloadBytes = payloadBytes,
     receivedAtMs = receivedAtMs,
     isRelayBuffer = isRelayBuffer,
 )
@@ -114,7 +144,7 @@ private fun StoredEnvelope.toEntity(): RecordEntity = RecordEntity(
     ttlSec = ttlSec,
     hopCount = hopCount,
     maxHops = maxHops,
-    payloadBytes = payloadBytes.copyOf(),
+    payloadBytes = payloadBytes,
     receivedAtMs = receivedAtMs,
     isRelayBuffer = isRelayBuffer,
 )

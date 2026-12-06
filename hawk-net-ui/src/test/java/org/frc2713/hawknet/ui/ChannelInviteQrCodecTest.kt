@@ -2,8 +2,10 @@ package org.frc2713.hawknet.ui
 
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
@@ -74,27 +76,41 @@ class ChannelInviteQrCodecTest {
     }
 
     @Test
-    fun `extractLuminancePlane strips padded rowStride and decodes valid QR`() {
+    fun `decodeLuminance reads padded rowStride plane in place without repacking`() {
         val uri = "hawknet://v1/channel?k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&name=Playoffs"
         val matrix = ChannelInviteQrCodec.encode(uri)
         val image = ChannelInviteQrCodec.renderToGrayscale(matrix, modulePixels = 4, quietZoneModules = 4)
         val rowStride = image.width + 16
-        val padded = ByteArray(rowStride * image.height) { 0x55 }
+        // CameraX planes may omit the padding after the final row.
+        val padded = ByteArray(rowStride * (image.height - 1) + image.width) { 0x55 }
         for (y in 0 until image.height) {
             System.arraycopy(image.luminance, y * image.width, padded, y * rowStride, image.width)
         }
 
-        val extracted = extractLuminancePlane(
-            buffer = java.nio.ByteBuffer.wrap(padded),
-            width = image.width,
-            height = image.height,
-            rowStride = rowStride,
-        )
-        val decoded = ChannelInviteQrCodec.decodeLuminance(extracted, image.width, image.height)
+        val copied = copyLuminancePlane(java.nio.ByteBuffer.wrap(padded), reuse = null)
+        val decoded = ChannelInviteQrCodec.decodeLuminance(copied, image.width, image.height, rowStride)
 
         assertTrue("Expected Valid result, got $decoded", decoded is ChannelInviteValidationResult.Valid)
         val valid = decoded as ChannelInviteValidationResult.Valid
         assertEquals(uri, valid.uri)
         assertEquals("Playoffs", valid.channelName)
+    }
+
+    @Test
+    fun `copyLuminancePlane reuses a large enough scratch buffer`() {
+        val scratch = ByteArray(64)
+        val plane = ByteArray(48) { it.toByte() }
+        val out = copyLuminancePlane(java.nio.ByteBuffer.wrap(plane), reuse = scratch)
+        assertSame(scratch, out)
+        assertArrayEquals(plane, out.copyOf(plane.size))
+
+        val grown = copyLuminancePlane(java.nio.ByteBuffer.wrap(ByteArray(128)), reuse = scratch)
+        assertEquals(128, grown.size)
+    }
+
+    @Test
+    fun `decodeLuminance rejects rowStride narrower than width or truncated planes`() {
+        assertNull(ChannelInviteQrCodec.decodeLuminance(ByteArray(100), width = 10, height = 10, rowStride = 9))
+        assertNull(ChannelInviteQrCodec.decodeLuminance(ByteArray(100), width = 10, height = 10, rowStride = 12))
     }
 }

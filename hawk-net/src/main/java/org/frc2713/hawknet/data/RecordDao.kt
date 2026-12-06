@@ -6,6 +6,33 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Exact Envelope wire size computed in SQLite without materializing the payload BLOB:
+ * 1+1+8+1 (version, flags, channelId, uuidLen) + 8+4+1+1+4 (createdAt, ttl, maxHops, hopCount, payloadLen).
+ * Must match `StoredEnvelope.wireSizeBytes()`.
+ */
+private const val ENVELOPE_WIRE_SIZE_SQL = "29 + length(CAST(uuid AS BLOB)) + length(payloadBytes)"
+
+/** Blob-free Relay Buffer row; `wireSizeBytes` = 29B fixed Envelope header + UTF-8 uuid + payload. */
+internal data class RelayBufferEntryRow(
+    val uuid: String,
+    val channelIdHex: String,
+    val createdAtMs: Long,
+    val ttlSec: Int,
+    val receivedAtMs: Long,
+    val wireSizeBytes: Int,
+)
+
+internal data class RelayBufferTotalsRow(
+    val recordCount: Int,
+    val totalBytes: Long,
+)
+
+internal data class ChannelRecordCountRow(
+    val channelIdHex: String,
+    val recordCount: Int,
+)
+
 @Dao
 internal interface RecordDao {
     @Query("SELECT * FROM records ORDER BY receivedAtMs DESC")
@@ -22,6 +49,28 @@ internal interface RecordDao {
 
     @Query("SELECT * FROM records WHERE isRelayBuffer = 1 ORDER BY receivedAtMs ASC, uuid ASC")
     suspend fun getRelayBufferOldestFirst(): List<RecordEntity>
+
+    @Query(
+        "SELECT uuid, channelIdHex, createdAtMs, ttlSec, receivedAtMs, " +
+            "($ENVELOPE_WIRE_SIZE_SQL) AS wireSizeBytes " +
+            "FROM records WHERE isRelayBuffer = 1 ORDER BY receivedAtMs ASC, uuid ASC",
+    )
+    suspend fun getRelayBufferEntriesOldestFirst(): List<RelayBufferEntryRow>
+
+    @Query(
+        "SELECT COUNT(*) AS recordCount, COALESCE(SUM($ENVELOPE_WIRE_SIZE_SQL), 0) AS totalBytes " +
+            "FROM records WHERE isRelayBuffer = 1",
+    )
+    suspend fun getRelayBufferTotals(): RelayBufferTotalsRow
+
+    @Query(
+        "SELECT channelIdHex, COUNT(*) AS recordCount FROM records " +
+            "WHERE isRelayBuffer = 0 GROUP BY channelIdHex",
+    )
+    suspend fun countNonRelayByChannel(): List<ChannelRecordCountRow>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM records WHERE uuid = :uuid)")
+    suspend fun containsUuid(uuid: String): Boolean
 
     @Query("SELECT uuid FROM records ORDER BY uuid ASC")
     suspend fun getAllUuidsSorted(): List<String>

@@ -94,11 +94,17 @@ object ChannelInviteQrCodec {
         EncodeHintType.CHARACTER_SET to Charsets.UTF_8.name(),
     )
 
-    private val decodeHints: Map<DecodeHintType, Any> = mapOf(
+    /** Live camera frames: the next frame is a free retry, so skip ZXing's expensive TRY_HARDER pass. */
+    private val liveDecodeHints: Map<DecodeHintType, Any> = mapOf(
         DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-        DecodeHintType.TRY_HARDER to true,
         DecodeHintType.CHARACTER_SET to Charsets.UTF_8.name(),
     )
+
+    /** Single still images (e.g. a picked Bitmap) get one shot, so search harder. */
+    private val stillDecodeHints: Map<DecodeHintType, Any> = liveDecodeHints + (DecodeHintType.TRY_HARDER to true)
+
+    // QRCodeReader holds a reusable Decoder and is not thread-safe; keep one per decoding thread.
+    private val readers = ThreadLocal.withInitial { QRCodeReader() }
 
     /**
      * Validates [inviteUri] as a `hawknet://v1/channel?...` Channel Invite and encodes it into a [QrMatrix].
@@ -201,11 +207,27 @@ object ChannelInviteQrCodec {
         luminance: ByteArray,
         width: Int,
         height: Int,
+    ): ChannelInviteValidationResult? = decodeLuminance(luminance, width, height, rowStride = width)
+
+    /**
+     * Zero-copy variant of [decodeLuminance] for padded Y-planes: [luminance] holds `height` rows of
+     * [rowStride] bytes (the last row may be truncated to `width`), exactly as CameraX delivers them.
+     *
+     * @return `null` if no QR code was detected in the frame; otherwise a [ChannelInviteValidationResult].
+     */
+    fun decodeLuminance(
+        luminance: ByteArray,
+        width: Int,
+        height: Int,
+        rowStride: Int,
     ): ChannelInviteValidationResult? {
-        if (width <= 0 || height <= 0 || luminance.size < width * height) return null
+        if (width <= 0 || height <= 0 || rowStride < width) return null
+        if (luminance.size < rowStride * (height - 1) + width) return null
+        // PlanarYUVLuminanceSource validates left+width <= dataWidth and top+height <= dataHeight only,
+        // and reads each row at `y * dataWidth`, so a truncated final row is safe.
         val source = PlanarYUVLuminanceSource(
             luminance,
-            width,
+            rowStride,
             height,
             0,
             0,
@@ -213,7 +235,7 @@ object ChannelInviteQrCodec {
             height,
             false,
         )
-        return decodeBinaryBitmap(BinaryBitmap(HybridBinarizer(source)))
+        return decodeBinaryBitmap(BinaryBitmap(HybridBinarizer(source)), liveDecodeHints)
     }
 
     /**
@@ -229,16 +251,22 @@ object ChannelInviteQrCodec {
     ): ChannelInviteValidationResult? {
         if (width <= 0 || height <= 0 || pixels.size < width * height) return null
         val source = RGBLuminanceSource(width, height, pixels)
-        return decodeBinaryBitmap(BinaryBitmap(HybridBinarizer(source)))
+        return decodeBinaryBitmap(BinaryBitmap(HybridBinarizer(source)), stillDecodeHints)
     }
 
-    private fun decodeBinaryBitmap(bitmap: BinaryBitmap): ChannelInviteValidationResult? {
+    private fun decodeBinaryBitmap(
+        bitmap: BinaryBitmap,
+        hints: Map<DecodeHintType, Any>,
+    ): ChannelInviteValidationResult? {
+        val reader = readers.get()
         val rawText = try {
-            QRCodeReader().decode(bitmap, decodeHints).text
+            reader.decode(bitmap, hints).text
         } catch (_: NotFoundException) {
             return null
         } catch (_: Exception) {
             return null
+        } finally {
+            reader.reset()
         }
         return ChannelInviteValidator.validate(rawText)
     }

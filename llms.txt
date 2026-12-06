@@ -162,7 +162,7 @@ fun MeshControls(client: HawkNetClient) {
 }
 ```
 
-`ChannelInviteJoinDialog` includes a built-in CameraX QR scanner (`ChannelInviteQrScannerDialog`) when tapping **Scan QR Code** (and requests `CAMERA` permission automatically). For custom camera pipelines, pass `onScanQrClick` and decode Y-plane frames with `ChannelInviteQrCodec.decodeLuminance(yBytes, width, height)`.
+`ChannelInviteJoinDialog` includes a built-in CameraX QR scanner (`ChannelInviteQrScannerDialog`) when tapping **Scan QR Code** (and requests `CAMERA` permission automatically). For custom camera pipelines, pass `onScanQrClick` and decode Y-plane frames with `ChannelInviteQrCodec.decodeLuminance(yBytes, width, height)`, or pass the padded plane as-is with `decodeLuminance(yBytes, width, height, rowStride)` so you don't have to repack each row.
 
 ## 4. Opt-in screen-off relaying (`HawkNetService`)
 
@@ -226,7 +226,8 @@ uplink.startDecryptedUplink(
     ),
 )
 
-// Mode B: Blind encrypted Envelopes (zero decryption, works for Relay Buffer too)
+// Mode B: Blind encrypted Envelopes (zero decryption, works for Relay Buffer too).
+// Servers that later decrypt these must inflate the plaintext (raw DEFLATE) when `flags & 0x01` is set (PROTOCOL.md §4).
 uplink.startBlindEnvelopeUplink(
     scope = appScope,
     client = mesh,
