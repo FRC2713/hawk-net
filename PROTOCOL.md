@@ -1,6 +1,6 @@
 # HawkNet v1 wire protocol specification
 
-This document defines the HawkNet wire protocol version 1 (`v1.0.0`). Any BLE implementation on Android, iOS, Flutter, desktop, or Raspberry Pi that follows this specification can join the shared FRC venue Mesh, relay opaque encrypted Records for other teams, and decrypt Records for Channels whose 256-bit key it holds.
+This document defines the HawkNet wire protocol version 1 (`v1.0.0-alpha.1`, pre-release). Any BLE implementation on Android, iOS, Flutter, desktop, or Raspberry Pi that follows this specification can join the shared FRC venue Mesh, relay opaque encrypted Records for other teams, and decrypt Records for Channels whose 256-bit key it holds.
 
 All multi-byte integers are big-endian (network byte order). Canonical terms (`Mesh`, `Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Sync Session`) follow [GLOSSARY.md](GLOSSARY.md).
 

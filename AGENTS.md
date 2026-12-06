@@ -1,0 +1,12 @@
+# HawkNet (`FRC2713/hawk-net`)
+
+Offline, BLE-only peer-to-peer encrypted gossip Mesh library for Android (`minSdk 31`), built by Red Hawk Robotics (FRC Team 2713).
+
+## Repo rules
+
+- **Never create ADRs in this repo.** Do not add `docs/adr/` files or ADR references. Document protocol decisions in `PROTOCOL.md` and domain vocabulary in `GLOSSARY.md`.
+- **Keep core `:hawk-net` strictly offline and UI-free.** Never add `INTERNET`, `CAMERA`, or Compose/UI dependencies or permissions to `:hawk-net`. UI components live in `:hawk-net-ui`; HTTP/TBA bridge helpers live in `:hawk-net-bridge`.
+- **Use canonical vocabulary from `GLOSSARY.md`** (`Mesh`, `Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Sync Session`).
+- **Keep `PROTOCOL.md` and `llms.txt` in sync** whenever wire formats or public APIs change.
+- **Test through the pure-JVM `MeshEngine` seam** (`./gradlew testDebugUnitTest` with JDK 21) before hardware testing on tablets.
+- **Keep secrets untouched.** Never read, print, copy, or commit `.env*`, `local.properties`, or key files.

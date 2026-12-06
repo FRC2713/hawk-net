@@ -61,7 +61,7 @@ val publishGroup = providers.gradleProperty("group").orNull?.takeIf { it.isNotBl
     ?: "com.github.FRC2713.hawk-net"
 val publishVersion = providers.gradleProperty("version").orNull
     ?.takeIf { it != "unspecified" && it.isNotBlank() }
-    ?: "1.0.0"
+    ?: "1.0.0-alpha.1"
 
 group = publishGroup
 version = publishVersion

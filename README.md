@@ -4,7 +4,7 @@ Open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android 
 
 FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the stands, cellular reception drops during busy matches, and scanning QR codes after every match slows down scouters. `hawk-net` syncs immutable JSON Records across nearby Android tablets over Bluetooth Low Energy alone, with no central server, no internet connection, and no per-match QR scanning.
 
-In `v1.0.0`, every team running a HawkNet-powered app shares one venue-wide BLE Mesh so neighboring teams' tablets relay traffic across the stands, while every team's Records stay end-to-end encrypted inside AES-256-GCM Channels.
+In `v1.0.0-alpha.1`, every team running a HawkNet-powered app shares one venue-wide BLE Mesh so neighboring teams' tablets relay traffic across the stands, while every team's Records stay end-to-end encrypted inside AES-256-GCM Channels.
 
 ![Shared venue BLE Mesh — every Peer relays blindly, only your team decrypts](docs/images/shared-mesh-relay.jpg)
 
@@ -15,11 +15,11 @@ In `v1.0.0`, every team running a HawkNet-powered app shares one venue-wide BLE 
 Paste this prompt into your scouting app's coding session:
 
 ```text
-Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0.
+Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0-alpha.1.
 Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and follow it exactly.
 
 Specifically:
-1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0 if this app uses Jetpack Compose).
+1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1 if this app uses Jetpack Compose).
 2. Wire HawkNetClient.create(this) with runtime HawkNetClient.REQUIRED_PERMISSIONS checks and start()/stop() in onStart()/onStop(). Keep the default Service UUID so we share the venue Mesh.
 3. Let the lead scout create an encrypted Channel via createChannel() and share it with ChannelInviteQrDialog, and let other tablets join via ChannelInviteJoinDialog (which includes the built-in CameraX QR scanner). Do not hardcode Channel keys or passphrases in git.
 4. Publish our scouting JSON reports through channel.publish(RecordTypes.MATCH_REPORT, json) and observe synced reports with channel.observeRecordsByType(RecordTypes.MATCH_REPORT).
@@ -28,7 +28,7 @@ Specifically:
 
 ### Manual setup
 
-1. Add `maven("https://jitpack.io")` to `settings.gradle.kts` and `implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0")` (plus optional `:hawk-net-ui:v1.0.0`) to `app/build.gradle.kts`.
+1. Add `maven("https://jitpack.io")` to `settings.gradle.kts` and `implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")` (plus optional `:hawk-net-ui:v1.0.0-alpha.1`) to `app/build.gradle.kts`.
 2. Create `HawkNetClient.create(this)`, request `HawkNetClient.REQUIRED_PERMISSIONS`, and call `start()` / `stop()` in `onStart()` / `onStop()`.
 3. Join or create an encrypted Channel (`createChannel()`, `joinFromUri(qrUri)`, or `joinChannel(passphrase)`), then call `channel.publish(...)` and `channel.observeRecordsByType(...)`. See [Examples](#examples) below for complete Kotlin and Compose snippets.
 
@@ -76,9 +76,9 @@ sequenceDiagram
 
 | Module | Artifact | Purpose |
 | --- | --- | --- |
-| Core Mesh | `com.github.FRC2713.hawk-net:hawk-net:v1.0.0` | Encrypted BLE Mesh engine, Room storage, `HawkNetClient`, `HawkNetChannel`, `HawkNetStats`, and opt-in `HawkNetService`. |
-| Compose UI (optional) | `com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0` | Drop-in Material 3 `HawkNetStatusBadge`, `HawkNetInspectorSheet`, QR `ChannelInviteQrDialog`, `ChannelInviteJoinDialog` (with built-in CameraX QR scanner), and pure-JVM QR codec. |
-| Internet Bridge (optional) | `com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0` | Opportunistic HTTP uplink (decrypted or blind encrypted Envelope export) and HTTP/TBA downlink into the offline Mesh. |
+| Core Mesh | `com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1` | Encrypted BLE Mesh engine, Room storage, `HawkNetClient`, `HawkNetChannel`, `HawkNetStats`, and opt-in `HawkNetService`. |
+| Compose UI (optional) | `com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1` | Drop-in Material 3 `HawkNetStatusBadge`, `HawkNetInspectorSheet`, QR `ChannelInviteQrDialog`, `ChannelInviteJoinDialog` (with built-in CameraX QR scanner), and pure-JVM QR codec. |
+| Internet Bridge (optional) | `com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1` | Opportunistic HTTP uplink (decrypted or blind encrypted Envelope export) and HTTP/TBA downlink into the offline Mesh. |
 
 ## Installation
 
@@ -100,13 +100,13 @@ Add the modules you need to your app's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0")
+    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
 
     // Optional Compose UI components
-    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0")
+    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1")
 
     // Optional HTTP/TBA uplink & downlink bridge
-    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0")
+    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1")
 }
 ```
 
@@ -328,8 +328,7 @@ hawk-net/
 ├── PROTOCOL.md             # Platform-neutral v1 wire-protocol specification
 ├── llms.txt                # AI coding assistant integration guide and guardrails
 ├── GLOSSARY.md             # Canonical domain vocabulary
-├── LICENSE                 # MIT License
-└── docs/adr/               # Architecture decision records
+└── LICENSE                 # MIT License
 ```
 
 ## Hardware benchmarks
@@ -375,6 +374,4 @@ adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 - [PROTOCOL.md](PROTOCOL.md): platform-neutral v1 wire-protocol specification for iOS, Flutter, desktop, and Raspberry Pi implementers.
 - [llms.txt](llms.txt): concise integration recipes and guardrails for AI coding assistants.
 - [GLOSSARY.md](GLOSSARY.md): canonical definitions for Mesh, Peer, Peer ID, Channel, Channel Invite, Relay Buffer, Envelope, Record, Record Type, State Digest, Manifest, and Sync Session.
-- [0001-ble-only-gatt-gossip-sync.md](docs/adr/0001-ble-only-gatt-gossip-sync.md): why BLE-only GATT gossip over immutable UUID-keyed Records was chosen.
-- [0002-state-digest-and-tie-breaking.md](docs/adr/0002-state-digest-and-tie-breaking.md): why advertised State Digests and higher-Peer ID tie-breaking are used.
 - [LICENSE](LICENSE): MIT License.
