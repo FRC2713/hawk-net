@@ -190,8 +190,8 @@ fun ChannelInviteQrDialog(
  * Drop-in dialog for joining an encrypted Channel via a scanned or pasted
  * `hawknet://v1/channel?...` Channel Invite URI.
  *
- * Host apps can wire a camera QR scanner (e.g. CameraX + [ChannelInviteQrCodec.decodeLuminance]
- * or Google Code Scanner) via [onScanQrClick] and pass the scanned string back into [initialUri].
+ * By default ([enableBuiltInQrScanner] = `true`), tapping "Scan QR Code" opens the built-in
+ * [ChannelInviteQrScannerDialog]. Host apps that prefer a custom scanner can pass [onScanQrClick].
  */
 @Composable
 fun ChannelInviteJoinDialog(
@@ -200,11 +200,25 @@ fun ChannelInviteJoinDialog(
     modifier: Modifier = Modifier,
     initialUri: String = "",
     onScanQrClick: (() -> Unit)? = null,
+    enableBuiltInQrScanner: Boolean = true,
     errorMessage: String? = null,
 ) {
     var uriText by remember(initialUri) { mutableStateOf(initialUri) }
+    var showBuiltInScanner by remember { mutableStateOf(false) }
     val validation = remember(uriText) { ChannelInviteValidator.validate(uriText) }
     val isValid = validation is ChannelInviteValidationResult.Valid
+
+    if (showBuiltInScanner) {
+        ChannelInviteQrScannerDialog(
+            onDismissRequest = { showBuiltInScanner = false },
+            onInviteScanned = { scannedUri ->
+                showBuiltInScanner = false
+                uriText = scannedUri
+                onJoinUri(scannedUri)
+            },
+        )
+        return
+    }
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
@@ -254,10 +268,15 @@ fun ChannelInviteJoinDialog(
                         fontSize = 12.sp,
                     )
                 }
-                if (onScanQrClick != null) {
+                val scanHandler: (() -> Unit)? = onScanQrClick ?: if (enableBuiltInQrScanner) {
+                    { showBuiltInScanner = true }
+                } else {
+                    null
+                }
+                if (scanHandler != null) {
                     Spacer(Modifier.height(2.dp))
                     OutlinedButton(
-                        onClick = onScanQrClick,
+                        onClick = scanHandler,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Scan QR Code")
@@ -295,6 +314,7 @@ fun ChannelInviteJoinDialog(
     modifier: Modifier = Modifier,
     initialUri: String = "",
     onScanQrClick: (() -> Unit)? = null,
+    enableBuiltInQrScanner: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var joinError by remember { mutableStateOf<String?>(null) }
@@ -304,6 +324,7 @@ fun ChannelInviteJoinDialog(
         modifier = modifier,
         initialUri = initialUri,
         onScanQrClick = onScanQrClick,
+        enableBuiltInQrScanner = enableBuiltInQrScanner,
         errorMessage = joinError,
         onJoinUri = { validUri ->
             joinError = null

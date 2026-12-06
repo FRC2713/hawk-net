@@ -162,7 +162,7 @@ fun MeshControls(client: HawkNetClient) {
 }
 ```
 
-To decode QR codes from a CameraX `ImageProxy` Y-plane, call `ChannelInviteQrCodec.decodeLuminance(yBytes, width, height)` and pass `valid.uri` into `ChannelInviteJoinDialog(initialUri = ...)`.
+`ChannelInviteJoinDialog` includes a built-in CameraX QR scanner (`ChannelInviteQrScannerDialog`) when tapping **Scan QR Code** (and requests `CAMERA` permission automatically). For custom camera pipelines, pass `onScanQrClick` and decode Y-plane frames with `ChannelInviteQrCodec.decodeLuminance(yBytes, width, height)`.
 
 ## 4. Opt-in screen-off relaying (`HawkNetService`)
 

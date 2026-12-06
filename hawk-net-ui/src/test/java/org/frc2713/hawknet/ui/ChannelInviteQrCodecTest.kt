@@ -72,4 +72,29 @@ class ChannelInviteQrCodecTest {
         val decoded = ChannelInviteQrCodec.decodeLuminance(image.luminance, image.width, image.height)
         assertTrue("Expected Invalid result, got $decoded", decoded is ChannelInviteValidationResult.Invalid)
     }
+
+    @Test
+    fun `extractLuminancePlane strips padded rowStride and decodes valid QR`() {
+        val uri = "hawknet://v1/channel?k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&name=Playoffs"
+        val matrix = ChannelInviteQrCodec.encode(uri)
+        val image = ChannelInviteQrCodec.renderToGrayscale(matrix, modulePixels = 4, quietZoneModules = 4)
+        val rowStride = image.width + 16
+        val padded = ByteArray(rowStride * image.height) { 0x55 }
+        for (y in 0 until image.height) {
+            System.arraycopy(image.luminance, y * image.width, padded, y * rowStride, image.width)
+        }
+
+        val extracted = extractLuminancePlane(
+            buffer = java.nio.ByteBuffer.wrap(padded),
+            width = image.width,
+            height = image.height,
+            rowStride = rowStride,
+        )
+        val decoded = ChannelInviteQrCodec.decodeLuminance(extracted, image.width, image.height)
+
+        assertTrue("Expected Valid result, got $decoded", decoded is ChannelInviteValidationResult.Valid)
+        val valid = decoded as ChannelInviteValidationResult.Valid
+        assertEquals(uri, valid.uri)
+        assertEquals("Playoffs", valid.channelName)
+    }
 }

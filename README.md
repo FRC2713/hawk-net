@@ -45,7 +45,7 @@ sequenceDiagram
 | Module | Artifact | Purpose |
 | --- | --- | --- |
 | Core Mesh | `com.github.FRC2713.hawk-net:hawk-net:v1.0.0` | Encrypted BLE Mesh engine, Room storage, `HawkNetClient`, `HawkNetChannel`, `HawkNetStats`, and opt-in `HawkNetService`. |
-| Compose UI (optional) | `com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0` | Drop-in Material 3 `HawkNetStatusBadge`, `HawkNetInspectorSheet`, QR `ChannelInviteQrDialog`, `ChannelInviteJoinDialog`, and pure-JVM QR codec. |
+| Compose UI (optional) | `com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0` | Drop-in Material 3 `HawkNetStatusBadge`, `HawkNetInspectorSheet`, QR `ChannelInviteQrDialog`, `ChannelInviteJoinDialog` (with built-in CameraX QR scanner), and pure-JVM QR codec. |
 | Internet Bridge (optional) | `com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0` | Opportunistic HTTP uplink (decrypted or blind encrypted Envelope export) and HTTP/TBA downlink into the offline Mesh. |
 
 ## Installation
@@ -272,7 +272,8 @@ Everything under `ble`, `data`, `engine`, and `protocol` is `internal`.
 | `HawkNetStatusBadge` | Compact status pill showing stopped, scanning, active, or syncing state and Peer count. |
 | `HawkNetInspectorSheet` / `HawkNetInspectorContent` | Material 3 bottom sheet and embeddable body for live `HawkNetStats`, Relay Buffer usage, subscribed Channels, and nearby Peers. |
 | `ChannelInviteQrDialog` / `ChannelInviteQrCard` / `ChannelInviteQrCode` | Vector QR code generator and shareable URI card for `hawknet://v1/channel?...` Channel Invites. |
-| `ChannelInviteJoinDialog` | Validated paste/scan dialog for joining a Channel Invite URI. |
+| `ChannelInviteJoinDialog` | Validated paste/scan dialog for joining a Channel Invite URI (opens the built-in CameraX QR scanner by default). |
+| `ChannelInviteQrScannerDialog` | Standalone live CameraX QR scanner dialog that requests `CAMERA` permission and decodes `hawknet://v1/channel?...` invites. |
 | `ChannelInviteQrCodec` / `ChannelInviteValidator` | Pure-JVM ZXing QR encoder/decoder (`encode`, `decodeLuminance`, `decodeArgb`) and URI validator. |
 
 ### `:hawk-net-bridge` (`org.frc2713.hawknet.bridge`)
