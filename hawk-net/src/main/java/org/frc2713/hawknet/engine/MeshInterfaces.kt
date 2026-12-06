@@ -2,6 +2,8 @@ package org.frc2713.hawknet.engine
 
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
+import org.frc2713.hawknet.HawkNetPowerMode
+import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.protocol.RecordEnvelope
@@ -183,18 +185,30 @@ internal interface MeshTransportCallbacks {
     fun onTransportLog(message: String)
 }
 
+internal enum class MeshScanMode {
+    LOW_LATENCY,
+    BALANCED,
+}
+
 internal interface MeshTransport {
     fun start(callbacks: MeshTransportCallbacks): Boolean
     fun stop()
     suspend fun updateAdvertisement(serviceData: ByteArray)
+    fun updateRadioMode(radioMode: HawkNetRadioMode) {}
+    fun updateScanMode(scanMode: MeshScanMode) {}
     suspend fun openSession(peerAddress: String, peerIdHex: String): MeshConnection?
 }
 
 internal data class MeshEngineConfig(
     val schedulerIntervalMs: Long = 500L,
-    val stalePeerTimeoutMs: Long = 15_000L,
+    val stalePeerTimeoutMs: Long = 25_000L,
+    val idleStalePeerTimeoutMs: Long = 30_000L,
     val syncRetryCooldownMs: Long = 4_000L,
     val digestDebounceMs: Long = 150L,
     val sessionTimeoutMs: Long = 90_000L,
     val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
+    val powerMode: HawkNetPowerMode = HawkNetPowerMode.ADAPTIVE,
+    val trickleQuietAfterMs: Long = 15_000L,
+    val trickleIdleAfterMs: Long = 60_000L,
+    val scanModeCooldownMs: Long = 15_000L,
 )

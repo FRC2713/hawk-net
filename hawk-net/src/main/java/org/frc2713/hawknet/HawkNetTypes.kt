@@ -95,6 +95,34 @@ data class HawkNetPeer(
 )
 
 /**
+ * Power-management preset controlling Adaptive Trickle BLE advertising and scanning intervals.
+ */
+enum class HawkNetPowerMode {
+    /** 3-tier Adaptive Trickle backoff driven by Mesh activity (default). */
+    ADAPTIVE,
+
+    /** Permanently stays in [HawkNetRadioMode.ACTIVE] (~100 ms advertising + low-latency scanning). */
+    LOW_LATENCY,
+
+    /** Stays in reduced duty cycles ([HawkNetRadioMode.QUIET] / [HawkNetRadioMode.IDLE]) to save battery. */
+    BATTERY_SAVER,
+}
+
+/**
+ * Live BLE radio duty-cycle tier managed by Adaptive Trickle timing.
+ */
+enum class HawkNetRadioMode {
+    /** 0–15s since last activity: ~100 ms advertising + low-latency scanning. */
+    ACTIVE,
+
+    /** 15–60s idle: ~250 ms advertising + low-latency scanning. */
+    QUIET,
+
+    /** 60s+ idle: ~1000 ms advertising + balanced scanning. */
+    IDLE,
+}
+
+/**
  * Live, privacy-preserving Mesh telemetry snapshot for the local Peer.
  *
  * All counters are derived locally from BLE advertisements, local storage, and per-Channel
@@ -108,6 +136,7 @@ data class HawkNetStats(
     val relayBufferRecordCount: Int = 0,
     val relayBufferBytes: Long = 0L,
     val recordsRelayedForOthers: Long = 0L,
+    val radioMode: HawkNetRadioMode = HawkNetRadioMode.ACTIVE,
 )
 
 /**
@@ -167,6 +196,7 @@ data class HawkNetConfig(
     val serviceUuid: UUID = DEFAULT_SERVICE_UUID,
     val databaseName: String = "hawk_net.db",
     val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
+    val powerMode: HawkNetPowerMode = HawkNetPowerMode.ADAPTIVE,
 ) {
     companion object {
         val DEFAULT_SERVICE_UUID: UUID = UUID.fromString("27130001-7268-7220-7363-6f7574696e67")

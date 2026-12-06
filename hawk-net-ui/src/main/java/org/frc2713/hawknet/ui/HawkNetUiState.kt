@@ -1,6 +1,7 @@
 package org.frc2713.hawknet.ui
 
 import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayBufferConfig
 import java.util.Locale
@@ -100,5 +101,17 @@ object HawkNetUiFormatter {
         peer.isSyncing -> "Syncing"
         peer.isInSync -> "In Sync"
         else -> "Needs Sync"
+    }
+
+    fun radioModeLabel(mode: HawkNetRadioMode): String = when (mode) {
+        HawkNetRadioMode.ACTIVE -> "Active"
+        HawkNetRadioMode.QUIET -> "Quiet"
+        HawkNetRadioMode.IDLE -> "Idle"
+    }
+
+    fun radioModeDetail(mode: HawkNetRadioMode): String = when (mode) {
+        HawkNetRadioMode.ACTIVE -> "100 ms adv · Low-latency scan"
+        HawkNetRadioMode.QUIET -> "250 ms adv · Low-latency scan"
+        HawkNetRadioMode.IDLE -> "1000 ms adv · Balanced scan"
     }
 }
