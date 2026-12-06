@@ -104,6 +104,7 @@ internal class AndroidBleTransport(
     }
 
     override suspend fun updateAdvertisement(serviceData: ByteArray) {
+        serverController.updateBeacon(serviceData)
         val adv = advertiser ?: return
         val dataCopy = serviceData.copyOf()
         lastAdvertisedDigestPreview = HawkNetProtocol.decodeServiceData(dataCopy)?.digestHex?.take(8) ?: ""

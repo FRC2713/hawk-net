@@ -2,7 +2,7 @@
 
 This document defines the HawkNet wire protocol version 1 (`v1.0.0-alpha.1`, pre-release). Any BLE implementation on Android, iOS, Flutter, desktop, or Raspberry Pi that follows this specification can join the shared FRC venue Mesh, relay opaque encrypted Records for other teams, and decrypt Records for Channels whose 256-bit key it holds.
 
-All multi-byte integers are big-endian (network byte order). Canonical terms (`Mesh`, `Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Sync Session`) follow [GLOSSARY.md](GLOSSARY.md).
+All multi-byte integers are big-endian (network byte order). Canonical terms (`Mesh`, `Peer`, `Peer ID`, `Beacon`, `GATT-only Peer`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Sync Session`) follow [GLOSSARY.md](GLOSSARY.md).
 
 Byte-exact test vectors for this specification live in [conformance/](conformance/README.md). An implementation should pass all of them before it joins a real venue Mesh.
 
@@ -16,25 +16,40 @@ Every production HawkNet Peer MUST use the canonical 128-bit Service UUID so all
 | `RX` Characteristic | `27130002-7268-7220-7363-6f7574696e67` | `WRITE`, `WRITE_NO_RESPONSE` / `PERMISSION_WRITE` | Client -> Server |
 | `TX` Characteristic | `27130003-7268-7220-7363-6f7574696e67` | `NOTIFY` / `PERMISSION_READ` | Server -> Client |
 | `CCCD` Descriptor (on `TX`) | `00002902-0000-1000-8000-00805f9b34fb` | `PERMISSION_READ`, `PERMISSION_WRITE` | Client enables notifications (`0x01 0x00`) |
+| `BEACON` Characteristic | `27130004-7268-7220-7363-6f7574696e67` | `READ` / `PERMISSION_READ` | Server -> Client. Value is the Peer's current 12-byte Beacon (§2), byte-for-byte what it puts (or would put) in its Scan Response. |
 
-## 2. Advertising and 12-byte Scan Response
+Every Peer SHOULD serve `BEACON` and MUST serve it if it is a GATT-only Peer (§2). Readers MUST tolerate its absence: Peers built before `BEACON` was added don't have it. Servers answer a read at `offset` with bytes `offset..11` (`GATT_INVALID_OFFSET` past the end) and keep the value current whenever the Beacon changes.
+
+## 2. Advertising and the 12-byte Beacon
 
 Every active Peer acts as both a BLE Peripheral (advertising and serving GATT) and a BLE Central (scanning and opening GATT Sync Sessions).
 
 - **Advertisement packet:** Connectable, device name omitted (`includeDeviceName = false`), containing the 128-bit Primary Service UUID.
-- **Scan Response packet:** Device name omitted, containing Service Data keyed by the 128-bit Primary Service UUID with an exact 12-byte payload:
+- **Scan Response packet:** Device name omitted, containing Service Data keyed by the 128-bit Primary Service UUID whose value is the Peer's 12-byte **Beacon**. GATT-only Peers (below) can't send this and advertise the Primary Service UUID alone.
+
+The Beacon is the same 12 bytes wherever it's carried (Scan Response Service Data or the `BEACON` characteristic):
 
 | Byte offset | Length | Field | Encoding |
 | --- | --- | --- | --- |
-| `0` | 1 B | `versionAndFlags` | High nibble: `protocolVersion` (`1`). Low nibble: `flags` (`bits 0..1` = 2-bit `RelayWillingness`, `bits 2..3` = reserved `0`). Default `NORMAL` byte is `0x11`. |
+| `0` | 1 B | `versionAndFlags` | High nibble: `protocolVersion` (`1`). Low nibble: `flags` (`bits 0..1` = 2-bit `RelayWillingness`, `bit 2` = `GATT_ONLY`, `bit 3` = reserved `0`). Default `NORMAL` byte is `0x11`; a `NORMAL` GATT-only Peer sends `0x15`. |
 | `1..4` | 4 B | `peerId` | Persistent random 4-byte `Peer ID` generated on first launch (8 lowercase hex chars). |
 | `5..11` | 7 B | `stateDigest` | First 7 bytes of the Peer's `State Digest` (14 lowercase hex chars). |
 
-No team numbers, Channel names, or Channel IDs appear in BLE advertisements or Scan Responses.
+No team numbers, Channel names, or Channel IDs appear in BLE advertisements, Scan Responses, or the Beacon.
 
-### Scan Response `flags` and Relay Willingness
+### Beacon `flags`
 
-Bits `0..1` of the 4-bit Scan Response `flags` nibble (`byte[0] & 0x03`) advertise the Peer's 2-bit **Relay Willingness** level so dense venues can steer foreign Relay Buffer traffic through plugged-in or dedicated Backbone Peers with zero extra advertisement bytes. Bits `2..3` remain reserved (`0`).
+| Bit | Mask | Meaning |
+| --- | --- | --- |
+| `0..1` | `0x03` | 2-bit Relay Willingness (below). |
+| `2` | `0x04` | `GATT_ONLY`: this Peer's advertisements carry no Service Data, so its Beacon is only available from its `BEACON` characteristic. Changes who initiates Sync Sessions (see tie-breaking). |
+| `3` | `0x08` | Reserved. Senders MUST send `0`; receivers MUST ignore it. |
+
+Receivers MUST NOT reject a Beacon because of bits `2..3`.
+
+### Relay Willingness
+
+Bits `0..1` of the 4-bit Beacon `flags` nibble (`byte[0] & 0x03`) advertise the Peer's 2-bit **Relay Willingness** level so dense venues can steer foreign Relay Buffer traffic through plugged-in or dedicated Backbone Peers with zero extra advertisement bytes.
 
 | Bits `0..1` | Level | Typical meaning |
 | --- | --- | --- |
@@ -52,9 +67,13 @@ Bits `0..1` of the 4-bit Scan Response `flags` nibble (`byte[0] & 0x03`) adverti
 
 ### Peer discovery and deterministic tie-breaking
 
-- Scanners filter on the Primary Service UUID and parse Service Data for that UUID.
-- Discard advertisements shorter than 12 bytes, where `(byte[0] >>> 4) != 1`, or where `peerId` equals the local `Peer ID`.
-- When two Peers advertise different `State Digest` values, the GATT initiator is chosen by deterministic **Pairwise-Hash tie-breaking** over the two 4-byte `Peer ID` values:
+- Scanners filter on the Primary Service UUID and parse Service Data for that UUID as the remote Beacon.
+- Discard Beacons shorter than 12 bytes, where `(byte[0] >>> 4) != 1`, or where `peerId` equals the local `Peer ID`.
+- An advertisement with the Primary Service UUID but no Service Data is either a GATT-only Peer or a Peer whose Scan Response this scan missed. Only GATT-only Peers act on it (see "GATT-only Peers" below); other Peers ignore it until Service Data arrives.
+- When two Peers have different `State Digest` values, the GATT initiator is decided from both Beacons:
+  - If exactly one Beacon has `GATT_ONLY` set, **that Peer initiates**. It can read the other Peer's Scan Response, so it knows both Beacons; the other Peer may never see its advertisement at all. A Peer without `GATT_ONLY` MUST NOT initiate toward a Peer whose Beacon has it.
+  - Otherwise (neither or both set), use **Pairwise-Hash tie-breaking** below. Relay Willingness bits never affect the choice.
+- **Pairwise-Hash tie-breaking** over the two 4-byte `Peer ID` values:
   1. If `localPeerId == remotePeerId`, do not initiate (`false`).
   2. Order the two 4-byte `Peer ID` values in ascending unsigned lexicographical (lowercase hex) order as `minId` and `maxId`.
   3. Compute `h = SHA-256(minId || maxId)` over the 8 concatenated bytes.
@@ -63,10 +82,41 @@ Bits `0..1` of the 4-bit Scan Response `flags` nibble (`byte[0] & 0x03`) adverti
   - Test vectors:
     - `(00000001, 00000002)`: `SHA-256(0000000100000002)[0] = 0x0f` (bit 0 = `1`) -> `00000002` initiates.
     - `(0fffffff, f0000001)`: `SHA-256(0ffffffff0000001)[0] = 0xa4` (bit 0 = `0`) -> `0fffffff` initiates.
+    - With `GATT_ONLY`: `(00000001 flags 0x05, 00000002 flags 0x01)` -> `00000001` initiates, though Pairwise-Hash alone picks `00000002`. More cases in `conformance/vectors/initiator.json`.
+- A Peer MUST accept an incoming Sync Session from a Peer it has never seen advertise. Its Peer ID may be unknown for the whole session; Manifests are exchanged as usual.
 - When multiple eligible Peers need sync, the initiator ranks candidates locally (100% v1-wire-compatible) by healthy same-Channel priority first (Peers known from prior Manifests to share a Subscribed Channel with zero consecutive failures), then by effective link score combining RSSI, ETX reliability penalty (`successRateEwma`), observed transfer throughput (`throughputEwmaKBps`), and (for foreign Peers) a `RelayWillingness` bonus (`BACKBONE` > `PREFERRED` > `NORMAL` > `MINIMAL`), breaking ties by oldest `lastSyncAttemptMs`.
 - **Soft Backbone suppression (zero single point of failure):** Known same-Channel Peers always sync directly without deferral. When a `MINIMAL` or `NORMAL` Peer sees at least one healthy (`consecutiveFailures == 0`) `BACKBONE` or `PREFERRED` Peer nearby, it defers initiating foreign-only Sync Sessions with other `NORMAL`/`MINIMAL` Peers for an `8 s` grace window after first seeing a mismatched digest. If the digest still differs after `8 s` or no healthy `BACKBONE`/`PREFERRED` Peer is present, it falls back automatically to direct foreign syncing.
 - Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `25 s` stale Peer expiry (`30 s` while in `IDLE` radio mode), `4 s` base per-Peer retry cooldown with exponential failure backoff (`4 s -> 8 s -> 16 s -> 30 s` cap, resetting on Sync Session success or changed remote `State Digest`), `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout.
 - Adaptive Trickle timing (local, 100% v1-wire-compatible): under the default `ADAPTIVE` power mode, Peers start in `ACTIVE` (`~100 ms` advertising, low-latency scanning), step down to `QUIET` (`~250 ms` advertising, low-latency scanning) after `15 s` idle, and `IDLE` (`~1000 ms` advertising, balanced scanning) after `60 s` idle, snapping back to `ACTIVE` on local publish, Channel join/leave, incoming new Record, or newly seen mismatched Peer. Scan-mode restarts enforce a minimum `15 s` cooldown to stay below Android's 5-scans-per-30s limit.
+
+### GATT-only Peers (CoreBluetooth)
+
+CoreBluetooth's `CBPeripheralManager.startAdvertising` accepts only a local name and service UUIDs, so iOS, iPadOS, and macOS Peers can't put Service Data in a Scan Response. They can still read Service Data from other Peers while scanning. Such a Peer is a **GATT-only Peer**: it sets `GATT_ONLY` in its Beacon, advertises the Primary Service UUID alone, and serves its Beacon from the `BEACON` characteristic.
+
+This is a v1 addition, not a version bump. `protocolVersion` stays `1`, and every existing v1 Peer already behaves correctly toward GATT-only Peers: it ignores advertisements without Service Data (so it never initiates toward them), ignores flag bits `2..3`, and accepts incoming Sync Sessions from any Peer.
+
+**Toward Peers that advertise Service Data** (Android, Windows, Linux): the GATT-only Peer reads their Beacon from the Scan Response, compares their `State Digest` with its own, and initiates every Sync Session. No extra connections are needed. Because the GATT-only Peer can see both digests, it notices changes on either side; the anti-loop rules in §7 apply unchanged.
+
+**Toward other GATT-only Peers**, neither side has the other's Beacon from a scan, so a GATT-only Peer reads it:
+
+1. On seeing the Primary Service UUID without Service Data, connect, discover the Primary Service, read `BEACON`, and run the discard checks above on the value.
+2. If the read Beacon doesn't have `GATT_ONLY` set, the remote Peer advertises Service Data and this scan missed it; the reader initiates by the rule above.
+3. Otherwise apply Pairwise-Hash. If the reader initiates and the digests differ, it MAY continue on the same connection (enable `TX` notifications, send `MANIFEST`) instead of reconnecting. Otherwise it disconnects without enabling notifications.
+4. Servers MUST treat a connection that reads `BEACON` and disconnects without sending a frame as a normal, empty connection, not a failed Sync Session.
+
+Probe limits, so a crowd of Apple devices doesn't flood the venue with connections:
+- At most one `BEACON` read in flight per Peer.
+- Re-read the same remote Peer no sooner than `15 s` after the last successful read in `ACTIVE` radio mode, `30 s` in `QUIET`, and `60 s` in `IDLE`. A Sync Session with that Peer counts as a read (its Manifest shows whether the sets still differ).
+- On a failed read, back off with the same schedule as failed Sync Sessions (`4 s -> 8 s -> 16 s -> 30 s`).
+- Key the cache by the platform's peripheral handle (CoreBluetooth `CBPeripheral.identifier`) and re-read when it changes, since BLE addresses rotate.
+
+Peers that advertise Service Data MUST NOT initiate toward a GATT-only Peer and need not read `BEACON` from anyone.
+
+**Cost at a busy venue.** Mixed edges (GATT-only <-> Service Data) add no connections; the GATT-only Peer opens all of them instead of about half. Only GATT-only <-> GATT-only edges pay for `BEACON` reads, at most one per pair per direction per re-read interval, and the initiator's read usually becomes its Sync Session. Each Service-Data Peer may see more incoming connections from nearby Apple devices, since they can't share initiation with it.
+
+**Local name.** Peers MUST NOT put the Beacon or any other protocol data in the advertised local name. In the foreground CoreBluetooth has room for only about 8-10 bytes of name next to a 128-bit service UUID, too little for 12 bytes, and iOS drops the name entirely in the background.
+
+**iOS in the background.** iOS moves a background app's service UUIDs into Apple's "overflow area", which only foreground iOS scanners can see, and stops sending the local name. Android Peers can't see a backgrounded iPhone, but they don't need to: under the rule above the iPhone initiates. A backgrounded iPhone stays useful as long as it can scan for the Primary Service UUID (`bluetooth-central` background mode) and connect. Two backgrounded iPhones can't discover each other. macOS has none of these limits.
 
 ## 3. Framing and MTU chunking
 

@@ -8,7 +8,8 @@ These files are the shared test data every HawkNet implementation must pass, wha
 | --- | --- | --- |
 | `vectors/tiebreak.json` | Pairwise-Hash tie-breaking: which Peer opens the GATT connection | §2 Peer discovery |
 | `vectors/state-digest.json` | 7-byte State Digest over a set of Record UUIDs | §2 State Digest computation |
-| `vectors/service-data.json` | 12-byte Scan Response Service Data encoding | §2 Advertising |
+| `vectors/initiator.json` | Who opens the GATT connection once Beacon flags are known (`GATT_ONLY` Peers initiate toward Service-Data Peers) | §2 Peer discovery |
+| `vectors/service-data.json` | 12-byte Beacon encoding: the Scan Response Service Data and the `BEACON` characteristic value | §2 Advertising |
 | `vectors/channel-digest.json` | 8-byte `channelDigest` and the 16 Manifest bucket hashes | §6 Manifests |
 | `vectors/bucket-index.json` | Which Manifest bucket (0..15) a Record UUID falls in | §6 Bucket partitioning |
 

@@ -18,6 +18,14 @@ _Avoid_: Node, device, neighbor, client
 A persistent random 4-byte identifier generated on first launch to distinguish Peers without relying on randomized Bluetooth MAC addresses.
 _Avoid_: Device ID, MAC address
 
+**Beacon**:
+The 12-byte payload a Peer publishes so nearby Peers can see its protocol version, flags, Peer ID, and State Digest without connecting. It travels in the Scan Response's Service Data or, for GATT-only Peers, in the `BEACON` GATT characteristic.
+_Avoid_: Scan Response (that's one carrier), advertisement payload, iBeacon
+
+**GATT-only Peer**:
+A Peer that can't put Service Data in its Scan Response (such as an iPhone, iPad, or Mac using CoreBluetooth), so it serves its Beacon over GATT, sets the `GATT_ONLY` Beacon flag, and initiates every Sync Session with Peers that advertise Service Data.
+_Avoid_: Apple Peer, iOS node, passive Peer
+
 ### Channels & Storage
 
 **Channel**:

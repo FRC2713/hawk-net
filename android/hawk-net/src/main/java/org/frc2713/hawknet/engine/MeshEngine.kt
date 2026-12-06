@@ -57,7 +57,7 @@ internal class MeshEngine(
     @Volatile
     private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
     private val encounterTable = EncounterTable()
-    private val peerTracker = PeerTracker(identity.peerIdHex)
+    private val peerTracker = PeerTracker(identity.peerIdHex, localGattOnly = config.gattOnly)
     private val trickle = TrickleController(
         config = config,
         transport = transport,
@@ -645,7 +645,7 @@ internal class MeshEngine(
             val uuids = store.getAllUuidsSorted()
             val digest = HawkNetProtocol.computeStateDigest(uuids)
             val hex = HawkNetProtocol.toHex(digest)
-            val flags = HawkNetProtocol.encodeScanFlags(currentLocalWillingness)
+            val flags = HawkNetProtocol.encodeScanFlags(currentLocalWillingness, gattOnly = config.gattOnly)
             _localDigestHex.value = hex
 
             if (_isRunning.value && (lastAdvertisedDigestHex != hex || lastAdvertisedFlags != flags)) {
@@ -674,6 +674,7 @@ internal class MeshEngine(
             willingness = willingness,
             localDigestHex = _localDigestHex.value,
             nowMs = clock(),
+            gattOnly = decoded.isGattOnly,
         )
         if (update.isNew) {
             appendLog("Discovered peer $peerIdHex (digest=${digestHex.take(8)}, rssi=$rssi, willingness=$willingness)")

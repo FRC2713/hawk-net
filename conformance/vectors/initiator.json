@@ -1,0 +1,48 @@
+{
+  "spec": "PROTOCOL.md §2 Peer discovery and deterministic tie-breaking",
+  "description": "Two Beacons' Peer IDs and 4-bit flags -> the Peer ID that opens the GATT connection (null when the IDs are equal). If exactly one Peer has the GATT-only flag (bit 2, 0x04) it initiates; otherwise Pairwise-Hash decides. Relay Willingness bits never affect the answer. Check both orderings.",
+  "cases": [
+    {
+      "peerA": "00000001",
+      "flagsA": 5,
+      "peerB": "00000002",
+      "flagsB": 1,
+      "initiator": "00000001"
+    },
+    {
+      "peerA": "0fffffff",
+      "flagsA": 3,
+      "peerB": "f0000001",
+      "flagsB": 5,
+      "initiator": "f0000001"
+    },
+    {
+      "peerA": "00000001",
+      "flagsA": 5,
+      "peerB": "00000002",
+      "flagsB": 5,
+      "initiator": "00000002"
+    },
+    {
+      "peerA": "0fffffff",
+      "flagsA": 4,
+      "peerB": "f0000001",
+      "flagsB": 6,
+      "initiator": "0fffffff"
+    },
+    {
+      "peerA": "12345678",
+      "flagsA": 1,
+      "peerB": "87654321",
+      "flagsB": 2,
+      "initiator": "12345678"
+    },
+    {
+      "peerA": "deadbeef",
+      "flagsA": 5,
+      "peerB": "deadbeef",
+      "flagsB": 1,
+      "initiator": null
+    }
+  ]
+}

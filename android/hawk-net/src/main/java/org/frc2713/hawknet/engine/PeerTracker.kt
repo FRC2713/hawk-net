@@ -23,6 +23,8 @@ internal class TrackedPeer(
     @Volatile var linkHealth: PeerLinkHealth = PeerLinkHealth(),
     @Volatile var relayWillingness: RelayWillingness = RelayWillingness.NORMAL,
     @Volatile var mismatchSinceMs: Long? = null,
+    /** The Peer's Beacon has the GATT-only flag: it initiates toward us, never the other way round. */
+    @Volatile var isGattOnly: Boolean = false,
 )
 
 /** What changed when an advertisement was folded into [PeerTracker]. */
@@ -41,7 +43,11 @@ internal data class PeerAdvertisementUpdate(
  * Session bookkeeping, plus which Channels each one subscribes to (learned from Manifests).
  * Holds no coroutines or flows; [MeshEngine] decides when to publish.
  */
-internal class PeerTracker(private val localPeerIdHex: String) {
+internal class PeerTracker(
+    private val localPeerIdHex: String,
+    /** Whether this Peer advertises its Beacon only over GATT (see [HawkNetProtocol.shouldInitiate]). */
+    private val localGattOnly: Boolean = false,
+) {
     private val peers = ConcurrentHashMap<String, TrackedPeer>()
 
     // Subscriptions arrive in Manifests keyed by connection address, possibly before an advertisement names the Peer.
@@ -64,6 +70,7 @@ internal class PeerTracker(private val localPeerIdHex: String) {
         willingness: RelayWillingness,
         localDigestHex: String,
         nowMs: Long,
+        gattOnly: Boolean = false,
     ): PeerAdvertisementUpdate {
         val mismatched = localDigestHex.isNotEmpty() && digestHex != localDigestHex
         val existing = peers[peerIdHex] ?: run {
@@ -76,6 +83,7 @@ internal class PeerTracker(private val localPeerIdHex: String) {
                 remoteSubscribedChannelIds = remoteSubscribedByAddress[address].orEmpty(),
                 relayWillingness = willingness,
                 mismatchSinceMs = if (mismatched) nowMs else null,
+                isGattOnly = gattOnly,
             )
             val raced = peers.putIfAbsent(peerIdHex, created)
                 ?: return PeerAdvertisementUpdate(
@@ -92,8 +100,10 @@ internal class PeerTracker(private val localPeerIdHex: String) {
             val digestChanged = existing.digestHex != digestHex
             val structuralChange = digestChanged ||
                 existing.address != address ||
-                existing.relayWillingness != willingness
+                existing.relayWillingness != willingness ||
+                existing.isGattOnly != gattOnly
             existing.address = address
+            existing.isGattOnly = gattOnly
             existing.rssi = rssi
             existing.digestHex = digestHex
             existing.lastSeenMs = nowMs
@@ -208,7 +218,7 @@ internal class PeerTracker(private val localPeerIdHex: String) {
                     mismatchElapsedMs < config.backboneDeferralWindowMs
                 peer.digestHex != localDigestHex &&
                     peer.digestHex != peer.lastSyncedRemoteDigestHex &&
-                    HawkNetProtocol.shouldInitiate(localPeerIdHex, peer.peerIdHex) &&
+                    weInitiate(peer) &&
                     pastCooldown &&
                     !deferredByBackbone
             }
@@ -234,11 +244,14 @@ internal class PeerTracker(private val localPeerIdHex: String) {
                 digestHex = p.digestHex,
                 isInSync = p.digestHex == localDigestHex,
                 isSyncing = p.isSyncing,
-                weInitiate = HawkNetProtocol.shouldInitiate(localPeerIdHex, p.peerIdHex),
+                weInitiate = weInitiate(p),
                 lastSeenMs = p.lastSeenMs,
                 relayWillingness = p.relayWillingness,
             )
         }
+
+    private fun weInitiate(peer: TrackedPeer): Boolean =
+        HawkNetProtocol.shouldInitiate(localPeerIdHex, peer.peerIdHex, localGattOnly, peer.isGattOnly)
 
     private fun RelayWillingness.isLow(): Boolean =
         this == RelayWillingness.MINIMAL || this == RelayWillingness.NORMAL

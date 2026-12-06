@@ -1,6 +1,6 @@
 {
   "spec": "PROTOCOL.md §2 Advertising and 12-byte Scan Response",
-  "description": "Peer ID + State Digest + 4-bit flags -> 12-byte Scan Response Service Data as lowercase hex.",
+  "description": "Peer ID + State Digest + 4-bit flags -> 12-byte Beacon as lowercase hex. The same bytes go in the Scan Response Service Data and the BEACON characteristic value. flags bits 0..1 = Relay Willingness, bit 2 = GATT-only.",
   "cases": [
     {
       "name": "normal",
@@ -29,6 +29,20 @@
       "stateDigest": "8c802c52370273",
       "flags": 3,
       "serviceData": "13ffffffff8c802c52370273"
+    },
+    {
+      "name": "gatt_only_normal",
+      "peerId": "1a2b3c4d",
+      "stateDigest": "1b95bc50c157d6",
+      "flags": 5,
+      "serviceData": "151a2b3c4d1b95bc50c157d6"
+    },
+    {
+      "name": "gatt_only_minimal",
+      "peerId": "00000002",
+      "stateDigest": "e3b0c44298fc1c",
+      "flags": 4,
+      "serviceData": "1400000002e3b0c44298fc1c"
     }
   ]
 }

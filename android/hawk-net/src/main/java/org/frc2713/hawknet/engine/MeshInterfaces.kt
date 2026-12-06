@@ -256,4 +256,10 @@ internal data class MeshEngineConfig(
     val scanModeCooldownMs: Long = 15_000L,
     /** Max rate at which RSSI/lastSeen-only scan updates are pushed to the `peers` / `stats` flows. */
     val peerListPublishIntervalMs: Long = 1_000L,
+    /**
+     * Set when the platform can't put Service Data in its Scan Response (CoreBluetooth), so this Peer's
+     * Beacon is served only from the `BEACON` characteristic. Always `false` on Android; exists so the
+     * pure-JVM engine can model GATT-only Peers in tests and on future ports.
+     */
+    val gattOnly: Boolean = false,
 )

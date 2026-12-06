@@ -47,12 +47,25 @@ def service_data(peer_id_hex, digest_hex, flags):
     return (bytes([(PROTOCOL_VERSION << 4) | (flags & 0x0F)]) + bytes.fromhex(peer_id_hex) + bytes.fromhex(digest_hex)).hex()
 
 
+GATT_ONLY_FLAG = 0x04
+
+
 def initiator(a, b):
     if a == b:
         return None
     lo, hi = sorted([a, b])
     h = hashlib.sha256(bytes.fromhex(lo) + bytes.fromhex(hi)).digest()
     return hi if h[0] & 0x01 else lo
+
+
+def initiator_with_flags(a, flags_a, b, flags_b):
+    if a == b:
+        return None
+    a_gatt_only = bool(flags_a & GATT_ONLY_FLAG)
+    b_gatt_only = bool(flags_b & GATT_ONLY_FLAG)
+    if a_gatt_only != b_gatt_only:
+        return a if a_gatt_only else b
+    return initiator(a, b)
 
 
 def uuid_n(n):
@@ -108,7 +121,9 @@ def main():
     write(
         "service-data.json",
         "§2 Advertising and 12-byte Scan Response",
-        "Peer ID + State Digest + 4-bit flags -> 12-byte Scan Response Service Data as lowercase hex.",
+        "Peer ID + State Digest + 4-bit flags -> 12-byte Beacon as lowercase hex. The same bytes go in the "
+        "Scan Response Service Data and the BEACON characteristic value. flags bits 0..1 = Relay Willingness, "
+        "bit 2 = GATT-only.",
         [
             {"name": name, "peerId": pid, "stateDigest": dg, "flags": fl, "serviceData": service_data(pid, dg, fl)}
             for name, pid, dg, fl in [
@@ -116,6 +131,8 @@ def main():
                 ("minimal", "00000001", state_digest([]), 0x00),
                 ("preferred", "deadbeef", state_digest(["aaa", "bbb"]), 0x02),
                 ("backbone", "ffffffff", state_digest(["aaa", "bbb", "ccc"]), 0x03),
+                ("gatt_only_normal", "1a2b3c4d", state_digest(["uuid-1"]), GATT_ONLY_FLAG | 0x01),
+                ("gatt_only_minimal", "00000002", state_digest([]), GATT_ONLY_FLAG | 0x00),
             ]
         ],
     )
@@ -135,6 +152,27 @@ def main():
         "Two Peer IDs -> the Peer ID that opens the GATT connection (null when the IDs are equal). "
         "Check both orderings: each Peer must reach the same answer.",
         [{"peerA": a, "peerB": b, "initiator": initiator(a, b)} for a, b in pairs],
+    )
+
+    flagged = [
+        # (peerA, flagsA, peerB, flagsB): Pairwise-Hash would pick the second Peer in the first two rows.
+        ("00000001", GATT_ONLY_FLAG | 0x01, "00000002", 0x01),
+        ("0fffffff", 0x03, "f0000001", GATT_ONLY_FLAG | 0x01),
+        ("00000001", GATT_ONLY_FLAG | 0x01, "00000002", GATT_ONLY_FLAG | 0x01),
+        ("0fffffff", GATT_ONLY_FLAG | 0x00, "f0000001", GATT_ONLY_FLAG | 0x02),
+        ("12345678", 0x01, "87654321", 0x02),
+        ("deadbeef", GATT_ONLY_FLAG | 0x01, "deadbeef", 0x01),
+    ]
+    write(
+        "initiator.json",
+        "§2 Peer discovery and deterministic tie-breaking",
+        "Two Beacons' Peer IDs and 4-bit flags -> the Peer ID that opens the GATT connection (null when the IDs "
+        "are equal). If exactly one Peer has the GATT-only flag (bit 2, 0x04) it initiates; otherwise Pairwise-Hash "
+        "decides. Relay Willingness bits never affect the answer. Check both orderings.",
+        [
+            {"peerA": a, "flagsA": fa, "peerB": b, "flagsB": fb, "initiator": initiator_with_flags(a, fa, b, fb)}
+            for a, fa, b, fb in flagged
+        ],
     )
 
 

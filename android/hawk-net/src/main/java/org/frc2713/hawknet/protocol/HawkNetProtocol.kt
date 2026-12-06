@@ -19,6 +19,10 @@ internal data class ServiceData(
 ) {
     val relayWillingness: RelayWillingness
         get() = HawkNetProtocol.decodeRelayWillingness(flags)
+
+    /** `flags` bit 2: the Peer can't put a Beacon in its Scan Response, so it serves it only over GATT. */
+    val isGattOnly: Boolean
+        get() = (flags and HawkNetProtocol.SCAN_FLAG_GATT_ONLY) != 0
 }
 
 internal object HawkNetProtocol {
@@ -26,10 +30,15 @@ internal object HawkNetProtocol {
     val TX_CHAR_UUID: UUID = UUID.fromString("27130003-7268-7220-7363-6f7574696e67")
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
+    /** Read-only characteristic serving this Peer's 12-byte Beacon (same bytes as the Scan Response Service Data). */
+    val BEACON_CHAR_UUID: UUID = UUID.fromString("27130004-7268-7220-7363-6f7574696e67")
+
     const val PROTOCOL_VERSION = 1
     const val DEFAULT_SCAN_FLAGS = 0
     const val SCAN_FLAG_WILLINGNESS_MASK = 0x03
-    const val SCAN_FLAG_RESERVED_MASK = 0x0C
+    /** Beacon `flags` bit 2: GATT-only Peer (no Service Data in its Scan Response). */
+    const val SCAN_FLAG_GATT_ONLY = 0x04
+    const val SCAN_FLAG_RESERVED_MASK = 0x08
     const val DEFAULT_ENVELOPE_FLAGS = 0
 
     /** Envelope `flags` bit 0: the sealed plaintext is raw-DEFLATE compressed before AES-256-GCM. */
@@ -150,12 +159,14 @@ internal object HawkNetProtocol {
 
     fun encodeScanFlags(
         willingness: RelayWillingness,
+        gattOnly: Boolean = false,
         reservedFlags: Int = 0,
     ): Int {
-        require((reservedFlags and SCAN_FLAG_WILLINGNESS_MASK) == 0 && reservedFlags in 0..0x0F) {
-            "reservedFlags must only use bits 2..3 (0x00, 0x04, 0x08, 0x0C)"
+        require((reservedFlags and SCAN_FLAG_RESERVED_MASK.inv()) == 0) {
+            "reservedFlags must only use bit 3 (0x00 or 0x08)"
         }
-        return (reservedFlags and SCAN_FLAG_RESERVED_MASK) or (willingness.wireValue and SCAN_FLAG_WILLINGNESS_MASK)
+        val gattOnlyBit = if (gattOnly) SCAN_FLAG_GATT_ONLY else 0
+        return reservedFlags or gattOnlyBit or (willingness.wireValue and SCAN_FLAG_WILLINGNESS_MASK)
     }
 
     fun decodeRelayWillingness(flags: Int): RelayWillingness =
@@ -177,6 +188,15 @@ internal object HawkNetProtocol {
         return out
     }
 
+    /**
+     * Value for a GATT read of [BEACON_CHAR_UUID] at [offset], or `null` when the offset is past the end
+     * (answer `GATT_INVALID_OFFSET`). Reads at offset 0 return all 12 bytes.
+     */
+    fun beaconReadResponse(beacon: ByteArray, offset: Int): ByteArray? {
+        if (offset < 0 || offset > beacon.size) return null
+        return beacon.copyOfRange(offset, beacon.size)
+    }
+
     fun decodeServiceData(data: ByteArray): ServiceData? {
         if (data.size < SERVICE_DATA_BYTES) return null
         val versionAndFlags = data[0].toInt() and 0xFF
@@ -193,10 +213,23 @@ internal object HawkNetProtocol {
         )
     }
 
-    fun shouldInitiate(localPeerIdHex: String, remotePeerIdHex: String): Boolean {
+    /**
+     * Whether the local Peer opens the GATT connection for a Sync Session with the remote Peer.
+     *
+     * When exactly one side is a GATT-only Peer, that side initiates: it already knows both Beacons (it
+     * reads the other's Scan Response), while the other side may never see its advertisement at all.
+     * Otherwise Pairwise-Hash tie-breaking decides.
+     */
+    fun shouldInitiate(
+        localPeerIdHex: String,
+        remotePeerIdHex: String,
+        localGattOnly: Boolean = false,
+        remoteGattOnly: Boolean = false,
+    ): Boolean {
         val local = localPeerIdHex.lowercase()
         val remote = remotePeerIdHex.lowercase()
         if (local == remote) return false
+        if (localGattOnly != remoteGattOnly) return localGattOnly
         val localBytes = fromHex(local)
         val remoteBytes = fromHex(remote)
         require(localBytes.size == PEER_ID_BYTES) { "localPeerId must be $PEER_ID_BYTES bytes" }
