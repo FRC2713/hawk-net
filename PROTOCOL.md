@@ -41,7 +41,15 @@ No team numbers, Channel names, or Channel IDs appear in BLE advertisements or S
 
 - Scanners filter on the Primary Service UUID and parse Service Data for that UUID.
 - Discard advertisements shorter than 12 bytes, where `(byte[0] >>> 4) != 1`, or where `peerId` equals the local `Peer ID`.
-- When two Peers advertise different `State Digest` values, only the Peer with the lexicographically higher lowercase hex `Peer ID` initiates the GATT connection (`localPeerIdHex > remotePeerIdHex`).
+- When two Peers advertise different `State Digest` values, the GATT initiator is chosen by deterministic **Pairwise-Hash tie-breaking** over the two 4-byte `Peer ID` values:
+  1. If `localPeerId == remotePeerId`, do not initiate (`false`).
+  2. Order the two 4-byte `Peer ID` values in ascending unsigned lexicographical (lowercase hex) order as `minId` and `maxId`.
+  3. Compute `h = SHA-256(minId || maxId)` over the 8 concatenated bytes.
+  4. If `(h[0] & 0x01) == 1`, the higher `Peer ID` initiates; if `0`, the lower `Peer ID` initiates.
+  - Because `minId || maxId` is identical on both Peers, exactly one Peer initiates on every edge while distributing initiation ~50/50 across the Mesh for $O(\log N)$ parallel fan-out.
+  - Test vectors:
+    - `(00000001, 00000002)`: `SHA-256(0000000100000002)[0] = 0x0f` (bit 0 = `1`) -> `00000002` initiates.
+    - `(0fffffff, f0000001)`: `SHA-256(0ffffffff0000001)[0] = 0xa4` (bit 0 = `0`) -> `0fffffff` initiates.
 - When multiple eligible Peers need sync, the initiator sorts candidates by strongest RSSI descending, breaking ties by oldest `lastSyncAttemptMs`.
 - Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `15 s` stale Peer expiry, `4 s` per-Peer retry cooldown, `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout.
 
@@ -186,7 +194,7 @@ Receivers build their `WANT` list in three priority tiers, deduplicating UUIDs a
 ### Sync Session handshake
 
 ```text
-Initiator (higher Peer ID)                       Server (lower Peer ID)
+Initiator (Pairwise-Hash)                        Server (non-initiator)
   |-- GATT connect, HIGH priority, MTU 517 -------->|
   |-- Discover service, enable TX CCCD ------------>|
   |-- MANIFEST (local per-Channel lists) ---------->|

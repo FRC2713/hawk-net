@@ -55,5 +55,5 @@ The per-Channel lists of known Record UUIDs and subscription status exchanged at
 _Avoid_: Index, inventory, catalog
 
 **Sync Session**:
-A single BLE GATT connection between two Peers, initiated by the higher Peer ID, that exchanges Manifests and streams missing Records before disconnecting.
+A single BLE GATT connection between two Peers, initiated by the Peer selected via deterministic Pairwise-Hash tie-breaking, that exchanges Manifests and streams missing Records before disconnecting.
 _Avoid_: Handshake, sync job, transfer
