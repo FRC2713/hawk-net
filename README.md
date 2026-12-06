@@ -36,7 +36,7 @@ Specifically:
 
 ## How it works
 
-Building a non-Android Peer (iOS, Flutter, desktop, or Raspberry Pi)? See [PROTOCOL.md](PROTOCOL.md) for the complete, byte-exact v1 wire specification.
+Building a non-Android Peer (iOS, Flutter, desktop, or Raspberry Pi)? See [PROTOCOL.md](PROTOCOL.md) for the complete, byte-exact v1 wire specification, and test your implementation against the vectors in [conformance/](conformance/README.md).
 
 Every Peer running an app with `hawk-net` acts as both a BLE Peripheral and a BLE Central. There is no hub: Peers sync with whichever Peers are in range and pass Records along, so losing one tablet only removes one path.
 
@@ -123,7 +123,7 @@ dependencies {
 
 Required Android 12+ Bluetooth permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, and `BLUETOOTH_CONNECT`) are declared in `:hawk-net` and merged automatically. `:hawk-net-bridge` declares `INTERNET`.
 
-For local co-development alongside your scouting app, add `includeBuild("../hawk-net")` to your app's `settings.gradle.kts`.
+For local co-development alongside your scouting app, add `includeBuild("../hawk-net/android")` to your app's `settings.gradle.kts`.
 
 ## Examples
 
@@ -333,15 +333,20 @@ Everything under `ble`, `data`, `engine`, and `protocol` is `internal`.
 
 ```text
 hawk-net/
-├── hawk-net/               # Core encrypted BLE Mesh library (Room, BLE GATT, pure-JVM MeshEngine)
-├── hawk-net-ui/            # Optional Jetpack Compose status badge, inspector sheet, QR invite UI
-├── hawk-net-bridge/        # Optional opportunistic HTTP/TBA uplink & downlink bridge
-├── app/                    # Thin Compose demo and physical-tablet test harness
 ├── PROTOCOL.md             # Platform-neutral v1 wire-protocol specification
-├── llms.txt                # AI coding assistant integration guide and guardrails
 ├── GLOSSARY.md             # Canonical domain vocabulary
+├── conformance/            # Language-neutral test vectors every implementation must pass
+├── android/                # Android implementation (Gradle project)
+│   ├── hawk-net/           # Core encrypted BLE Mesh library (Room, BLE GATT, pure-JVM MeshEngine)
+│   ├── hawk-net-ui/        # Optional Jetpack Compose status badge, inspector sheet, QR invite UI
+│   ├── hawk-net-bridge/    # Optional opportunistic HTTP/TBA uplink & downlink bridge
+│   └── app/                # Thin Compose demo and physical-tablet test harness
+├── docs/                   # Plain-language explainer and its diagrams
+├── llms.txt                # AI coding assistant integration guide and guardrails
 └── LICENSE                 # MIT License
 ```
+
+The repo holds one implementation per platform, all built against the same spec and conformance vectors. Android is the only one so far; Apple support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
 
 ## Hardware benchmarks
 
@@ -365,9 +370,11 @@ Measured on 7 Samsung Galaxy Tab A11+ 5G (`SM-X238U`, Android 16) tablets using 
 
 ## Building and testing locally
 
-Requires JDK 21 and Android SDK platform 35:
+Requires JDK 21 and Android SDK platform 35. Run Gradle from the `android/` folder (put your `local.properties` there too):
 
 ```bash
+cd android
+
 # Run all pure-JVM unit tests across :hawk-net, :hawk-net-ui, and :hawk-net-bridge
 ./gradlew testDebugUnitTest
 
@@ -384,6 +391,7 @@ adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 ## Further reading
 
 - [PROTOCOL.md](PROTOCOL.md): platform-neutral v1 wire-protocol specification for iOS, Flutter, desktop, and Raspberry Pi implementers.
+- [conformance/](conformance/README.md): byte-exact test vectors to check any implementation against the spec.
 - [llms.txt](llms.txt): concise integration recipes and guardrails for AI coding assistants.
 - [GLOSSARY.md](GLOSSARY.md): canonical definitions for Mesh, Peer, Peer ID, Channel, Channel Invite, Relay Buffer, Envelope, Record, Record Type, State Digest, Manifest, and Sync Session.
 - [LICENSE](LICENSE): MIT License.

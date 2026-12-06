@@ -1,0 +1,41 @@
+{
+  "spec": "PROTOCOL.md §2 Peer discovery and deterministic tie-breaking",
+  "description": "Two Peer IDs -> the Peer ID that opens the GATT connection (null when the IDs are equal). Check both orderings: each Peer must reach the same answer.",
+  "cases": [
+    {
+      "peerA": "00000001",
+      "peerB": "00000002",
+      "initiator": "00000002"
+    },
+    {
+      "peerA": "0fffffff",
+      "peerB": "f0000001",
+      "initiator": "0fffffff"
+    },
+    {
+      "peerA": "a1b2c3d4",
+      "peerB": "a1b2c3d5",
+      "initiator": "a1b2c3d5"
+    },
+    {
+      "peerA": "00000000",
+      "peerB": "ffffffff",
+      "initiator": "ffffffff"
+    },
+    {
+      "peerA": "12345678",
+      "peerB": "87654321",
+      "initiator": "12345678"
+    },
+    {
+      "peerA": "deadbeef",
+      "peerB": "cafebabe",
+      "initiator": "deadbeef"
+    },
+    {
+      "peerA": "abcdef01",
+      "peerB": "abcdef01",
+      "initiator": null
+    }
+  ]
+}
