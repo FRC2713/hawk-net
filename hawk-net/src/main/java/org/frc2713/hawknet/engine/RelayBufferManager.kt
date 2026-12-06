@@ -11,8 +11,10 @@ internal data class RelayBufferSnapshot(
 
 internal class RelayBufferManager(
     private val store: MeshLocalStore,
-    private val config: RelayBufferConfig,
+    private val configProvider: () -> RelayBufferConfig,
 ) {
+    constructor(store: MeshLocalStore, config: RelayBufferConfig) : this(store, { config })
+
     private val mutex = Mutex()
 
     /**
@@ -25,6 +27,7 @@ internal class RelayBufferManager(
      * Never touches or evicts Subscribed Channel Records (`isRelayBuffer == false`).
      */
     suspend fun storeForeignEnvelope(envelope: StoredEnvelope, nowMs: Long): Boolean = mutex.withLock {
+        val config = configProvider()
         val effectiveMaxHops = minOf(envelope.maxHops, config.maxHops)
         if (envelope.hopCount >= effectiveMaxHops) {
             return false
@@ -119,6 +122,7 @@ internal class RelayBufferManager(
      * Subscribed Channel Records are never touched.
      */
     suspend fun pruneExpired(nowMs: Long): Int = mutex.withLock {
+        val config = configProvider()
         val relayEnvelopes = store.getRelayBufferEnvelopes()
         val expiredUuids = relayEnvelopes
             .filter { env ->

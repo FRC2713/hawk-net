@@ -35,10 +35,14 @@ import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayBufferConfig
+import org.frc2713.hawknet.RelayWillingness
 
 private val PeerSyncingColor = Color(0xFFF39C12)
 private val PeerInSyncColor = Color(0xFF2ECC71)
 private val PeerNeedsSyncColor = Color(0xFFBA0C2F)
+private val WillingnessBackboneColor = Color(0xFF6C5CE7)
+private val WillingnessPreferredColor = Color(0xFF0984E3)
+private val WillingnessMinimalColor = Color(0xFF636E72)
 
 /**
  * Drop-in Material 3 bottom sheet inspecting live [HawkNetStats] telemetry, subscribed Channels,
@@ -169,12 +173,23 @@ fun HawkNetInspectorContent(
                 modifier = Modifier.weight(1f),
             )
         }
-        InspectorMetricTile(
-            label = "Radio Mode",
-            value = HawkNetUiFormatter.radioModeLabel(stats.radioMode),
-            subtitle = HawkNetUiFormatter.radioModeDetail(stats.radioMode),
+        Row(
             modifier = Modifier.fillMaxWidth(),
-        )
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            InspectorMetricTile(
+                label = "Radio Mode",
+                value = HawkNetUiFormatter.radioModeLabel(stats.radioMode),
+                subtitle = HawkNetUiFormatter.radioModeDetail(stats.radioMode),
+                modifier = Modifier.weight(1f),
+            )
+            InspectorMetricTile(
+                label = "Relay Role",
+                value = HawkNetUiFormatter.relayWillingnessLabel(stats.localRelayWillingness),
+                subtitle = HawkNetUiFormatter.relayWillingnessDetail(stats.localRelayWillingness),
+                modifier = Modifier.weight(1f),
+            )
+        }
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
@@ -301,12 +316,38 @@ fun HawkNetInspectorContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${peer.peerIdHex}  (${peer.rssi} dBm)",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "${peer.peerIdHex}  (${peer.rssi} dBm)",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                )
+                                val badgeLabel = HawkNetUiFormatter.relayWillingnessBadgeLabel(peer.relayWillingness)
+                                if (badgeLabel != null) {
+                                    val badgeColor = when (peer.relayWillingness) {
+                                        RelayWillingness.BACKBONE -> WillingnessBackboneColor
+                                        RelayWillingness.PREFERRED -> WillingnessPreferredColor
+                                        RelayWillingness.MINIMAL -> WillingnessMinimalColor
+                                        RelayWillingness.NORMAL -> WillingnessMinimalColor
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .background(badgeColor, RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = badgeLabel,
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = "Digest: ${peer.digestHex}  ·  ${if (peer.weInitiate) "Initiator" else "Server"}",
                                 fontFamily = FontFamily.Monospace,

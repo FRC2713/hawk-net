@@ -4,6 +4,7 @@ import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayBufferConfig
+import org.frc2713.hawknet.RelayWillingness
 import java.util.Locale
 
 /**
@@ -113,5 +114,26 @@ object HawkNetUiFormatter {
         HawkNetRadioMode.ACTIVE -> "100 ms adv · Low-latency scan"
         HawkNetRadioMode.QUIET -> "250 ms adv · Low-latency scan"
         HawkNetRadioMode.IDLE -> "1000 ms adv · Balanced scan"
+    }
+
+    fun relayWillingnessLabel(willingness: RelayWillingness): String = when (willingness) {
+        RelayWillingness.MINIMAL -> "Minimal"
+        RelayWillingness.NORMAL -> "Normal"
+        RelayWillingness.PREFERRED -> "Preferred"
+        RelayWillingness.BACKBONE -> "Backbone"
+    }
+
+    fun relayWillingnessDetail(willingness: RelayWillingness): String = when (willingness) {
+        RelayWillingness.MINIMAL -> "Low battery · 16 foreign/sync"
+        RelayWillingness.NORMAL -> "Standard battery relay"
+        RelayWillingness.PREFERRED -> "Charging / service · Preferred"
+        RelayWillingness.BACKBONE -> "Dedicated Backbone · 16 MB buffer"
+    }
+
+    fun relayWillingnessBadgeLabel(willingness: RelayWillingness): String? = when (willingness) {
+        RelayWillingness.BACKBONE -> "Backbone"
+        RelayWillingness.PREFERRED -> "Preferred"
+        RelayWillingness.MINIMAL -> "Minimal"
+        RelayWillingness.NORMAL -> null
     }
 }

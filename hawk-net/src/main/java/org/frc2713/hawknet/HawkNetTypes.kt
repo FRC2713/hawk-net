@@ -81,6 +81,56 @@ data class HawkNetEnvelope(
 }
 
 /**
+ * 2-bit Relay Willingness level advertised in Scan Response `flags` bits `0..1`.
+ *
+ * Allows dense venues to steer foreign Relay Buffer traffic through plugged-in or dedicated
+ * Backbone Peers while conserving battery on low-battery tablets.
+ */
+enum class RelayWillingness(val wireValue: Int) {
+    /** Low battery (< 20%) or BATTERY_SAVER power mode; reduced foreign pull cap (16/session). */
+    MINIMAL(0),
+
+    /** Standard battery-powered Peer (default). */
+    NORMAL(1),
+
+    /** Plugged-in / charging Peer or opt-in background HawkNetService relay. */
+    PREFERRED(2),
+
+    /** Explicitly configured Lead Scout / dedicated relay / pit bridge (16 MB Relay Buffer). */
+    BACKBONE(3),
+    ;
+
+    companion object {
+        fun fromWireValue(value: Int): RelayWillingness = when (value and 0x03) {
+            0 -> MINIMAL
+            1 -> NORMAL
+            2 -> PREFERRED
+            else -> BACKBONE
+        }
+    }
+}
+
+/**
+ * Policy configuring how a Peer selects its advertised [RelayWillingness] level.
+ */
+enum class HawkNetRelayRole {
+    /** Automatically derives willingness from battery/charging state, power mode, and service state. */
+    AUTO,
+
+    /** Explicitly pin [RelayWillingness.MINIMAL]. */
+    MINIMAL,
+
+    /** Explicitly pin [RelayWillingness.NORMAL]. */
+    NORMAL,
+
+    /** Explicitly pin [RelayWillingness.PREFERRED]. */
+    PREFERRED,
+
+    /** Explicitly pin [RelayWillingness.BACKBONE] (Lead Scout / dedicated relay / pit bridge). */
+    BACKBONE,
+}
+
+/**
  * Snapshot of a nearby Peer discovered over BLE.
  */
 data class HawkNetPeer(
@@ -92,6 +142,7 @@ data class HawkNetPeer(
     val isSyncing: Boolean,
     val weInitiate: Boolean,
     val lastSeenMs: Long,
+    val relayWillingness: RelayWillingness = RelayWillingness.NORMAL,
 )
 
 /**
@@ -137,6 +188,7 @@ data class HawkNetStats(
     val relayBufferBytes: Long = 0L,
     val recordsRelayedForOthers: Long = 0L,
     val radioMode: HawkNetRadioMode = HawkNetRadioMode.ACTIVE,
+    val localRelayWillingness: RelayWillingness = RelayWillingness.NORMAL,
 )
 
 /**
@@ -177,11 +229,40 @@ data class RelayBufferConfig(
         const val DEFAULT_MAX_HOPS: Int = 8
         const val DEFAULT_MAX_FOREIGN_PULL_PER_SESSION: Int = 64
 
+        const val BACKBONE_MAX_TOTAL_BYTES: Long = 16L * 1024L * 1024L // 16 MB
+        const val BACKBONE_MAX_PER_CHANNEL_BYTES: Long = 1L * 1024L * 1024L // 1 MB
+        const val MINIMAL_MAX_FOREIGN_PULL_PER_SESSION: Int = 16
+
         const val MAX_TOTAL_BYTES_CEILING: Long = 32L * 1024L * 1024L // 32 MB
         const val MAX_PER_CHANNEL_BYTES_CEILING: Long = 4L * 1024L * 1024L // 4 MB
         const val MAX_FOREIGN_TTL_SEC_CEILING: Int = 86_400 // 24 hours
         const val MAX_HOPS_CEILING: Int = 32
         const val MAX_FOREIGN_PULL_CEILING: Int = 256
+
+        private val DEFAULT = RelayBufferConfig()
+
+        /**
+         * Returns the effective [RelayBufferConfig] for [willingness] when [configured] was not
+         * explicitly customized by the caller.
+         */
+        fun effectiveFor(
+            configured: RelayBufferConfig,
+            willingness: RelayWillingness,
+        ): RelayBufferConfig {
+            if (configured != DEFAULT) return configured
+            return when (willingness) {
+                RelayWillingness.BACKBONE -> configured.copy(
+                    maxTotalBytes = BACKBONE_MAX_TOTAL_BYTES,
+                    maxPerChannelBytes = BACKBONE_MAX_PER_CHANNEL_BYTES,
+                )
+                RelayWillingness.MINIMAL -> configured.copy(
+                    maxForeignPullPerSession = MINIMAL_MAX_FOREIGN_PULL_PER_SESSION,
+                )
+                RelayWillingness.NORMAL,
+                RelayWillingness.PREFERRED,
+                -> configured
+            }
+        }
     }
 }
 
@@ -197,6 +278,7 @@ data class HawkNetConfig(
     val databaseName: String = "hawk_net.db",
     val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
     val powerMode: HawkNetPowerMode = HawkNetPowerMode.ADAPTIVE,
+    val relayRole: HawkNetRelayRole = HawkNetRelayRole.AUTO,
 ) {
     companion object {
         val DEFAULT_SERVICE_UUID: UUID = UUID.fromString("27130001-7268-7220-7363-6f7574696e67")

@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.protocol
 
+import org.frc2713.hawknet.RelayWillingness
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -15,7 +16,10 @@ internal data class ServiceData(
     val flags: Int,
     val peerIdHex: String,
     val digestHex: String,
-)
+) {
+    val relayWillingness: RelayWillingness
+        get() = HawkNetProtocol.decodeRelayWillingness(flags)
+}
 
 internal object HawkNetProtocol {
     val RX_CHAR_UUID: UUID = UUID.fromString("27130002-7268-7220-7363-6f7574696e67")
@@ -24,6 +28,8 @@ internal object HawkNetProtocol {
 
     const val PROTOCOL_VERSION = 1
     const val DEFAULT_SCAN_FLAGS = 0
+    const val SCAN_FLAG_WILLINGNESS_MASK = 0x03
+    const val SCAN_FLAG_RESERVED_MASK = 0x0C
     const val DEFAULT_ENVELOPE_FLAGS = 0
     const val DEFAULT_TTL_SEC = 7_200
     const val DEFAULT_MAX_HOPS = 8
@@ -111,6 +117,19 @@ internal object HawkNetProtocol {
         }
         return out
     }
+
+    fun encodeScanFlags(
+        willingness: RelayWillingness,
+        reservedFlags: Int = 0,
+    ): Int {
+        require((reservedFlags and SCAN_FLAG_WILLINGNESS_MASK) == 0 && reservedFlags in 0..0x0F) {
+            "reservedFlags must only use bits 2..3 (0x00, 0x04, 0x08, 0x0C)"
+        }
+        return (reservedFlags and SCAN_FLAG_RESERVED_MASK) or (willingness.wireValue and SCAN_FLAG_WILLINGNESS_MASK)
+    }
+
+    fun decodeRelayWillingness(flags: Int): RelayWillingness =
+        RelayWillingness.fromWireValue(flags and SCAN_FLAG_WILLINGNESS_MASK)
 
     fun encodeServiceData(
         peerIdBytes: ByteArray,
