@@ -61,7 +61,7 @@ All protocol messages sent over `RX` (via `WRITE_TYPE_NO_RESPONSE`) and `TX` (vi
 | Byte offset | Length | Field | Notes |
 | --- | --- | --- | --- |
 | `0` | 1 B | `protocolVersion` | Must be `0x01`. Frames with other versions are ignored. |
-| `1` | 1 B | `frameType` | `0x01` = `MANIFEST`, `0x02` = `WANT`, `0x03` = `RECORD`, `0x04` = `SYNC_DONE`. |
+| `1` | 1 B | `frameType` | `0x01` = `MANIFEST`, `0x02` = `WANT`, `0x03` = `RECORD`, `0x04` = `SYNC_DONE`, `0x05` = `BUCKET_REQ`, `0x06` = `BUCKET_UUIDS`. |
 | `2..3` | 2 B | `transferId` | Unsigned 16-bit counter incremented per message per direction. |
 | `4..5` | 2 B | `chunkIndex` | Unsigned 16-bit 0-based chunk index (`0 .. totalChunks - 1`). |
 | `6..7` | 2 B | `totalChunks` | Unsigned 16-bit total chunk count (`>= 1`). |
@@ -83,7 +83,7 @@ Examples:
 
 ### Compression and CRC32 integrity
 
-- For `MANIFEST` (`0x01`), `WANT` (`0x02`), and `RECORD` (`0x03`), the reassembled message body is:
+- For `MANIFEST` (`0x01`), `WANT` (`0x02`), `RECORD` (`0x03`), `BUCKET_REQ` (`0x05`), and `BUCKET_UUIDS` (`0x06`), the reassembled message body is:
   `4B CRC32 (big-endian, IEEE 802.3 over uncompressed raw bytes) || gzip(raw)`
 - Receivers MUST enforce a decompression cap (`135,168` bytes, equal to `MAX_ENVELOPE_PAYLOAD_BYTES * 4`) and verify that `CRC32(gunzip(compressed)) == expectedCrc` before decoding the message.
 - For `SYNC_DONE` (`0x04`), the message body is empty (`0` bytes), encoded as a single 8-byte frame with `chunkIndex = 0` and `totalChunks = 1`.
@@ -161,7 +161,7 @@ When a Peer receives an `Envelope`:
 5. If the Peer is not subscribed to `channelId`: store in the bounded `Relay Buffer` (`isRelayBuffer = true`) subject to the guardrails in Section 7.
 6. If a Peer later joins a Channel for which it already holds buffered Envelopes, it verifies each buffered Envelope against the Channel key, deletes any invalid entries, and promotes valid entries to durable Subscribed storage.
 
-## 6. Per-Channel Manifests and Sync Session flow
+## 6. Bucketed Merkle Manifests and Sync Session flow
 
 ### Binary `MANIFEST` format (`0x01`)
 
@@ -171,17 +171,55 @@ The raw (uncompressed) body of a `MANIFEST` message is big-endian:
 2B channelCount (uint16)
 repeat channelCount times:
     8B channelId
-    1B flags          (bit 0 = 0x01 if Peer is subscribed; 0x00 if relaying from Relay Buffer)
-    4B uuidCount      (int32)
+    1B flags            (bit 0 = 0x01 if Peer is subscribed, 0x00 if relaying;
+                         bit 1 = 0x02 if bucketed mode, 0x00 if inline mode)
+    8B channelDigest    (first 8 bytes of SHA-256 over Channel's sorted UTF-8 UUIDs joined by '\n')
+    if (isBucketed == 0):           // Inline mode (uuidCount <= 32)
+        4B uuidCount    (int32)
+        repeat uuidCount times:
+            1B uuidLen  (uint8, 1..64)
+            uuidLen B uuid (UTF-8)
+    if (isBucketed == 1):           // Bucketed mode (uuidCount > 32)
+        64B bucketHashes            // 16 x 4B big-endian bucket hashes (buckets 0..15)
+```
+
+Manifest construction and bucketing rules:
+- List Subscribed Channels first (sorted ascending by `channelIdHex`), followed by non-empty foreign Relay Buffer Channels (sorted ascending by `channelIdHex`).
+- Omit foreign Records that are expired or have `hopCount >= effectiveMaxHops`.
+- **`channelDigest` (8 bytes):** Sort the Channel's forwardable Record UUIDs in ascending lexicographical UTF-8 order, join with ASCII `\n` (`0x0A`), compute `SHA-256`, and truncate to the first 8 bytes (empty Channel = `e3b0c44298fc1c14`). Channels whose `channelDigest` matches the local Peer's `channelDigest` are skipped with zero UUID or bucket traffic.
+- **Inline vs. bucketed mode:** Channels with `<= 32` Records (`MANIFEST_INLINE_THRESHOLD = 32`) send their UUIDs inline (`isBucketed = 0`), ordered newest-first (`createdAtMs DESC`, then `receivedAtMs DESC`, then `uuid ASC`). Channels with `> 32` Records send 16 fixed 4-byte bucket hashes (`isBucketed = 1`, `64` bytes total).
+- **Bucket partitioning (clock-independent):** Each Record UUID is assigned to bucket `b = (SHA-256(uuidUtf8)[0] & 0xFF) >>> 4` (`0..15`).
+- **Bucket hash (4 bytes):** For each bucket `b in 0..15`, sort the UTF-8 UUIDs assigned to bucket `b` in ascending lexicographical order, join with `\n` (`0x0A`), compute `SHA-256`, and take the first 4 bytes as a big-endian `uint32` (empty bucket = first 4 bytes of `SHA-256("")` = `0xe3b0c442`).
+
+### Binary `BUCKET_REQ` (`0x05`) and `BUCKET_UUIDS` (`0x06`) formats
+
+When a Peer receives a remote `MANIFEST`, it checks every remote bucketed Channel (`isBucketed == 1`):
+- If the local Peer's `channelDigest` matches `remote.channelDigest`, skip the Channel completely.
+- If the local Peer has `0` Records for that Channel, request bitmask `0xFFFF` (all 16 buckets).
+- Otherwise, compare the local Peer's 16 bucket hashes (computed from local UUIDs if the local Channel is inline) against `remote.bucketHashes`, setting bit `(1 << b)` for each differing bucket `b in 0..15`.
+
+If no remote bucketed Channel needs a bucket request, Round 2 is skipped completely and the Peer proceeds directly to `WANT`. Otherwise, the Peer sends `BUCKET_REQ` (`0x05`):
+
+```text
+2B channelCount (uint16)
+repeat channelCount times:
+    8B channelId
+    2B bucketBitmask (uint16, bit b = bucket b; 0xFFFF = all 16 buckets)
+```
+
+The remote Peer replies with `BUCKET_UUIDS` (`0x06`), listing all forwardable UUIDs in the requested buckets for each requested Channel, ordered newest-first (`createdAtMs DESC`, then `receivedAtMs DESC`, then `uuid ASC`):
+
+```text
+2B channelCount (uint16)
+repeat channelCount times:
+    8B channelId
+    4B uuidCount (int32)
     repeat uuidCount times:
-        1B uuidLen    (uint8, 1..64)
+        1B uuidLen (uint8, 1..64)
         uuidLen B uuid (UTF-8)
 ```
 
-Manifest construction rules:
-- List Subscribed Channels first (sorted ascending by `channelIdHex`), followed by non-empty foreign Relay Buffer Channels (sorted ascending by `channelIdHex`).
-- Omit foreign Records that are expired or have `hopCount >= effectiveMaxHops`.
-- Within each Channel, order UUIDs newest-first (`createdAtMs DESC`, then `receivedAtMs DESC`, then `uuid ASC`) so receivers pulling within-quota foreign Records receive the newest data first.
+Once `BUCKET_UUIDS` arrives, the requester merges the returned UUIDs into the remote Manifest and runs the standard 3-tier `WANT` computation below.
 
 ### `WANT` format (`0x02`)
 
@@ -198,8 +236,15 @@ Receivers build their `WANT` list in three priority tiers, deduplicating UUIDs a
 Initiator (Pairwise-Hash)                        Server (non-initiator)
   |-- GATT connect, HIGH priority, MTU 517 -------->|
   |-- Discover service, enable TX CCCD ------------>|
-  |-- MANIFEST (local per-Channel lists) ---------->|
-  |<-- MANIFEST (remote per-Channel lists) ---------|
+  |-- MANIFEST (Round 1: inline/bucketed) --------->|
+  |<-- MANIFEST (Round 1: inline/bucketed) ---------|
+  |                                                 |
+  |  [Round 2: only for differing bucketed Channels; skipped with zero frames otherwise]
+  |<-- BUCKET_REQ (optional, if server needs) ------|
+  |-- BUCKET_REQ (optional, if initiator needs) --->|
+  |-- BUCKET_UUIDS (if server sent BUCKET_REQ) ---->|
+  |<-- BUCKET_UUIDS (if initiator sent BUCKET_REQ) -|
+  |                                                 |
   |<-- WANT (UUIDs server wants from initiator) ----|
   |-- WANT (UUIDs initiator wants from server) ---->|
   |<-- RECORD frames (in WANT order) ---------------|

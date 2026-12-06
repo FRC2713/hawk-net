@@ -374,7 +374,7 @@ internal class MeshEngine(
 
     private fun buildSyncCallbacks(peerIdHex: String?, remoteAddress: String): MeshSyncCallbacks =
         MeshSyncCallbacks(
-            getLocalManifest = { buildLocalManifest() },
+            getLocalManifestSnapshot = { buildLocalManifestSnapshot() },
             computeWantedUuids = { remote -> computeWantedUuids(remote) },
             getForwardableEnvelopes = { uuids -> getForwardableEnvelopesInOrder(uuids) },
             onRemoteManifest = { remote ->
@@ -389,9 +389,9 @@ internal class MeshEngine(
             log = { appendLog(it) },
         )
 
-    private suspend fun buildLocalManifest(): List<ChannelManifest> {
+    private suspend fun buildLocalManifestSnapshot(): LocalManifestSnapshot {
         ensureChannelsLoaded()
-        return ManifestReconciler.buildLocalManifest(
+        return ManifestReconciler.buildLocalManifestSnapshot(
             subscribedChannelIds = channelsById.keys.toSet(),
             envelopes = store.getAllEnvelopes(),
             nowMs = clock(),
