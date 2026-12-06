@@ -44,6 +44,22 @@ data class HawkNetPeer(
 )
 
 /**
+ * Live, privacy-preserving Mesh telemetry snapshot for the local Peer.
+ *
+ * All counters are derived locally from BLE advertisements, local storage, and per-Channel
+ * Manifests exchanged inside Sync Sessions—no team identity or Channel names are ever
+ * broadcast over BLE or exposed to non-member Peers.
+ */
+data class HawkNetStats(
+    val nearbyPeersTotal: Int = 0,
+    val nearbySameChannelPeers: Int = 0,
+    val subscribedRecordCount: Int = 0,
+    val relayBufferRecordCount: Int = 0,
+    val relayBufferBytes: Long = 0L,
+    val recordsRelayedForOthers: Long = 0L,
+)
+
+/**
  * Configurable resource guardrails for the bounded Relay Buffer holding foreign Channel Records.
  *
  * Subscribed Channel Records are stored durably and are never evicted by these quotas.

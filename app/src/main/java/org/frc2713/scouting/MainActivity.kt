@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
                 val isRunning by mesh.isRunning.collectAsState()
                 val localDigest by mesh.localDigestHex.collectAsState()
                 val peers by mesh.peers.collectAsState()
+                val stats by mesh.stats.collectAsState()
                 val logs by mesh.logs.collectAsState()
                 val channels by mesh.joinedChannels.collectAsState()
                 val activeChannel = channels.firstOrNull()
@@ -93,6 +94,7 @@ class MainActivity : ComponentActivity() {
                     isRunning = isRunning,
                     hasBlePermissions = hasBlePermissions,
                     peers = peers,
+                    stats = stats,
                     records = records,
                     logs = logs,
                     onLabelChanged = { newLabel ->

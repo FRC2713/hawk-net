@@ -44,6 +44,12 @@ class HawkNetClient private constructor(
     val peers: StateFlow<List<HawkNetPeer>>
         get() = engine.peers
 
+    /**
+     * Live, privacy-preserving Mesh telemetry for the local Peer.
+     */
+    val stats: StateFlow<HawkNetStats>
+        get() = engine.stats
+
     val logs: StateFlow<List<String>>
         get() = engine.logs
 

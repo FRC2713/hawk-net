@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRecord
+import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.scouting.data.SampleRecordFactory
 
 @Composable
@@ -48,6 +49,7 @@ fun MeshPocScreen(
     isRunning: Boolean,
     hasBlePermissions: Boolean,
     peers: List<HawkNetPeer>,
+    stats: HawkNetStats,
     records: List<HawkNetRecord>,
     logs: List<String>,
     onLabelChanged: (String) -> Unit,
@@ -152,6 +154,46 @@ fun MeshPocScreen(
                 }
                 OutlinedButton(onClick = onClearLocalRecords) {
                     Text("Clear Local")
+                }
+            }
+
+            // Live Mesh Telemetry (HawkNetStats)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Mesh Telemetry",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TelemetryStatItem(
+                            label = "Nearby Peers",
+                            value = "${stats.nearbyPeersTotal} (${stats.nearbySameChannelPeers} shared)",
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatItem(
+                            label = "Subscribed",
+                            value = "${stats.subscribedRecordCount} rec",
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatItem(
+                            label = "Relay Buffer",
+                            value = "${stats.relayBufferRecordCount} (${formatBytes(stats.relayBufferBytes)})",
+                            modifier = Modifier.weight(1f),
+                        )
+                        TelemetryStatItem(
+                            label = "Relayed",
+                            value = "${stats.recordsRelayedForOthers}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
@@ -320,4 +362,36 @@ fun MeshPocScreen(
             }
         }
     }
+}
+
+@Composable
+private fun TelemetryStatItem(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .background(Color(0xFF25252B), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = Color(0xFFA0A0AC),
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = value,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+        )
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
 }
