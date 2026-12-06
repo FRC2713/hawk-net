@@ -49,7 +49,7 @@ afterEvaluate {
                 from(components["release"])
                 groupId = "com.github.FRC2713"
                 artifactId = "hawk-net"
-                version = "0.2.0"
+                version = "1.0.0"
             }
         }
     }

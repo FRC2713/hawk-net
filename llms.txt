@@ -1,0 +1,254 @@
+# HawkNet v1.0.0 integration guide for AI coding assistants
+
+HawkNet (`FRC2713/hawk-net`) is an open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android (`minSdk 31`, Android 12+). All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels. Non-member Peers automatically relay opaque Records through a bounded Relay Buffer.
+
+## 1. Gradle setup (JitPack)
+
+Add JitPack to `settings.gradle.kts`:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://jitpack.io")
+    }
+}
+```
+
+Add dependencies to your app's `build.gradle.kts` (only `:hawk-net` is required):
+
+```kotlin
+dependencies {
+    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0")
+
+    // Optional Jetpack Compose status badge, inspector sheet, and QR Channel Invite dialogs
+    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0")
+
+    // Optional opportunistic HTTP uplink and TBA/Nexus downlink bridge
+    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0")
+}
+```
+
+Android 12+ BLE permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`) are merged automatically from `:hawk-net`. `:hawk-net-bridge` merges `INTERNET`.
+
+## 2. Core setup: permissions, lifecycle, Channels, publish, observe
+
+```kotlin
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.frc2713.hawknet.HawkNetChannel
+import org.frc2713.hawknet.HawkNetClient
+import org.frc2713.hawknet.RecordTypes
+
+class ScoutingActivity : ComponentActivity() {
+    private lateinit var mesh: HawkNetClient
+    private var teamChannel: HawkNetChannel? = null
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        if (results.values.all { it }) {
+            mesh.start()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        mesh = HawkNetClient.create(this)
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            // Pick one way to join or create a Channel (persisted across restarts):
+            // 1. Random 256-bit key (lead tablet creates, then shares via QR/URI):
+            //    teamChannel = mesh.createChannel(name = "Team 2713 - Worcester")
+            // 2. Shared passphrase (PBKDF2-HMAC-SHA256, 100k iterations):
+            teamChannel = mesh.joinChannel(
+                passphrase = "replace-with-team-secret",
+                name = "Team 2713 - Worcester",
+            )
+            // 3. Scanned Channel Invite URI:
+            //    teamChannel = mesh.joinFromUri("hawknet://v1/channel?k=...&name=Team%202713")
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (HawkNetClient.hasRequiredPermissions(this)) {
+            mesh.start()
+        } else {
+            permissionLauncher.launch(HawkNetClient.REQUIRED_PERMISSIONS)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        mesh.stop()
+    }
+
+    fun submitMatchReport(reportJson: String) {
+        val channel = teamChannel ?: return
+        lifecycleScope.launch(Dispatchers.IO) {
+            channel.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = reportJson,
+            )
+        }
+    }
+}
+```
+
+Observe Records in Jetpack Compose:
+
+```kotlin
+val channel = mesh.joinedChannels.collectAsState().value.firstOrNull()
+val matchReports by remember(channel) {
+    channel?.observeRecordsByType(RecordTypes.MATCH_REPORT) ?: flowOf(emptyList())
+}.collectAsState(initial = emptyList())
+```
+
+Read the latest schedule or assignment from a coroutine:
+
+```kotlin
+val latestSchedule = channel.getLatestByType(RecordTypes.SCHEDULE)
+```
+
+## 3. Optional Compose UI (`:hawk-net-ui`)
+
+Drop a status badge in your top bar and wire it to the inspector sheet and QR Channel Invite dialogs:
+
+```kotlin
+import androidx.compose.runtime.*
+import org.frc2713.hawknet.HawkNetChannel
+import org.frc2713.hawknet.HawkNetClient
+import org.frc2713.hawknet.ui.*
+
+@Composable
+fun MeshControls(client: HawkNetClient) {
+    var showInspector by remember { mutableStateOf(false) }
+    var shareChannel by remember { mutableStateOf<HawkNetChannel?>(null) }
+    var showJoinDialog by remember { mutableStateOf(false) }
+
+    HawkNetStatusBadge(
+        client = client,
+        onClick = { showInspector = true },
+    )
+
+    if (showInspector) {
+        HawkNetInspectorSheet(
+            client = client,
+            onDismissRequest = { showInspector = false },
+            onShareChannel = { shareChannel = it },
+            onJoinChannelClick = { showJoinDialog = true },
+        )
+    }
+
+    shareChannel?.let { ch ->
+        ChannelInviteQrDialog(
+            channel = ch,
+            onDismissRequest = { shareChannel = null },
+        )
+    }
+
+    if (showJoinDialog) {
+        ChannelInviteJoinDialog(
+            client = client,
+            onDismissRequest = { showJoinDialog = false },
+        )
+    }
+}
+```
+
+To decode QR codes from a CameraX `ImageProxy` Y-plane, call `ChannelInviteQrCodec.decodeLuminance(yBytes, width, height)` and pass `valid.uri` into `ChannelInviteJoinDialog(initialUri = ...)`.
+
+## 4. Opt-in screen-off relaying (`HawkNetService`)
+
+Foreground-only apps do not need this. To keep syncing while the screen is off (e.g., mentor pocket relay), declare the service and permissions in `AndroidManifest.xml`:
+
+```xml
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+<application>
+    <service
+        android:name="org.frc2713.hawknet.HawkNetService"
+        android:exported="false"
+        android:foregroundServiceType="connectedDevice" />
+</application>
+```
+
+Start and stop from Kotlin:
+
+```kotlin
+import org.frc2713.hawknet.HawkNetNotificationConfig
+import org.frc2713.hawknet.HawkNetService
+
+// Start background relay (holds your existing HawkNetClient)
+HawkNetService.start(
+    context = this,
+    client = mesh,
+    notification = HawkNetNotificationConfig(
+        title = "Scouting Mesh Active",
+        contentText = "Relaying encrypted match reports over BLE",
+    ),
+)
+
+// Stop background relay
+HawkNetService.stop(this)
+```
+
+Do not call `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true`.
+
+## 5. Optional Internet Bridge (`:hawk-net-bridge`)
+
+On a lead tablet or mentor phone that occasionally gets Wi-Fi or cellular:
+
+```kotlin
+import org.frc2713.hawknet.RecordTypes
+import org.frc2713.hawknet.bridge.*
+
+val uplink = HawkNetUplinkBridge(
+    uploadedStore = SharedPreferencesUploadedRecordStore(context),
+)
+
+// Mode A: Decrypted team Records to your team's backend
+uplink.startDecryptedUplink(
+    scope = appScope,
+    channel = teamChannel,
+    config = UplinkConfig(
+        endpointUrl = "https://scouting.example.org/api/records",
+        headers = mapOf("Authorization" to "Bearer $token"),
+        recordTypes = setOf(RecordTypes.MATCH_REPORT, RecordTypes.PIT_REPORT),
+    ),
+)
+
+// Mode B: Blind encrypted Envelopes (zero decryption, works for Relay Buffer too)
+uplink.startBlindEnvelopeUplink(
+    scope = appScope,
+    client = mesh,
+    config = UplinkConfig(endpointUrl = "https://relay.example.org/api/envelopes"),
+)
+
+// Downlink: Poll The Blue Alliance v3 schedule with ETag caching and publish to offline Peers
+val downlink = HawkNetDownlinkBridge()
+downlink.startPolling(
+    scope = appScope,
+    channel = teamChannel,
+    config = DownlinkConfig.forTba(eventKey = "2026mawor", apiKey = tbaApiKey),
+    intervalMs = 60_000L,
+)
+```
+
+## 6. Guardrails for AI agents
+
+1. **Keep `HawkNetConfig.DEFAULT_SERVICE_UUID` in production.** Never change `serviceUuid` per team. Every team uses `27130001-7268-7220-7363-6f7574696e67` so all Peers form one venue-wide Mesh while Channels stay encrypted. Only override `serviceUuid` in isolated tests.
+2. **Respect payload limits.** Each Record's `jsonPayload` must be valid UTF-8 under `32 KB` (`32,768` bytes). Each `recordType` must be non-blank and at most `64` UTF-8 bytes.
+3. **Records are immutable.** Never try to mutate or delete a Record across the Mesh. Publish a new Record with a new UUID for corrections (e.g., match re-scouts), and resolve latest-wins in app code using `createdAtMs`.
+4. **Never publish inside a tight loop or Compose recomposition.** Trigger `channel.publish(...)` only from explicit user actions or throttled background jobs (such as `HawkNetDownlinkBridge`).
+5. **Never hardcode real Channel keys or passphrases in public git repos.** Generate keys at runtime via `createChannel()` and distribute via `ChannelInviteQrDialog` (`hawknet://v1/channel?...`), or prompt the lead scout for a passphrase.
+6. **Keep `HawkNetClient` singleton-scoped.** Create one `HawkNetClient` per process (in `Application` or a retained ViewModel/Activity) and pass it into `HawkNetService` if using screen-off relaying.
+7. **Use canonical domain names.** Refer to `Mesh`, `Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, and `Sync Session` (see `GLOSSARY.md`).
