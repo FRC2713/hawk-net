@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal class InMemoryMeshLocalStore : MeshLocalStore {
     private val channels = ConcurrentHashMap<String, StoredChannel>()
-    private val envelopes = ConcurrentHashMap<String, StoredEnvelope>()
+    private val envelopes = ConcurrentHashMap<RecordKey, StoredEnvelope>()
     private val snapshot = MutableStateFlow<List<StoredEnvelope>>(emptyList())
 
     override suspend fun getAllChannels(): List<StoredChannel> {
@@ -44,8 +44,16 @@ internal class InMemoryMeshLocalStore : MeshLocalStore {
             .sortedWith(compareBy<StoredEnvelope> { it.receivedAtMs }.thenBy { it.uuid })
     }
 
+    override suspend fun containsRecord(key: RecordKey): Boolean {
+        return envelopes.containsKey(key)
+    }
+
+    override suspend fun getAllRecordKeys(): List<StoredRecordKey> {
+        return envelopes.values.map { StoredRecordKey(it.channelIdHex, it.uuid, it.isRelayBuffer) }
+    }
+
     override suspend fun getAllUuidsSorted(): List<String> {
-        return envelopes.keys.sorted()
+        return envelopes.keys.map { it.uuid }.distinct().sorted()
     }
 
     override suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope> {
@@ -54,26 +62,34 @@ internal class InMemoryMeshLocalStore : MeshLocalStore {
     }
 
     override suspend fun insertIgnore(envelope: StoredEnvelope): Boolean {
-        val previous = envelopes.putIfAbsent(envelope.uuid, envelope)
+        val key = RecordKey(envelope.channelIdHex, envelope.uuid)
+        val previous = envelopes.putIfAbsent(key, envelope)
         if (previous != null) return false
         emitSnapshot()
         return true
     }
 
-    override suspend fun deleteByUuids(uuids: List<String>) {
-        if (uuids.isEmpty()) return
+    override suspend fun deleteRelayEntry(key: RecordKey) {
+        val existing = envelopes[key]
+        if (existing != null && existing.isRelayBuffer && envelopes.remove(key, existing)) {
+            emitSnapshot()
+        }
+    }
+
+    override suspend fun deleteByKeys(keys: List<RecordKey>) {
+        if (keys.isEmpty()) return
         var removed = false
-        for (uuid in uuids) {
-            if (envelopes.remove(uuid) != null) removed = true
+        for (key in keys) {
+            if (envelopes.remove(key) != null) removed = true
         }
         if (removed) emitSnapshot()
     }
 
     override suspend fun markChannelSubscribed(channelIdHex: String) {
         var changed = false
-        for ((uuid, env) in envelopes.entries) {
-            if (env.channelIdHex == channelIdHex && env.isRelayBuffer) {
-                envelopes[uuid] = env.copy(isRelayBuffer = false)
+        for ((key, env) in envelopes.entries) {
+            if (key.channelIdHex == channelIdHex && env.isRelayBuffer) {
+                envelopes[key] = env.copy(isRelayBuffer = false)
                 changed = true
             }
         }

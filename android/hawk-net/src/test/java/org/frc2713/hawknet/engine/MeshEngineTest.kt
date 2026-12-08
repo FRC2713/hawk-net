@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.frc2713.hawknet.RecordTypes
+import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.protocol.RecordPlaintext
@@ -605,6 +606,260 @@ class MeshEngineTest {
         channel.publish(RecordTypes.PIT_REPORT, """{"n":3}""")
 
         assertEquals(newestMatch, channel.getLatestByType(RecordTypes.MATCH_REPORT))
+    }
+
+    @Test
+    fun foreignEnvelopeWithSameUuidDoesNotShadowSubscribedRecord() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val idAttacker = PeerIdentity.fromHex("00000001")
+        val idVictim = PeerIdentity.fromHex("00000002")
+        val idTeammate = PeerIdentity.fromHex("00000003")
+
+        val transportAttacker = bus.registerPeer(idAttacker.peerIdHex, address = "SIM:ATTACKER")
+        val transportVictim = bus.registerPeer(idVictim.peerIdHex, address = "SIM:VICTIM")
+        val transportTeammate = bus.registerPeer(idTeammate.peerIdHex, address = "SIM:TEAM")
+
+        // Phase 1: Attacker reaches Victim first; Teammate is not yet in range.
+        bus.setLink(transportAttacker.address, transportVictim.address, rssi = -45)
+
+        val attackerStore = InMemoryMeshLocalStore()
+        val victimStore = InMemoryMeshLocalStore()
+        val teammateStore = InMemoryMeshLocalStore()
+        val engineAttacker = MeshEngine(idAttacker, attackerStore, transportAttacker, config = fastTestConfig())
+        val engineVictim = MeshEngine(idVictim, victimStore, transportVictim, config = fastTestConfig())
+        val engineTeammate = MeshEngine(idTeammate, teammateStore, transportTeammate, config = fastTestConfig())
+
+        val sharedUuid = "deadbeef-1111-2222-3333-444444444444"
+
+        try {
+            val victimChannel = engineVictim.joinChannel(passphrase = "team-2713-secret", name = "2713")
+            val teammateChannel = engineTeammate.joinChannel(passphrase = "team-2713-secret", name = "2713")
+            val fakeChannel = engineAttacker.joinChannel(passphrase = "attacker-bogus-channel", name = "Fake")
+
+            // Attacker publishes a foreign Record with the target UUID under an unsubscribed Channel.
+            fakeChannel.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"forged":true}""",
+                uuid = sharedUuid,
+            )
+
+            engineAttacker.start()
+            engineVictim.start()
+
+            // Wait until Victim relays the forged foreign Envelope in its Relay Buffer.
+            awaitUntil {
+                victimStore.getRelayBufferEnvelopes().any {
+                    it.uuid == sharedUuid && it.channelIdHex == fakeChannel.channelIdHex
+                }
+            }
+
+            // Phase 2: Teammate publishes the authentic Record with the same UUID (plus a regular Record so
+            // BLE StateDigests differ and trigger a Sync Session) and comes in range of Victim.
+            val authentic = teammateChannel.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"match":42,"authentic":true}""",
+                uuid = sharedUuid,
+            )
+            teammateChannel.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"match":43,"authentic":true}""",
+            )
+            bus.setLink(transportTeammate.address, transportVictim.address, rssi = -45)
+            engineTeammate.start()
+
+            awaitUntil(timeoutMs = 2_000L) {
+                victimChannel.observeRecords().first().any { it.uuid == sharedUuid }
+            }
+
+            val received = victimChannel.observeRecords().first().single { it.uuid == sharedUuid }
+            assertEquals(authentic.jsonPayload, received.jsonPayload)
+            assertEquals(idTeammate.peerIdHex, received.originPeerId)
+        } finally {
+            engineAttacker.stop()
+            engineVictim.stop()
+            engineTeammate.stop()
+        }
+    }
+
+    @Test
+    fun relayPeerForwardsAllChannelEnvelopesSharingUuidWithoutShadowing() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val idRelay = PeerIdentity.fromHex("00000010")
+        val idTeamA = PeerIdentity.fromHex("00000011")
+        val idTeamB = PeerIdentity.fromHex("00000012")
+        val idSubA = PeerIdentity.fromHex("00000013")
+        val idSubB = PeerIdentity.fromHex("00000014")
+
+        val tRelay = bus.registerPeer(idRelay.peerIdHex, address = "SIM:RELAY")
+        val tTeamA = bus.registerPeer(idTeamA.peerIdHex, address = "SIM:TEAMA")
+        val tTeamB = bus.registerPeer(idTeamB.peerIdHex, address = "SIM:TEAMB")
+        val tSubA = bus.registerPeer(idSubA.peerIdHex, address = "SIM:SUBA")
+        val tSubB = bus.registerPeer(idSubB.peerIdHex, address = "SIM:SUBB")
+
+        val relayStore = InMemoryMeshLocalStore()
+        val engineRelay = MeshEngine(idRelay, relayStore, tRelay, config = fastTestConfig())
+        val engineTeamA = MeshEngine(idTeamA, InMemoryMeshLocalStore(), tTeamA, config = fastTestConfig())
+        val engineTeamB = MeshEngine(idTeamB, InMemoryMeshLocalStore(), tTeamB, config = fastTestConfig())
+        val engineSubA = MeshEngine(idSubA, InMemoryMeshLocalStore(), tSubA, config = fastTestConfig())
+        val engineSubB = MeshEngine(idSubB, InMemoryMeshLocalStore(), tSubB, config = fastTestConfig())
+
+        val sharedUuid = "cafebabe-1111-2222-3333-444444444444"
+
+        try {
+            val chA = engineTeamA.joinChannel(passphrase = "channel-alpha-secret", name = "Alpha")
+            val chB = engineTeamB.joinChannel(passphrase = "channel-beta-secret", name = "Beta")
+            val subChA = engineSubA.joinChannel(passphrase = "channel-alpha-secret", name = "Alpha")
+            val subChB = engineSubB.joinChannel(passphrase = "channel-beta-secret", name = "Beta")
+
+            chA.publish(RecordTypes.MATCH_REPORT, """{"team":"alpha"}""", uuid = sharedUuid)
+            chA.publish(RecordTypes.MATCH_REPORT, """{"team":"alpha-extra"}""")
+            chB.publish(RecordTypes.MATCH_REPORT, """{"team":"beta"}""", uuid = sharedUuid)
+            chB.publish(RecordTypes.MATCH_REPORT, """{"team":"beta-extra"}""")
+
+            // Both teams upload to Relay (which is subscribed to neither Channel).
+            bus.setLink(tTeamA.address, tRelay.address, rssi = -45)
+            bus.setLink(tTeamB.address, tRelay.address, rssi = -45)
+            engineRelay.start()
+            engineTeamA.start()
+            engineTeamB.start()
+
+            awaitUntil(timeoutMs = 2_000L) {
+                val buffered = relayStore.getRelayBufferEnvelopes()
+                buffered.any { it.channelIdHex == chA.channelIdHex && it.uuid == sharedUuid } &&
+                    buffered.any { it.channelIdHex == chB.channelIdHex && it.uuid == sharedUuid }
+            }
+
+            // Subscribers for Alpha and Beta connect only to Relay.
+            bus.setLink(tSubA.address, tRelay.address, rssi = -45)
+            bus.setLink(tSubB.address, tRelay.address, rssi = -45)
+            engineSubA.start()
+            engineSubB.start()
+
+            awaitUntil(timeoutMs = 2_000L) {
+                subChA.observeRecords().first().any { it.uuid == sharedUuid } &&
+                    subChB.observeRecords().first().any { it.uuid == sharedUuid }
+            }
+
+            assertEquals("""{"team":"alpha"}""", subChA.observeRecords().first().single { it.uuid == sharedUuid }.jsonPayload)
+            assertEquals("""{"team":"beta"}""", subChB.observeRecords().first().single { it.uuid == sharedUuid }.jsonPayload)
+        } finally {
+            engineRelay.stop()
+            engineTeamA.stop()
+            engineTeamB.stop()
+            engineSubA.stop()
+            engineSubB.stop()
+        }
+    }
+
+    @Test
+    fun expiringForeignEnvelopeWithSameUuidDoesNotDeleteSubscribedRecord() = runBlocking {
+        val nowMs = AtomicLong(100_000L)
+        val bus = SimulatedMeshBus()
+        val idVictim = PeerIdentity.fromHex("00000021")
+        val idAttacker = PeerIdentity.fromHex("00000022")
+
+        val tVictim = bus.registerPeer(idVictim.peerIdHex, address = "SIM:VICTIM2")
+        val tAttacker = bus.registerPeer(idAttacker.peerIdHex, address = "SIM:ATTACKER2")
+        bus.setLink(tVictim.address, tAttacker.address, rssi = -45)
+
+        val shortTtlConfig = fastTestConfig().copy(
+            relayBuffer = RelayBufferConfig(foreignTtlSec = 10),
+        )
+        val victimStore = InMemoryMeshLocalStore()
+        val engineVictim = MeshEngine(idVictim, victimStore, tVictim, config = shortTtlConfig, clock = nowMs::get)
+        val engineAttacker = MeshEngine(idAttacker, InMemoryMeshLocalStore(), tAttacker, config = shortTtlConfig, clock = nowMs::get)
+
+        val sharedUuid = "feedface-1111-2222-3333-444444444444"
+
+        try {
+            val victimChannel = engineVictim.joinChannel(passphrase = "team-2713-secret", name = "2713")
+            val fakeChannel = engineAttacker.joinChannel(passphrase = "attacker-foreign", name = "Fake")
+
+            val subscribed = victimChannel.publish(RecordTypes.MATCH_REPORT, """{"keep":true}""", uuid = sharedUuid)
+            fakeChannel.publish(RecordTypes.MATCH_REPORT, """{"ephemeral":true}""", uuid = sharedUuid)
+            fakeChannel.publish(RecordTypes.MATCH_REPORT, """{"ephemeral":2}""")
+
+            engineVictim.start()
+            engineAttacker.start()
+
+            awaitUntil(timeoutMs = 2_000L) {
+                victimStore.getRelayBufferEnvelopes().any {
+                    it.channelIdHex == fakeChannel.channelIdHex && it.uuid == sharedUuid
+                }
+            }
+
+            // Disconnect attacker, advance clock past foreign TTL, and trigger digest refresh / pruning.
+            bus.removeLink(tVictim.address, tAttacker.address)
+            nowMs.addAndGet(20_000L)
+            engineVictim.onLocalRecordsChanged()
+
+            awaitUntil(timeoutMs = 2_000L) {
+                victimStore.getRelayBufferEnvelopes().none { it.uuid == sharedUuid }
+            }
+
+            val remaining = victimChannel.observeRecords().first().single { it.uuid == sharedUuid }
+            assertEquals(subscribed.jsonPayload, remaining.jsonPayload)
+        } finally {
+            engineVictim.stop()
+            engineAttacker.stop()
+        }
+    }
+
+    @Test
+    fun unverifiedRelayEntryUnderSubscribedChannelDoesNotBlockVerifiedRecord() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val idVictim = PeerIdentity.fromHex("00000031")
+        val idTeammate = PeerIdentity.fromHex("00000032")
+
+        val tVictim = bus.registerPeer(idVictim.peerIdHex, address = "SIM:VICTIM3")
+        val tTeammate = bus.registerPeer(idTeammate.peerIdHex, address = "SIM:TEAM3")
+        bus.setLink(tVictim.address, tTeammate.address, rssi = -45)
+
+        val victimStore = InMemoryMeshLocalStore()
+        val engineVictim = MeshEngine(idVictim, victimStore, tVictim, config = fastTestConfig())
+        val engineTeammate = MeshEngine(idTeammate, InMemoryMeshLocalStore(), tTeammate, config = fastTestConfig())
+
+        val sharedUuid = "b00b0000-1111-2222-3333-444444444444"
+
+        try {
+            val victimChannel = engineVictim.joinChannel(passphrase = "team-2713-secret", name = "2713")
+            val teammateChannel = engineTeammate.joinChannel(passphrase = "team-2713-secret", name = "2713")
+
+            // Seed an unverified isRelayBuffer=true row under the subscribed channelIdHex with garbage ciphertext.
+            victimStore.insertIgnore(
+                StoredEnvelope(
+                    uuid = sharedUuid,
+                    channelIdHex = victimChannel.channelIdHex,
+                    protocolVersion = HawkNetProtocol.PROTOCOL_VERSION,
+                    flags = 0,
+                    createdAtMs = 1_000L,
+                    ttlSec = 3600,
+                    hopCount = 1,
+                    maxHops = 5,
+                    payloadBytes = ByteArray(40) { 0x7f },
+                    receivedAtMs = 1_000L,
+                    isRelayBuffer = true,
+                ),
+            )
+
+            // Teammate publishes the authentic Record with the same UUID plus another Record so StateDigests differ.
+            val authentic = teammateChannel.publish(RecordTypes.MATCH_REPORT, """{"verified":true}""", uuid = sharedUuid)
+            teammateChannel.publish(RecordTypes.MATCH_REPORT, """{"verified":"extra"}""")
+
+            engineVictim.start()
+            engineTeammate.start()
+
+            awaitUntil(timeoutMs = 2_000L) {
+                victimChannel.observeRecords().first().any { it.uuid == sharedUuid }
+            }
+
+            val received = victimChannel.observeRecords().first().single { it.uuid == sharedUuid }
+            assertEquals(authentic.jsonPayload, received.jsonPayload)
+            assertTrue(victimStore.getRelayBufferEnvelopes().none { it.uuid == sharedUuid })
+        } finally {
+            engineVictim.stop()
+            engineTeammate.stop()
+        }
     }
 
     private fun fastTestConfig() = MeshEngineConfig(

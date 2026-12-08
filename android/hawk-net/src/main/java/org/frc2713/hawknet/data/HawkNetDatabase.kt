@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 @Database(
     entities = [RecordEntity::class, ChannelEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 internal abstract class HawkNetDatabase : RoomDatabase() {
@@ -27,6 +27,48 @@ internal abstract class HawkNetDatabase : RoomDatabase() {
             }
         }
 
+        /** v5 scopes the `records` primary key to `(channelIdHex, uuid)` to prevent cross-channel shadowing. */
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `records_v5` (
+                        `uuid` TEXT NOT NULL,
+                        `channelIdHex` TEXT NOT NULL,
+                        `protocolVersion` INTEGER NOT NULL,
+                        `flags` INTEGER NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `ttlSec` INTEGER NOT NULL,
+                        `hopCount` INTEGER NOT NULL,
+                        `maxHops` INTEGER NOT NULL,
+                        `payloadBytes` BLOB NOT NULL,
+                        `receivedAtMs` INTEGER NOT NULL,
+                        `isRelayBuffer` INTEGER NOT NULL,
+                        PRIMARY KEY(`channelIdHex`, `uuid`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `records_v5` (
+                        `uuid`, `channelIdHex`, `protocolVersion`, `flags`, `createdAtMs`,
+                        `ttlSec`, `hopCount`, `maxHops`, `payloadBytes`, `receivedAtMs`, `isRelayBuffer`
+                    )
+                    SELECT
+                        `uuid`, `channelIdHex`, `protocolVersion`, `flags`, `createdAtMs`,
+                        `ttlSec`, `hopCount`, `maxHops`, `payloadBytes`, `receivedAtMs`, `isRelayBuffer`
+                    FROM `records`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `records`")
+                db.execSQL("ALTER TABLE `records_v5` RENAME TO `records`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_records_channelIdHex_receivedAtMs` ON `records` (`channelIdHex`, `receivedAtMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_records_isRelayBuffer_receivedAtMs` ON `records` (`isRelayBuffer`, `receivedAtMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_records_receivedAtMs` ON `records` (`receivedAtMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_records_uuid` ON `records` (`uuid`)")
+            }
+        }
+
         fun getInstance(context: Context, dbName: String): HawkNetDatabase {
             return instances.computeIfAbsent(dbName) {
                 Room.databaseBuilder(
@@ -34,7 +76,7 @@ internal abstract class HawkNetDatabase : RoomDatabase() {
                     HawkNetDatabase::class.java,
                     dbName,
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
             }
