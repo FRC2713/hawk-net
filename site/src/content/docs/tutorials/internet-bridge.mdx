@@ -1,0 +1,101 @@
+---
+title: Sync with a web backend and TBA
+description: Use :hawk-net-bridge on a lead tablet or mentor phone to upload scouting Records over HTTPS and pull The Blue Alliance schedules into the offline Mesh.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+`:hawk-net-bridge` connects the offline BLE Mesh to HTTP services whenever even a single tablet or mentor phone briefly regains cellular or Wi-Fi. All other tablets stay completely offline.
+
+## Security defaults in `UrlConnectionBridgeHttpClient`
+
+The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enforces three safeguards out of the box:
+- Requires `https://` URLs (pass `allowInsecureHttp = true` only for local development).
+- Disables automatic HTTP redirects so auth headers cannot leak across domains.
+- Caps response body reads at `4 MB`.
+
+## Upload Records to your team backend (Uplink)
+
+<Steps>
+
+1. **Add `:hawk-net-bridge` to `app/build.gradle.kts`.**
+
+   ```kotlin
+   dependencies {
+       implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+       implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1")
+   }
+   ```
+
+2. **Create a `HawkNetUplinkBridge` with persistent UUID deduplication.**
+
+   `SharedPreferencesUploadedRecordStore` tracks which Record UUIDs have already been acknowledged by each endpoint URL, so restarting the app never re-uploads the same reports.
+
+   ```kotlin
+   import org.frc2713.hawknet.RecordTypes
+   import org.frc2713.hawknet.bridge.HawkNetUplinkBridge
+   import org.frc2713.hawknet.bridge.SharedPreferencesUploadedRecordStore
+   import org.frc2713.hawknet.bridge.UplinkConfig
+
+   val uplink = HawkNetUplinkBridge(
+       uploadedStore = SharedPreferencesUploadedRecordStore(applicationContext),
+   )
+   ```
+
+3. **Start Mode A (decrypted team Records) or Mode B (blind encrypted Envelopes).**
+
+   **Mode A: Decrypted team Records** (best for uploading your team's own scouting reports to your analytics server):
+
+   ```kotlin
+   uplink.startDecryptedUplink(
+       scope = appScope,
+       channel = teamChannel,
+       config = UplinkConfig(
+           endpointUrl = "https://scouting.example.org/api/records",
+           headers = mapOf("Authorization" to "Bearer $apiToken"),
+           recordTypes = setOf(RecordTypes.MATCH_REPORT, RecordTypes.PIT_REPORT),
+       ),
+   )
+   ```
+
+   **Mode B: Blind encrypted Envelopes** (zero decryption; works for both subscribed Channels and foreign Relay Buffer Envelopes):
+
+   ```kotlin
+   uplink.startBlindEnvelopeUplink(
+       scope = appScope,
+       client = mesh,
+       config = UplinkConfig(
+           endpointUrl = "https://relay.example.org/api/envelopes",
+       ),
+   )
+   ```
+
+   <Aside type="note" title="Decrypting blind Envelopes on a server">
+   If your backend later decrypts raw Envelopes exported by `startBlindEnvelopeUplink`, check `envelope.flags & 0x01`. When bit 0 is set, the AES-256-GCM plaintext is raw DEFLATE compressed (RFC 1951) and must be inflated before parsing `recordType`, `originPeerId`, and `jsonPayload` (see [Wire protocol v1](/hawk-net/reference/wire-protocol/)).
+   </Aside>
+
+</Steps>
+
+## Pull The Blue Alliance schedules into the Mesh (Downlink)
+
+`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and content deduplication. When the schedule changes, it publishes a single `RecordTypes.SCHEDULE` Record into your Channel so every offline tablet in the stands receives the updated schedule over BLE.
+
+```kotlin
+import org.frc2713.hawknet.bridge.DownlinkConfig
+import org.frc2713.hawknet.bridge.HawkNetDownlinkBridge
+
+val downlink = HawkNetDownlinkBridge()
+
+// Poll The Blue Alliance v3 schedule every 60 seconds
+val pollingJob = downlink.startPolling(
+    scope = appScope,
+    channel = teamChannel,
+    config = DownlinkConfig.forTba(
+        eventKey = "2026mawor",
+        apiKey = tbaApiKey,
+    ),
+    intervalMs = 60_000L,
+)
+```
+
+For a one-shot manual refresh (for example, from a "Sync Schedule Now" button), call `downlink.pullOnce(channel, config)` inside a coroutine on `Dispatchers.IO`.

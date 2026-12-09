@@ -1,0 +1,34 @@
+---
+title: Glossary
+description: Canonical HawkNet domain vocabulary used across the Android library, wire protocol, and documentation.
+---
+
+HawkNet uses a consistent domain vocabulary across code, specs, and team docs so every engineer and AI coding agent means the same thing by each term.
+
+## Network and Peers
+
+| Term | Definition | Avoid |
+| --- | --- | --- |
+| **Mesh** | The shared peer-to-peer BLE gossip network through which all HawkNet Peers discover one another, reconcile missing Records, and relay them across multiple hops. | Bluetooth SIG Mesh, swarm, cluster |
+| **Peer** | Any device running an app built on HawkNet that participates in the Mesh over BLE. | Node, device, neighbor, client |
+| **Relay Peer** | A Peer subscribed to no Channels that participates in the Mesh solely to hold and forward opaque Records in its Relay Buffer. | Repeater, relay node, dumb node, bridge |
+| **Peer ID** | A persistent random 4-byte identifier generated on first launch to distinguish Peers without relying on randomized Bluetooth MAC addresses. | Device ID, MAC address |
+
+## Channels and storage
+
+| Term | Definition | Avoid |
+| --- | --- | --- |
+| **Channel** | An encrypted logical data stream within the shared Mesh whose Record payloads can only be read by Peers holding its shared key, while non-member Peers can still relay the opaque Records. | Topic, room, namespace, group, team |
+| **Channel Invite** | A shareable link or QR payload (`hawknet://v1/channel?...`) containing a Channel's key and optional label so another Peer can join the Channel. | Join code, invite link, pairing token |
+| **Relay Buffer** | A bounded, short-lived cache on a Peer that temporarily holds and forwards Records belonging to Channels the Peer is not subscribed to. | Foreign cache, transit queue, spillover store |
+
+## Records and sync
+
+| Term | Definition | Avoid |
+| --- | --- | --- |
+| **Envelope** | The unencrypted metadata wrapper around a Record's payload (identity, Channel reference, expiration, hop count) that lets non-member Peers deduplicate, enforce quotas, and relay the Record without reading its contents. | Header, frame, wrapper, metadata |
+| **Record** | An immutable, UUID-keyed unit of data published to a Channel, carrying an encrypted payload and Record Type. Corrections publish a new Record with a new UUID rather than modifying an existing one. | Document, report, message, item, packet |
+| **Record Type** | A short string tag on a Record (such as `match_report`, `schedule`, `assignment`, `heartbeat`, or `super_scout_note`) that tells consumers how to interpret its payload while keeping the Mesh transport generic. | Schema, kind, category |
+| **State Digest** | A compact 7-byte fingerprint of a Peer's current Record set, advertised over BLE so Peers only open a Sync Session when their Record sets differ. | Checksum, version, hash |
+| **Manifest** | The per-Channel lists of known Record UUIDs (or 16 bucket hashes) and subscription status exchanged at the start of a Sync Session so each Peer can prioritize subscribed Channels and pull within-quota foreign Records. | Index, inventory, catalog |
+| **Sync Session** | A single BLE GATT connection between two Peers, initiated by the Peer selected via deterministic Pairwise-Hash tie-breaking, that exchanges Manifests and streams missing Records before disconnecting. | Handshake, sync job, transfer |

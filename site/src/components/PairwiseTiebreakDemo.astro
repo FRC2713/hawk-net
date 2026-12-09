@@ -1,0 +1,225 @@
+---
+---
+
+<div class="tiebreak-widget" id="tiebreak-widget">
+  <div class="tb-head">
+    <strong>Interactive Pairwise-Hash tie-breaker</strong>
+    <div class="tb-presets">
+      <button type="button" class="tb-preset" data-a="00000001" data-b="00000002">
+        Vector 1
+      </button>
+      <button type="button" class="tb-preset" data-a="0fffffff" data-b="f0000001">
+        Vector 2
+      </button>
+      <button type="button" class="tb-preset" id="tb-random">Random pair</button>
+    </div>
+  </div>
+  <div class="tb-inputs">
+    <label>
+      <span>Peer A ID (8 hex chars)</span>
+      <input type="text" id="tb-peer-a" value="00000001" maxlength="8" spellcheck="false" />
+    </label>
+    <label>
+      <span>Peer B ID (8 hex chars)</span>
+      <input type="text" id="tb-peer-b" value="00000002" maxlength="8" spellcheck="false" />
+    </label>
+  </div>
+  <div class="tb-output" id="tb-output" aria-live="polite">
+    <div class="tb-row">
+      <span>Concatenated <code>minId || maxId</code></span>
+      <code id="tb-concat">0000000100000002</code>
+    </div>
+    <div class="tb-row">
+      <span><code>SHA-256[0]</code></span>
+      <code id="tb-byte0">0x0f (bit 0 = 1 -> higher Peer ID initiates)</code>
+    </div>
+    <div class="tb-winner" id="tb-winner">Initiator: Peer B (00000002)</div>
+  </div>
+</div>
+
+<script>
+  const hexRe = /^[0-9a-fA-F]{8}$/;
+
+  function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+    const out = new Uint8Array(new ArrayBuffer(hex.length / 2));
+    for (let i = 0; i < out.length; i++) {
+      out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+  }
+
+  function randomPeerId(): string {
+    const buf = new Uint8Array(4);
+    crypto.getRandomValues(buf);
+    return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function recompute() {
+    const inputA = document.getElementById('tb-peer-a') as HTMLInputElement | null;
+    const inputB = document.getElementById('tb-peer-b') as HTMLInputElement | null;
+    const concatEl = document.getElementById('tb-concat');
+    const byte0El = document.getElementById('tb-byte0');
+    const winnerEl = document.getElementById('tb-winner');
+    if (!inputA || !inputB || !concatEl || !byte0El || !winnerEl) return;
+
+    const a = inputA.value.trim().toLowerCase();
+    const b = inputB.value.trim().toLowerCase();
+
+    if (!hexRe.test(a) || !hexRe.test(b)) {
+      concatEl.textContent = '--';
+      byte0El.textContent = 'Enter two 8-character hex Peer IDs (0-9, a-f).';
+      winnerEl.textContent = 'Waiting for valid hex Peer IDs';
+      return;
+    }
+
+    if (a === b) {
+      concatEl.textContent = `${a}${b}`;
+      byte0El.textContent = 'Same Peer ID';
+      winnerEl.textContent = 'No Sync Session (identical Peer IDs)';
+      return;
+    }
+
+    const [minId, maxId] = a < b ? [a, b] : [b, a];
+    const combinedHex = `${minId}${maxId}`;
+    const hashBuf = await crypto.subtle.digest('SHA-256', hexToBytes(combinedHex));
+    const byte0 = new Uint8Array(hashBuf)[0];
+    const bit0 = byte0 & 1;
+    const initiatorId = bit0 === 1 ? maxId : minId;
+    const initiatorName = initiatorId === a ? 'Peer A' : 'Peer B';
+
+    concatEl.textContent = combinedHex;
+    byte0El.textContent = `0x${byte0.toString(16).padStart(2, '0')} (bit 0 = ${bit0} -> ${bit0 === 1 ? 'higher' : 'lower'} Peer ID initiates)`;
+    winnerEl.textContent = `Initiator: ${initiatorName} (${initiatorId})`;
+  }
+
+  const inputA = document.getElementById('tb-peer-a') as HTMLInputElement | null;
+  const inputB = document.getElementById('tb-peer-b') as HTMLInputElement | null;
+  inputA?.addEventListener('input', recompute);
+  inputB?.addEventListener('input', recompute);
+
+  document.querySelectorAll<HTMLButtonElement>('.tb-preset[data-a]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (inputA && inputB) {
+        inputA.value = btn.dataset.a ?? '';
+        inputB.value = btn.dataset.b ?? '';
+        recompute();
+      }
+    });
+  });
+
+  document.getElementById('tb-random')?.addEventListener('click', () => {
+    if (inputA && inputB) {
+      inputA.value = randomPeerId();
+      inputB.value = randomPeerId();
+      recompute();
+    }
+  });
+
+  recompute();
+</script>
+
+<style>
+  .tiebreak-widget {
+    margin: 1.5rem 0;
+    padding: 1.1rem 1.2rem;
+    border-radius: 10px;
+    background: var(--hawk-surface-card);
+    border: 1px solid var(--hawk-border-subtle);
+  }
+
+  .tb-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
+    font-family: var(--hawk-font-heading);
+    color: var(--sl-color-white);
+  }
+
+  .tb-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .tb-preset {
+    font-family: var(--hawk-font-heading);
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.3rem 0.65rem;
+    border-radius: 6px;
+    border: 1px solid var(--hawk-border-subtle);
+    background: var(--hawk-surface-elevated);
+    color: var(--sl-color-gray-1);
+    cursor: pointer;
+  }
+
+  .tb-preset:hover {
+    border-color: var(--sl-color-accent);
+  }
+
+  .tb-inputs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .tb-inputs label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.8rem;
+    color: var(--hawk-ink-muted);
+    margin: 0 !important;
+  }
+
+  .tb-inputs input {
+    font-family: var(--hawk-font-figures);
+    font-size: 0.95rem;
+    padding: 0.45rem 0.65rem;
+    border-radius: 6px;
+    border: 1px solid var(--hawk-border-subtle);
+    background: var(--hawk-surface-elevated);
+    color: var(--sl-color-white);
+  }
+
+  .tb-output {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.8rem 0.9rem;
+    border-radius: 7px;
+    background: var(--hawk-surface-elevated);
+    border: 1px solid var(--hawk-border-subtle);
+  }
+
+  .tb-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.84rem;
+    color: var(--hawk-ink-muted);
+    margin: 0 !important;
+  }
+
+  .tb-row code {
+    font-family: var(--hawk-font-figures);
+    color: var(--sl-color-white);
+    background: transparent;
+    padding: 0;
+  }
+
+  .tb-winner {
+    margin-top: 0.25rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--hawk-border-subtle);
+    font-family: var(--hawk-font-heading);
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--sl-color-accent);
+  }
+</style>

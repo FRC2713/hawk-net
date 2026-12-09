@@ -1,0 +1,182 @@
+---
+const steps = [
+  {
+    dir: 'both',
+    phase: 'Discovery',
+    label: 'BLE Adv + 12B ScanResp (v1, peerId, State Digest)',
+    note: 'digests differ; Pairwise-Hash picks Peer A',
+  },
+  {
+    dir: 'a-to-b',
+    phase: 'Connect',
+    label: 'GATT connect (4s timeout, HIGH priority, MTU 517, enable TX CCCD)',
+    note: '',
+  },
+  {
+    dir: 'both',
+    phase: 'Round 1',
+    label: 'MANIFEST <-> MANIFEST (inline <= 32 UUIDs, or 16 bucket hashes)',
+    note: 'Channels with matching channelDigest are skipped immediately',
+  },
+  {
+    dir: 'both',
+    phase: 'Round 2 (optional)',
+    label: 'BUCKET_REQ -> BUCKET_UUIDS',
+    note: 'Only sent for bucketed Channels whose bucket hashes differ',
+  },
+  {
+    dir: 'both',
+    phase: 'Reconcile',
+    label: 'WANT <-> WANT (1. mutual subscribed, 2. relayed subscribed, 3. capped foreign)',
+    note: '',
+  },
+  {
+    dir: 'both',
+    phase: 'Transfer',
+    label: 'RECORD frames (DEFLATE-then-encrypt Envelopes + CRC32) -> SYNC_DONE',
+    note: 'Both Peers stream in WANT order, then Peer A disconnects cleanly',
+  },
+];
+---
+
+<div class="sync-flow">
+  <div class="sync-peers">
+    <div class="sync-peer peer-a">Peer A <span>Pairwise-Hash initiator</span></div>
+    <div class="sync-peer peer-b">Peer B <span>GATT server</span></div>
+  </div>
+  <ol class="sync-steps">
+    {
+      steps.map((s) => (
+        <li class="sync-step">
+          <span class="sync-phase">{s.phase}</span>
+          <div class="sync-body">
+            <div class="sync-msg">
+              <span class={`sync-arrow dir-${s.dir}`} aria-hidden="true">
+                {s.dir === 'a-to-b' ? 'A -> B' : 'A <-> B'}
+              </span>
+              <code>{s.label}</code>
+            </div>
+            {s.note && <div class="sync-note">{s.note}</div>}
+          </div>
+        </li>
+      ))
+    }
+  </ol>
+</div>
+
+<style>
+  .sync-flow {
+    margin: 1.5rem 0;
+    padding: 1.1rem 1.2rem;
+    border-radius: 10px;
+    background: var(--hawk-surface-card);
+    border: 1px solid var(--hawk-border-subtle);
+  }
+
+  .sync-peers {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+
+  .sync-peer {
+    padding: 0.55rem 0.8rem;
+    border-radius: 7px;
+    background: var(--hawk-surface-elevated);
+    border: 1px solid var(--hawk-border-subtle);
+    font-family: var(--hawk-font-heading);
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--sl-color-white);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.35rem;
+    margin: 0 !important;
+  }
+
+  .sync-peer.peer-a {
+    border-left: 4px solid var(--hawk-true-red);
+  }
+
+  .sync-peer.peer-b {
+    border-left: 4px solid var(--hawk-light-teal);
+  }
+
+  .sync-peer span {
+    font-family: var(--hawk-font-body);
+    font-weight: 400;
+    font-size: 0.78rem;
+    color: var(--hawk-ink-muted);
+  }
+
+  .sync-steps {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .sync-step {
+    display: grid;
+    grid-template-columns: 120px 1fr;
+    gap: 0.75rem;
+    align-items: start;
+    padding: 0.55rem 0.7rem;
+    border-radius: 7px;
+    background: var(--hawk-surface-elevated);
+    border: 1px solid var(--hawk-border-subtle);
+    margin: 0 !important;
+  }
+
+  @media (max-width: 640px) {
+    .sync-step {
+      grid-template-columns: 1fr;
+      gap: 0.3rem;
+    }
+  }
+
+  .sync-phase {
+    font-family: var(--hawk-font-heading);
+    font-weight: 700;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--sl-color-accent);
+  }
+
+  .sync-msg {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.85rem;
+  }
+
+  .sync-msg code {
+    font-family: var(--hawk-font-figures);
+    font-size: 0.8rem;
+    background: transparent;
+    padding: 0;
+  }
+
+  .sync-arrow {
+    font-family: var(--hawk-font-figures);
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.1rem 0.4rem;
+    border-radius: 4px;
+    background: var(--hawk-surface-card);
+    border: 1px solid var(--hawk-border-subtle);
+    color: var(--sl-color-white);
+  }
+
+  .sync-note {
+    margin-top: 0.25rem;
+    font-size: 0.78rem;
+    color: var(--hawk-ink-muted);
+  }
+</style>

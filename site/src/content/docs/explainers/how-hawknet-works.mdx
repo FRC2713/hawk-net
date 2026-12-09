@@ -1,0 +1,91 @@
+---
+title: How HawkNet works
+description: A plain-language walkthrough of Bluetooth Low Energy, mesh networking, multi-hop propagation, and encrypted relaying.
+---
+
+import MediaFigure from '../../../components/MediaFigure.astro';
+
+This page explains what HawkNet does and how it works, starting from the basics. No networking background needed. For the byte-level details, read [Wire protocol v1](/hawk-net/reference/wire-protocol/).
+
+## The problem
+
+At a competition, every scout fills in a report on a tablet after each match. Those reports need to reach the strategy team, usually sitting in the pits or a different part of the stands.
+
+The obvious answers fail at FRC venues:
+
+- **Wi-Fi.** Venues prohibit teams from running their own Wi-Fi hotspots in the stands, and venue Wi-Fi is unreliable during matches.
+- **Cell data.** Thousands of people in one arena means cellular signal drops right when matches finish.
+- **QR codes.** They work, but someone has to walk over and scan every tablet after every match. It slows down scouters, and reports get missed.
+
+HawkNet moves reports between tablets automatically over Bluetooth Low Energy, with no internet connection and no central server.
+
+## Bluetooth Low Energy and State Digests
+
+<MediaFigure
+  src="images/explainer/1-ble-advertising.gif"
+  alt="Tablets broadcasting short Bluetooth announcements and syncing when their data differs"
+  caption="Peers advertise a 12-byte Scan Response containing their Peer ID and 7-byte State Digest. Matching Peers stay quiet; mismatched Peers open a Sync Session."
+/>
+
+Bluetooth Low Energy (BLE) is the low-power radio inside wireless earbuds, smartwatches, and every modern Android tablet. It needs no router, no password, and no internet. Two devices only need to be close enough to hear each other, usually tens of meters indoors.
+
+HawkNet relies on two BLE behaviors:
+
+1. **Advertise.** A Peer repeatedly broadcasts a tiny message to anyone nearby without opening a connection. A HawkNet tablet advertises 12 bytes: a 1-byte protocol version and flags field, a persistent random 4-byte `Peer ID`, and a 7-byte fingerprint of every Record it currently holds. In code and the spec, that fingerprint is the **State Digest**.
+2. **Connect.** Two Peers open a GATT connection (`Sync Session`) and exchange real data.
+
+The fingerprint keeps battery usage low. When a nearby Peer's State Digest matches yours, both tablets already have the same Records, so zero GATT connections open. When the digests differ, one Peer connects, both compare Manifests, and each sends only the Records the other is missing. Then they disconnect and go back to listening.
+
+## Mesh networks versus hub-and-spoke
+
+<MediaFigure
+  src="images/explainer/2-star-vs-mesh.gif"
+  alt="A hub-and-spoke network failing when its router goes down, next to a mesh network that routes around a missing tablet"
+  caption="Hub-and-spoke networks stall when the central router fails. A Mesh has no hub, so Peers route around missing tablets automatically."
+/>
+
+Most networks are hub and spoke. Your phone talks to a Wi-Fi router, and the router talks to everything else. If the router goes down, everyone is stuck.
+
+A **Mesh** has no hub. Every tablet running a HawkNet app acts as both a BLE Peripheral and a BLE Central. Each Peer syncs with whichever Peers are in range and passes Records along. If one tablet leaves or runs out of battery, Records take another path.
+
+## How a report gets from the stands to the pits
+
+<MediaFigure
+  src="images/explainer/3-reports-hop-across-venue.gif"
+  alt="A scouting report spreading tablet to tablet in the stands, then carried to the pits by a scout who walks over"
+  caption="Reports hop from Peer to Peer in the stands, and ride across physical gaps when anyone carrying a Peer walks to the pits."
+/>
+
+When a scout saves a report, HawkNet stores it as an immutable **Record** and updates the tablet's State Digest. Nearby Peers see the new digest, connect, and copy the Record. Their digests change too, so their neighbors pull it next. Each transfer is one hop.
+
+The stands and the pits are often too far apart for a direct Bluetooth link. HawkNet crosses that gap because people move. A scout or mentor walking to the pits carries every Record their tablet picked up, and those Records spread to pit tablets as soon as they come into range. Nobody taps a sync button.
+
+Because every Record has a unique UUID and never changes after it is saved, copies never conflict and the same Record never shows up twice.
+
+## Sharing the Mesh with other teams, safely
+
+<MediaFigure
+  src="images/explainer/4-encrypted-relay.gif"
+  alt="A locked report passing through another team's tablet, which cannot open it, then being unlocked by the team's own strategy lead"
+  caption="Non-member Peers carry locked Envelopes in their Relay Buffer without being able to read or tamper with them."
+/>
+
+Every team running a HawkNet app shares one venue-wide Mesh, so more tablets in the arena means better coverage for everyone. That only works if no team can read another team's scouting data.
+
+Every Record is encrypted with **AES-256-GCM** before it leaves the tablet that wrote it. Each team's Records belong to a **Channel**, and only Peers holding that Channel's 256-bit key can decrypt them.
+
+Another team's tablet can still carry your Records. It sees a locked **Envelope** with a few routing labels on the outside: a Record UUID, an opaque 8-byte Channel hash (never your team number or Channel name), an expiration timer, and a hop counter. It cannot open the Envelope, and if anything tampers with the ciphertext or the routing labels, your tablets reject the Record. Only `hopCount` is allowed to increment at each hop.
+
+Tablets cap how much space they set aside for other teams' Records in their **Relay Buffer** (4 MB total and 512 KB per foreign Channel by default) and drop foreign Records after 2 hours or 8 hops.
+
+## What a scout actually does at an event
+
+1. Scan the team's **Channel Invite** QR code once at the start of the event.
+2. Keep the scouting app open and Bluetooth enabled.
+3. Scout matches. Reports reach the strategy tablets automatically, within seconds when Peers are nearby or whenever someone walks past the pits.
+
+## Want to go deeper?
+
+- Read [Security and encryption](/hawk-net/explainers/security-and-encryption/) for the exact Envelope format, AAD binding, and key derivation.
+- Read [Routing, Relay Buffer, and power](/hawk-net/explainers/routing-and-relay-buffer/) to see how Pairwise-Hash tie-breaking, PRoPHET Spray-and-Focus, and Adaptive Trickle work.
+- Check [Hardware benchmarks](/hawk-net/explainers/benchmarks/) for measured numbers on 7 Samsung tablets.

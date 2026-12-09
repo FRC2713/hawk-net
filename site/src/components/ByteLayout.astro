@@ -1,0 +1,132 @@
+---
+interface Segment {
+  offset: string;
+  label: string;
+  bytes: string;
+  tone?: 'red' | 'teal' | 'charcoal' | 'grey';
+  detail?: string;
+}
+
+interface Props {
+  title: string;
+  subtitle?: string;
+  segments: Segment[];
+}
+
+const { title, subtitle, segments } = Astro.props;
+---
+
+<div class="byte-layout">
+  <div class="byte-layout-header">
+    <span class="byte-layout-title">{title}</span>
+    {subtitle && <span class="byte-layout-sub">{subtitle}</span>}
+  </div>
+  <div class="byte-layout-bar" role="list">
+    {
+      segments.map((seg) => (
+        <div class={`byte-seg tone-${seg.tone ?? 'charcoal'}`} role="listitem">
+          <div class="byte-seg-top">
+            <span class="byte-offset">{seg.offset}</span>
+            <span class="byte-size">{seg.bytes}</span>
+          </div>
+          <div class="byte-label">{seg.label}</div>
+          {seg.detail && <div class="byte-detail">{seg.detail}</div>}
+        </div>
+      ))
+    }
+  </div>
+</div>
+
+<style>
+  .byte-layout {
+    margin: 1.5rem 0;
+    padding: 1rem 1.15rem;
+    border-radius: 10px;
+    background: var(--hawk-surface-card);
+    border: 1px solid var(--hawk-border-subtle);
+  }
+
+  .byte-layout-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .byte-layout-title {
+    font-family: var(--hawk-font-heading);
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--sl-color-white);
+  }
+
+  .byte-layout-sub {
+    font-family: var(--hawk-font-figures);
+    font-size: 0.78rem;
+    color: var(--hawk-ink-muted);
+  }
+
+  .byte-layout-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+    gap: 0.55rem;
+  }
+
+  .byte-seg {
+    border-radius: 7px;
+    padding: 0.6rem 0.7rem;
+    border: 1px solid var(--hawk-border-subtle);
+    background: var(--hawk-surface-elevated);
+    border-top-width: 3px;
+    margin: 0 !important;
+  }
+
+  .byte-seg.tone-red {
+    border-top-color: var(--hawk-true-red);
+  }
+
+  .byte-seg.tone-teal {
+    border-top-color: var(--hawk-light-teal);
+  }
+
+  .byte-seg.tone-charcoal {
+    border-top-color: var(--hawk-charcoal);
+  }
+
+  .byte-seg.tone-grey {
+    border-top-color: var(--hawk-cool-grey-7);
+  }
+
+  .byte-seg-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.4rem;
+    font-family: var(--hawk-font-figures);
+    font-size: 0.72rem;
+    color: var(--hawk-ink-muted);
+  }
+
+  .byte-size {
+    font-weight: 700;
+    color: var(--sl-color-gray-1);
+  }
+
+  .byte-label {
+    font-family: var(--hawk-font-figures);
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: var(--sl-color-white);
+    margin-top: 0.25rem;
+    word-break: break-word;
+  }
+
+  .byte-detail {
+    font-size: 0.75rem;
+    line-height: 1.35;
+    color: var(--hawk-ink-muted);
+    margin-top: 0.25rem;
+  }
+</style>

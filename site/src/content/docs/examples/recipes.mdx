@@ -1,0 +1,176 @@
+---
+title: Integration recipes
+description: Copy-pasteable Kotlin, Jetpack Compose, and cross-platform patterns for real FRC scouting apps.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+These self-contained recipes cover the patterns most FRC teams need beyond the quickstart.
+
+## 1. Multi-record scouting schema with latest-wins corrections
+
+Records are immutable. When a scout corrects a match report or a lead scout updates the rotation schedule, publish a new Record with a new UUID and resolve the latest version by `createdAtMs`.
+
+```kotlin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.frc2713.hawknet.HawkNetChannel
+import org.frc2713.hawknet.HawkNetRecord
+import org.frc2713.hawknet.RecordTypes
+import org.json.JSONObject
+
+data class MatchScoutEntry(
+    val recordUuid: String,
+    val matchNumber: Int,
+    val teamNumber: Int,
+    val alliance: String,
+    val scouter: String,
+    val autoScore: Int,
+    val teleopScore: Int,
+    val createdAtMs: Long,
+)
+
+fun HawkNetChannel.observeLatestMatchReports(): Flow<List<MatchScoutEntry>> =
+    observeRecordsByType(RecordTypes.MATCH_REPORT).map { records ->
+        records
+            .mapNotNull { it.toMatchScoutEntryOrNull() }
+            .groupBy { it.matchNumber to it.teamNumber }
+            .mapValues { (_, versions) ->
+                // Deterministic tie-break if two tablets share the exact same timestamp
+                versions.maxWith(compareBy<MatchScoutEntry> { it.createdAtMs }.thenBy { it.recordUuid })
+            }
+            .values
+            .sortedWith(compareBy({ it.matchNumber }, { it.teamNumber }))
+    }
+
+private fun HawkNetRecord.toMatchScoutEntryOrNull(): MatchScoutEntry? = runCatching {
+    val obj = JSONObject(jsonPayload)
+    MatchScoutEntry(
+        recordUuid = uuid,
+        matchNumber = obj.getInt("match"),
+        teamNumber = obj.getInt("team"),
+        alliance = obj.getString("alliance"),
+        scouter = obj.optString("scouter", "unknown"),
+        autoScore = obj.optInt("autoScore", 0),
+        teleopScore = obj.optInt("teleopScore", 0),
+        createdAtMs = createdAtMs,
+    )
+}.getOrNull()
+```
+
+### Standard `RecordTypes` tags
+
+HawkNet accepts any non-blank UTF-8 string up to 64 bytes as `recordType`. Use the built-in constants when they fit:
+
+- `RecordTypes.MATCH_REPORT` (`"match_report"`): Per-match quantitative scouting reports.
+- `RecordTypes.PIT_REPORT` (`"pit_report"`): Robot dimensions, drivetrain, and pit interview data.
+- `RecordTypes.SUPER_SCOUT_NOTE` (`"super_scout_note"`): Qualitative driver/defense observations.
+- `RecordTypes.SCHEDULE` (`"schedule"`): Event match schedule pushed from TBA or lead tablet.
+- `RecordTypes.ASSIGNMENT` (`"assignment"`): Scout-to-station rotation assignments.
+- `RecordTypes.HEARTBEAT` (`"heartbeat"`): Optional periodic tablet health ping.
+
+## 2. Lead scout versus scouter role toggle
+
+Give your lead scout a one-tap switch in Settings to turn their plugged-in tablet into a `BACKBONE` relay with a 16 MB Relay Buffer and background `HawkNetService`:
+
+```kotlin
+@Composable
+fun RelayModeSettings(
+    context: Context,
+    mesh: HawkNetClient,
+) {
+    val stats by mesh.stats.collectAsState()
+    val serviceRunning by HawkNetService.isRunning.collectAsState()
+    val isBackbone = stats.localRelayWillingness == RelayWillingness.BACKBONE
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Lead Scout Backbone mode")
+            Text(
+                "Expands Relay Buffer to 16 MB and keeps BLE relaying while screen is off.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(
+            checked = isBackbone && serviceRunning,
+            onCheckedChange = { enabled ->
+                if (enabled) {
+                    mesh.setRelayRole(HawkNetRelayRole.BACKBONE)
+                    HawkNetService.start(
+                        context = context,
+                        client = mesh,
+                        notification = HawkNetNotificationConfig(
+                            title = "HawkNet Backbone Active",
+                            contentText = "Relaying encrypted scouting Records",
+                        ),
+                    )
+                } else {
+                    HawkNetService.stop(context)
+                    mesh.setRelayRole(HawkNetRelayRole.AUTO)
+                }
+            },
+        )
+    }
+}
+```
+
+## 3. Isolated lab testing with a custom Service UUID
+
+During desk development, you may want two test tablets to sync only with each other without picking up traffic from another team's test bench. Override `serviceUuid` only in debug/test builds:
+
+```kotlin
+val testServiceUuid = UUID.fromString("2713ffff-7268-7220-7363-6f7574696e67")
+
+val config = HawkNetConfig(
+    serviceUuid = if (BuildConfig.IS_ISOLATED_LAB_TEST) {
+        testServiceUuid
+    } else {
+        HawkNetConfig.DEFAULT_SERVICE_UUID
+    },
+)
+```
+
+<Aside type="caution">
+Always ship production builds with `HawkNetConfig.DEFAULT_SERVICE_UUID` (`27130001-7268-7220-7363-6f7574696e67`) so your tablets participate in the shared venue Mesh.
+</Aside>
+
+## 4. Implementing a non-Android Peer (Python / iOS / Raspberry Pi)
+
+Any device with BLE Peripheral and Central support can join the v1 Mesh. Start by implementing the five primitives covered in [Conformance test vectors](/hawk-net/reference/conformance/):
+
+<Tabs>
+  <TabItem label="Python: State Digest & Tie-break">
+```python
+import hashlib
+
+def state_digest(uuids: list[str]) -> bytes:
+    """7-byte State Digest (PROTOCOL.md section 2)."""
+    joined = "\n".join(sorted(uuids)).encode("utf-8")
+    return hashlib.sha256(joined).digest()[:7]
+
+def should_initiate(local_peer_id: bytes, remote_peer_id: bytes) -> bool:
+    """Deterministic Pairwise-Hash tie-breaking (PROTOCOL.md section 2)."""
+    if local_peer_id == remote_peer_id:
+        return False
+    min_id, max_id = sorted([local_peer_id, remote_peer_id])
+    digest = hashlib.sha256(min_id + max_id).digest()
+    higher_initiates = (digest[0] & 0x01) == 1
+    return (local_peer_id == max_id) if higher_initiates else (local_peer_id == min_id)
+
+def channel_id(key_32b: bytes) -> bytes:
+    """Opaque 8-byte channelId (PROTOCOL.md section 4)."""
+    return hashlib.sha256(b"hawknet-v1-channel-id:" + key_32b).digest()[:8]
+```
+  </TabItem>
+  <TabItem label="Python: Bucket index">
+```python
+import hashlib
+
+def bucket_index(uuid: str) -> int:
+    """Clock-independent Manifest bucket 0..15 (PROTOCOL.md section 6)."""
+    return hashlib.sha256(uuid.encode("utf-8")).digest()[0] >> 4
+```
+  </TabItem>
+</Tabs>
+
+Validate your functions against every JSON file in `conformance/vectors/` before testing against an Android tablet running `hawk-net`.
