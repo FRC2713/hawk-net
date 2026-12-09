@@ -8,11 +8,11 @@ import org.junit.Test
 
 class PlacedTopologyTest {
 
-    private val noShadowing = DenseChannelParams(shadowingSigmaDb = 0.0)
+    private val noShadowing = DenseRadioParams(shadowingSigmaDb = 0.0)
 
     private fun <T> placed(
         positions: List<SimPosition>,
-        params: DenseChannelParams = noShadowing,
+        params: DenseRadioParams = noShadowing,
         seed: Long = 1L,
         block: (MeshSim, PlacedTopology) -> T,
     ): T {
@@ -49,7 +49,7 @@ class PlacedTopologyTest {
     @Test
     fun shadowingIsSeededPerLinkAndSymmetric() {
         val row = (0 until 20).map { SimPosition(it * 0.6, 0.0) }
-        val shadowed = DenseChannelParams()
+        val shadowed = DenseRadioParams()
         fun allRssi(seed: Long) = placed(row, shadowed, seed) { sim, topology ->
             sim.peers.flatMap { from -> sim.peers.filter { it !== from }.map { to -> topology.rssi(from, to) } }
         }
@@ -74,16 +74,16 @@ class PlacedTopologyTest {
     }
 
     @Test
-    fun aStandOfPeersOnTheDenseChannelStillConverges() {
+    fun aStandOfPeersOnTheDenseRadioStillConverges() {
         val seats = SimPosition.standGrid(count = 12, seatsPerRow = 4, seatSpacingM = 0.6, rowSpacingM = 0.9)
-        val model = DenseChannelModel()
+        val model = DenseRadioModel()
         val result = MeshSimScenario(
             seed = 21L,
             peerCount = seats.size,
             topology = PlacedTopology(seats, model.params, seed = 21L),
             durationMs = 5 * 60_000L,
             workload = SimWorkload.SharedChannel(publishers = 3, recordsPerPublisher = 2),
-            channelModel = model,
+            radioModel = model,
         ).run()
 
         assertNotNull("stand never converged", result.convergedAtMs)

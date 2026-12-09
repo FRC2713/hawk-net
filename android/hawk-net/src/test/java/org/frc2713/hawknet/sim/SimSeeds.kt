@@ -6,7 +6,7 @@ import java.util.SplittableRandom
 
 /**
  * Derives independent sub-streams from one run seed. Each stream is keyed by a label
- * (`peer/<i>/random`, `peer/<i>/id`, `topology`, `channel`, `faults`, `ties`, ...) and is
+ * (`peer/<i>/random`, `peer/<i>/id`, `topology`, `radio`, `faults`, `ties`, ...) and is
  * SHA-256(seed || label), so adding a Peer or a new stream never shifts an existing one.
  */
 internal class SimSeeds(val runSeed: Long) {
@@ -24,7 +24,7 @@ internal class SimSeeds(val runSeed: Long) {
 
     companion object {
         const val TIES = "ties"
-        const val CHANNEL = "channel"
+        const val RADIO = "radio"
         const val TOPOLOGY = "topology"
         const val FAULTS = "faults"
         const val WORKLOAD = "workload"

@@ -17,18 +17,18 @@ import org.frc2713.hawknet.protocol.HawkNetProtocol
  * and delivery checks. Every check reads Peers through [org.frc2713.hawknet.engine.MeshEngine]'s
  * external API (`observeRecords`, `stats`) or the store seam.
  *
- * [channelModel] defaults to the ideal channel; pass #67's dense model here to rerun a scenario on it.
+ * [radioModel] defaults to the ideal radio; pass #67's dense model here to rerun a scenario on it.
  */
 internal class SimVenue(
     seed: Long,
     topology: SimTopology = SimTopology.FullMesh(),
-    channelModel: SimChannelModel = IdealChannelModel(),
+    radioModel: SimRadioModel = IdealRadioModel(),
     faults: SimFaultSchedule = SimFaultSchedule.NONE,
     /** Metrics and invariant probes (#69): every Peer's store, including wiped replacements, is wrapped for them. */
     private val probes: List<SimProbe> = emptyList(),
 ) : AutoCloseable {
-    val faultRuntime = SimFaultRuntime(faults, topology, channelModel)
-    val sim = MeshSim(seed, faultRuntime.topology, faultRuntime.channelModel)
+    val faultRuntime = SimFaultRuntime(faults, topology, radioModel)
+    val sim = MeshSim(seed, faultRuntime.topology, faultRuntime.radioModel)
     val peers: List<SimPeer> get() = sim.peers
 
     private val _channels = ArrayList<SimVenueChannel>()

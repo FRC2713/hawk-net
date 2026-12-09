@@ -3,11 +3,11 @@ package org.frc2713.hawknet.sim
 import org.frc2713.hawknet.HawkNetRadioMode
 
 /**
- * Every parameter of [DenseChannelModel] and [PlacedTopology] in one place. Each property's source and
+ * Every parameter of [DenseRadioModel] and [PlacedTopology] in one place. Each property's source and
  * calibration status is listed in [SOURCES]; all defaults are placeholders until the Layer 3 device
  * bench measures them (see `docs/research/venue-scale-simulation.md`, finding 3 and "Gaps in the evidence").
  */
-internal data class DenseChannelParams(
+internal data class DenseRadioParams(
     // ---- Placement: log-distance path loss + body shadowing (PlacedTopology) ----
     /** RSSI in dBm heard 1 m from a Peer advertising at Android `TX_POWER_HIGH`. */
     val rssiAt1mDbm: Double = -59.0,
@@ -112,7 +112,7 @@ internal data class DenseChannelParams(
             "scannerDropProbability" to Source(Calibration.UNCALIBRATED, "$NIKODEM: ~64% of one tag's packets received with only 2 tags present"),
             "advertisingAttemptsPerReport" to Source(Calibration.SIMULATOR, "bounds advertisement delay at 10 advertising intervals"),
             "advertisingIntervalMs" to Source(Calibration.UNCALIBRATED, "Android AdvertisingSetParameters INTERVAL_LOW/MEDIUM/HIGH, as AndroidBleTransport maps radio modes"),
-            "readvertiseIntervalMs" to Source(Calibration.SIMULATOR, "same refresh as IdealChannelModel; must stay well under the 25 s stale-Peer timeout"),
+            "readvertiseIntervalMs" to Source(Calibration.SIMULATOR, "same refresh as IdealRadioModel; must stay well under the 25 s stale-Peer timeout"),
             "densityRefreshMs" to Source(Calibration.SIMULATOR, "cost knob for counting advertisers in range"),
             "connectFailureProbability" to Source(Calibration.UNVERIFIED, "assumption; Android GATT connect reliability is listed under $GAP"),
             "connectLatencyMinMs" to Source(Calibration.UNVERIFIED, "assumption; $GAP"),

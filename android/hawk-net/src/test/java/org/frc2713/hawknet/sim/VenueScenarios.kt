@@ -12,13 +12,13 @@ import kotlin.math.sqrt
 
 /**
  * Inputs every venue scenario takes. [durationMs] null = the scenario's own default.
- * [channelModel] is a factory because a model attaches to one [MeshSim]; pass #67's dense model here.
+ * [radioModel] is a factory because a model attaches to one [MeshSim]; pass #67's dense model here.
  */
 internal data class VenueScenarioParams(
     val seed: Long,
     val peerCount: Int,
     val durationMs: Long? = null,
-    val channelModel: () -> SimChannelModel = { IdealChannelModel() },
+    val radioModel: () -> SimRadioModel = { IdealRadioModel() },
     val faults: SimFaultSchedule = SimFaultSchedule.NONE,
     /** How often (virtual ms) the run samples delivery for [VenueScenarioResult.convergedAtMs]. */
     val sampleIntervalMs: Long = 5_000L,
@@ -402,7 +402,7 @@ internal class ScenarioVenue(private val params: VenueScenarioParams, private va
     private var built: SimVenue? = null
 
     val venue: SimVenue
-        get() = built ?: SimVenue(params.seed, topology, params.channelModel(), params.faults, params.probes).also { built = it }
+        get() = built ?: SimVenue(params.seed, topology, params.radioModel(), params.faults, params.probes).also { built = it }
 
     fun useTopology(topology: SimTopology) {
         check(built == null) { "Pick the topology before adding Peers" }

@@ -18,13 +18,13 @@ internal data class SimPosition(val xM: Double, val yM: Double) {
 
 /**
  * Peers placed in 2D. RSSI follows log-distance path loss, a fixed body-shadowing loss on links longer
- * than [DenseChannelParams.bodyShadowingMinDistanceM], and a seeded log-normal shadowing term fixed per
- * link (symmetric). Links weaker than [DenseChannelParams.scannerSensitivityDbm] are out of range.
+ * than [DenseRadioParams.bodyShadowingMinDistanceM], and a seeded log-normal shadowing term fixed per
+ * link (symmetric). Links weaker than [DenseRadioParams.scannerSensitivityDbm] are out of range.
  * [positions] is indexed by [SimPeer.index]; [seed] should be the run seed (stream `topology`).
  */
 internal class PlacedTopology(
     val positions: List<SimPosition>,
-    val params: DenseChannelParams = DenseChannelParams(),
+    val params: DenseRadioParams = DenseRadioParams(),
     seed: Long,
 ) : SimTopology {
     private val shadowingSeed = SimSeeds(seed).stream(SimSeeds.TOPOLOGY)

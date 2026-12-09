@@ -21,7 +21,7 @@ No existing tool covers this. Packet-level BLE simulators can't reach thousands 
 
 | Layer | What runs | Scale | Proves | Can't prove |
 |---|---|---|---|---|
-| 1. Deterministic simulation | Real `MeshEngine` code against a simulated radio, on virtual time, in one JVM | Thousands of Peers | Convergence, anti-loop termination, Relay Buffer caps, TTL and hop limits, routing behaviour, latency and overhead | Anything about real RF. Results are only as good as the channel parameters |
+| 1. Deterministic simulation | Real `MeshEngine` code against a simulated radio, on virtual time, in one JVM | Thousands of Peers | Convergence, anti-loop termination, Relay Buffer caps, TTL and hop limits, routing behaviour, latency and overhead | Anything about real RF. Results are only as good as the radio parameters |
 | 2. Android Emulator and netsim | The real APK and Android BLE stack on a shared virtual radio | Tens of Peers per host | Android BLE and GATT integration bugs | Collisions, contention, interference, scale |
 | 3. Physical bench | 10 to 30 tablets or nRF boards | Tens of Peers | Real Android stack limits and real RF numbers, which Layer 1 needs | Scale |
 | 4. Field tests | Every HawkNet tablet at an event, with logging | Whatever shows up | Whether Layer 1's predictions hold at a real venue | Repeatability |
@@ -67,7 +67,7 @@ Source: [kotlinx-coroutines-test API docs](https://kotlinlang.org/api/kotlinx.co
 
 **Confidence: medium. Votes 3-0 and 2-1.**
 
-An ideal channel hides the problems we care about, so the simulated radio needs loss that grows with density. The best measured data found comes from one study. About 210 BLE advertisers sat in roughly 21 square metres, advertising 30-byte payloads every 250 ms at 0 dBm. A passive BlueZ scanner received:
+An ideal radio hides the problems we care about, so the simulated radio needs loss that grows with density. The best measured data found comes from one study. About 210 BLE advertisers sat in roughly 21 square metres, advertising 30-byte payloads every 250 ms at 0 dBm. A passive BlueZ scanner received:
 
 - about 64% of one tag's packets with 2 tags present;
 - about 43% with all tags present;

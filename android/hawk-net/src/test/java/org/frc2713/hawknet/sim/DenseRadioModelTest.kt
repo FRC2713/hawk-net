@@ -10,7 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class DenseChannelModelTest {
+class DenseRadioModelTest {
 
     private val noOpCallbacks = object : MeshTransportCallbacks {
         override fun onAdvertisementReceived(address: String, rssi: Int, serviceData: ByteArray) {}
@@ -19,8 +19,8 @@ class DenseChannelModelTest {
     }
 
     /** A sim of [advertisers] started radios (no engines running) in one full-mesh room. */
-    private fun room(advertisers: Int, model: DenseChannelModel, radioMode: HawkNetRadioMode = HawkNetRadioMode.ACTIVE): MeshSim {
-        val sim = MeshSim(seed = 67L, topology = SimTopology.FullMesh(), channelModel = model)
+    private fun room(advertisers: Int, model: DenseRadioModel, radioMode: HawkNetRadioMode = HawkNetRadioMode.ACTIVE): MeshSim {
+        val sim = MeshSim(seed = 67L, topology = SimTopology.FullMesh(), radioModel = model)
         repeat(advertisers) {
             val peer = sim.addPeer()
             peer.transport.start(noOpCallbacks)
@@ -32,7 +32,7 @@ class DenseChannelModelTest {
     @Test
     fun advertisementDeliveryFallsMonotonicallyAsAdvertiserDensityRises() {
         val densities = listOf(2, 20, 50, 100, 210, 500, 1_000, 2_000)
-        val model = DenseChannelModel()
+        val model = DenseRadioModel()
         val delivery = densities.map { n ->
             room(n, model, HawkNetRadioMode.QUIET).use { sim -> model.advertisementDeliveryProbability(sim.peers[0], sim.peers[1]) }
         }
@@ -46,7 +46,7 @@ class DenseChannelModelTest {
 
     @Test
     fun sampledAdvertisementsAreLostAtTheModelledRate() {
-        val model = DenseChannelModel()
+        val model = DenseRadioModel()
         room(500, model, HawkNetRadioMode.QUIET).use { sim ->
             val (from, to) = sim.peers[0] to sim.peers[1]
             val expected = model.advertisementDeliveryProbability(from, to)
@@ -61,7 +61,7 @@ class DenseChannelModelTest {
     @Test
     fun perPacketDeliveryMatchesTheNikodemBawiecMeasurements() {
         // Sensors 2019: ~64% of one tag's packets with 2 tags, ~43% with ~210 tags at a 250 ms interval.
-        val model = DenseChannelModel()
+        val model = DenseRadioModel()
         room(2, model, HawkNetRadioMode.QUIET).use { sim ->
             assertEquals(0.64, model.advertisingPacketDeliveryProbability(sim.peers[0], sim.peers[1]), 0.03)
         }
@@ -72,7 +72,7 @@ class DenseChannelModelTest {
 
     @Test
     fun connectionCapRefusesExtraSessionsAndCountsThem() {
-        val model = DenseChannelModel(lossless.copy(maxConcurrentConnections = 1))
+        val model = DenseRadioModel(lossless.copy(maxConcurrentConnections = 1))
         var capFailures = 0
         var worstOpenLinksPerPeer = 0
         val result = MeshSimScenario(
@@ -80,7 +80,7 @@ class DenseChannelModelTest {
             peerCount = 6,
             durationMs = 120_000L,
             workload = SimWorkload.SharedChannel(publishers = 6, recordsPerPublisher = 1),
-            channelModel = model,
+            radioModel = model,
             configure = { sim ->
                 sim.addObserver { event ->
                     if (event is SimEvent.ConnectFailed && event.reason == "cap") capFailures++
@@ -100,7 +100,7 @@ class DenseChannelModelTest {
 
     @Test
     fun scanStartsBeyondTheRateLimitAreRefusedAndCounted() {
-        val model = DenseChannelModel(lossless)
+        val model = DenseRadioModel(lossless)
         room(1, model).use { sim ->
             val transport = sim.peers[0].transport // radio start was scan start #1
             val modes = listOf(MeshScanMode.BALANCED, MeshScanMode.LOW_LATENCY)
@@ -118,7 +118,7 @@ class DenseChannelModelTest {
 
     @Test
     fun aThrottledScannerHearsNothingUntilTheWindowFrees() {
-        val model = DenseChannelModel(lossless)
+        val model = DenseRadioModel(lossless)
         room(2, model).use { sim ->
             val (from, to) = sim.peers[0] to sim.peers[1]
             val random = sim.seeds.splittable("test")
@@ -132,20 +132,20 @@ class DenseChannelModelTest {
 
     @Test
     fun connectFailuresAndLatencyFollowTheParameters() {
-        val alwaysFails = DenseChannelModel(lossless.copy(connectFailureProbability = 1.0))
-        val failed = MeshSimScenario(seed = 5L, peerCount = 2, durationMs = 30_000L, channelModel = alwaysFails).run()
+        val alwaysFails = DenseRadioModel(lossless.copy(connectFailureProbability = 1.0))
+        val failed = MeshSimScenario(seed = 5L, peerCount = 2, durationMs = 30_000L, radioModel = alwaysFails).run()
         assertNull(failed.convergedAtMs)
         assertTrue(alwaysFails.telemetry.connectFailures > 0)
         assertEquals(alwaysFails.telemetry.connectAttempts, alwaysFails.telemetry.connectFailures)
 
-        val slow = DenseChannelModel(lossless.copy(connectLatencyMinMs = 4_000L, connectLatencyMeanExtraMs = 1_000L))
+        val slow = DenseRadioModel(lossless.copy(connectLatencyMinMs = 4_000L, connectLatencyMeanExtraMs = 1_000L))
         val latencies = ArrayList<Long>()
         val attempts = HashMap<Pair<Int, Int>, Long>()
         MeshSimScenario(
             seed = 5L,
             peerCount = 2,
             durationMs = 30_000L,
-            channelModel = slow,
+            radioModel = slow,
             configure = { sim ->
                 sim.addObserver { e ->
                     if (e is SimEvent.ConnectAttempt && e.server != null) attempts[e.client to e.server] = e.atMs
@@ -159,7 +159,7 @@ class DenseChannelModelTest {
 
     @Test
     fun framesTakeAirTimeAtTheConfiguredThroughput() {
-        val model = DenseChannelModel(lossless.copy(sessionThroughputBytesPerSec = 1_000L))
+        val model = DenseRadioModel(lossless.copy(sessionThroughputBytesPerSec = 1_000L))
         val sentAt = HashMap<Pair<Long, Int>, ArrayDeque<Long>>()
         val gaps = ArrayList<Pair<Int, Long>>()
         MeshSimScenario(
@@ -167,7 +167,7 @@ class DenseChannelModelTest {
             peerCount = 2,
             durationMs = 60_000L,
             workload = SimWorkload.SharedChannel(publishers = 2, recordsPerPublisher = 2),
-            channelModel = model,
+            radioModel = model,
             configure = { sim ->
                 sim.addObserver { e ->
                     when (e) {
@@ -187,14 +187,14 @@ class DenseChannelModelTest {
 
     @Test
     fun linksDropMidSessionAtTheConfiguredRate() {
-        val model = DenseChannelModel(lossless.copy(meanTimeBetweenDisconnectsMs = 200L, sessionThroughputBytesPerSec = 2_000L))
+        val model = DenseRadioModel(lossless.copy(meanTimeBetweenDisconnectsMs = 200L, sessionThroughputBytesPerSec = 2_000L))
         var severed = 0
         MeshSimScenario(
             seed = 13L,
             peerCount = 3,
             durationMs = 60_000L,
             workload = SimWorkload.SharedChannel(publishers = 3, recordsPerPublisher = 3),
-            channelModel = model,
+            radioModel = model,
             configure = { sim -> sim.addObserver { e -> if (e is SimEvent.ConnectionClosed && e.by == -1) severed++ } },
         ).run()
 
@@ -204,17 +204,17 @@ class DenseChannelModelTest {
 
     @Test
     fun everyParameterDocumentsItsSourceAndCalibrationStatus() {
-        val properties = DenseChannelParams::class.java.declaredFields
+        val properties = DenseRadioParams::class.java.declaredFields
             .filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) }
             .map { it.name }
             .toSet()
 
-        assertEquals(properties, DenseChannelParams.SOURCES.keys)
-        DenseChannelParams.SOURCES.forEach { (name, source) -> assertTrue("$name has no source", source.source.isNotBlank()) }
+        assertEquals(properties, DenseRadioParams.SOURCES.keys)
+        DenseRadioParams.SOURCES.forEach { (name, source) -> assertTrue("$name has no source", source.source.isNotBlank()) }
     }
 
     /** Dense model with density loss and random failures switched off, to isolate one mechanism per test. */
-    private val lossless = DenseChannelParams(
+    private val lossless = DenseRadioParams(
         advertisingCollisionWindowMs = 0.0,
         scanResponseCollisionWindowMs = 0.0,
         scannerDropProbability = 0.0,

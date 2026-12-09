@@ -10,8 +10,8 @@ import java.util.SplittableRandom
  * sub-stream (`faults/<kind>/<n>`, n = its position among faults of that kind), so the same run seed
  * always yields the same fault timeline, and adding a fault of one kind never moves another kind's faults.
  *
- * Wire it with [SimFaultRuntime]: the runtime wraps the run's topology and channel model (so partitions
- * and interference work with any channel model, including #67's), then [SimFaultRuntime.install] schedules
+ * Wire it with [SimFaultRuntime]: the runtime wraps the run's topology and radio model (so partitions
+ * and interference work with any radio model, including #67's), then [SimFaultRuntime.install] schedules
  * every fault on a [MeshSim] once its Peers exist.
  */
 internal class SimFaultSchedule(val faults: List<SimFault>) {
@@ -137,7 +137,7 @@ internal sealed interface SimFault {
 
     /**
      * Transient congestion from [at] for [durationMs]: each advertisement, connect attempt and frame is lost
-     * with [lossProbability] on top of whatever the channel model decides.
+     * with [lossProbability] on top of whatever the radio model decides.
      */
     data class InterferenceBurst(
         val at: SimWhen,
@@ -193,12 +193,12 @@ internal interface SimFaultHooks {
 
 /**
  * Applies a [SimFaultSchedule] to one run. Build it before the [MeshSim] and pass [topology] and
- * [channelModel] to the sim; call [install] once Peers exist.
+ * [radioModel] to the sim; call [install] once Peers exist.
  */
 internal class SimFaultRuntime(
     val schedule: SimFaultSchedule,
     baseTopology: SimTopology,
-    baseChannelModel: SimChannelModel,
+    baseRadioModel: SimRadioModel,
 ) {
     private val cuts = ArrayList<Set<Int>>()
     private val bursts = ArrayList<Pair<SimFault.InterferenceBurst, SplittableRandom>>()
@@ -209,13 +209,13 @@ internal class SimFaultRuntime(
             if (isCut(from, to)) null else baseTopology.rssi(from, to)
     }
 
-    /** [baseChannelModel] plus loss from active interference bursts. */
-    val channelModel: SimChannelModel = object : SimChannelModel by baseChannelModel {
+    /** [baseRadioModel] plus loss from active interference bursts. */
+    val radioModel: SimRadioModel = object : SimRadioModel by baseRadioModel {
         override fun advertisementDelayMs(from: SimPeer, to: SimPeer, rssi: Int, random: SplittableRandom): Long? =
-            if (interfered()) null else baseChannelModel.advertisementDelayMs(from, to, rssi, random)
+            if (interfered()) null else baseRadioModel.advertisementDelayMs(from, to, rssi, random)
 
         override fun connect(client: SimPeer, server: SimPeer, rssi: Int, random: SplittableRandom): SimConnectOutcome =
-            if (interfered()) SimConnectOutcome.Failed(0L, "interference") else baseChannelModel.connect(client, server, rssi, random)
+            if (interfered()) SimConnectOutcome.Failed(0L, "interference") else baseRadioModel.connect(client, server, rssi, random)
     }
 
     private fun isCut(a: SimPeer, b: SimPeer) = cuts.any { side -> (a.index in side) != (b.index in side) }

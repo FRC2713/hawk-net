@@ -1,7 +1,7 @@
 package org.frc2713.hawknet.sim
 
 /**
- * Who can hear whom, and at what base RSSI. The channel model (#67) layers loss and latency on top.
+ * Who can hear whom, and at what base RSSI. The radio model (#67) layers loss and latency on top.
  * A placement-based topology (2D stand grid with path loss) implements this same interface.
  */
 internal interface SimTopology {

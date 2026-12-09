@@ -8,14 +8,14 @@ import kotlin.math.pow
 /**
  * Density-aware BLE radio. Advertisements collide more as advertisers crowd in, GATT connects fail and
  * take time, each Peer has a connection cap, links have finite throughput and drop mid-session, and scan
- * starts are rate limited. All parameters live in [params]; see [DenseChannelParams.SOURCES].
+ * starts are rate limited. All parameters live in [params]; see [DenseRadioParams.SOURCES].
  *
  * One instance can serve several runs: [attach] resets its state and [telemetry].
  */
-internal class DenseChannelModel(
-    val params: DenseChannelParams = DenseChannelParams(),
-) : SimChannelModel {
-    var telemetry = DenseChannelTelemetry()
+internal class DenseRadioModel(
+    val params: DenseRadioParams = DenseRadioParams(),
+) : SimRadioModel {
+    var telemetry = DenseRadioTelemetry()
         private set
 
     private lateinit var sim: MeshSim
@@ -34,7 +34,7 @@ internal class DenseChannelModel(
 
     override fun attach(sim: MeshSim) {
         this.sim = sim
-        telemetry = DenseChannelTelemetry()
+        telemetry = DenseRadioTelemetry()
         loadCache.clear()
         pendingConnects.clear()
         scanStarts.clear()
@@ -62,7 +62,7 @@ internal class DenseChannelModel(
     fun scanResponseDeliveryProbability(from: SimPeer, to: SimPeer): Double =
         exp(-2.0 * otherAdvertisersLoad(from, to) * params.scanResponseCollisionWindowMs)
 
-    /** Probability that [to] hears one of [from]'s advertising events within [DenseChannelParams.advertisingAttemptsPerReport]. */
+    /** Probability that [to] hears one of [from]'s advertising events within [DenseRadioParams.advertisingAttemptsPerReport]. */
     fun advertisementDeliveryProbability(from: SimPeer, to: SimPeer): Double =
         1.0 - (1.0 - eventSuccessProbability(from, to)).pow(params.advertisingAttemptsPerReport)
 
@@ -138,7 +138,7 @@ internal class DenseChannelModel(
 
     private fun scheduleDisconnect(connectionId: Long) {
         val mean = params.meanTimeBetweenDisconnectsMs ?: return
-        val after = maxOf(1L, (-ln(1.0 - sim.channelRandom.nextDouble()) * mean).toLong())
+        val after = maxOf(1L, (-ln(1.0 - sim.radioRandom.nextDouble()) * mean).toLong())
         sim.loop.schedule(after) {
             val link = sim.openLinks.firstOrNull { it.id == connectionId } ?: return@schedule
             telemetry.midSessionDisconnects++
@@ -176,8 +176,8 @@ internal class DenseChannelModel(
     }
 }
 
-/** What [DenseChannelModel] did during one run. */
-internal class DenseChannelTelemetry {
+/** What [DenseRadioModel] did during one run. */
+internal class DenseRadioTelemetry {
     var advertisementsDelivered = 0L
         internal set
     var advertisementsLost = 0L
@@ -185,11 +185,11 @@ internal class DenseChannelTelemetry {
     var connectAttempts = 0L
         internal set
 
-    /** Connects that failed for radio reasons ([DenseChannelParams.connectFailureProbability]). */
+    /** Connects that failed for radio reasons ([DenseRadioParams.connectFailureProbability]). */
     var connectFailures = 0L
         internal set
 
-    /** Connects refused because client or server was at [DenseChannelParams.maxConcurrentConnections]. */
+    /** Connects refused because client or server was at [DenseRadioParams.maxConcurrentConnections]. */
     var connectCapDenials = 0L
         internal set
     var midSessionDisconnects = 0L

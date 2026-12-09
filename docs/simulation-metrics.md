@@ -42,7 +42,7 @@ Scenarios are registered by name in `SimScenarios` (`SimScenarios.kt`). A `SimSc
 
 | Name | What it does |
 |---|---|
-| `fully-connected` | Full mesh on the ideal channel. Every Peer joins one Channel, and 10% of Peers (at least 1, at most 20) each publish 2 Records in the first 10 s. Checks every standard invariant. Default: 50 Peers, 3 virtual minutes. |
+| `fully-connected` | Full mesh on the ideal radio. Every Peer joins one Channel, and 10% of Peers (at least 1, at most 20) each publish 2 Records in the first 10 s. Checks every standard invariant. Default: 50 Peers, 3 virtual minutes. |
 | `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing` | The venue scenarios in `VenueScenarios.kt`, registered as `SimScenarios.venue(...)`. Each checks the standard invariants, with bounded convergence measured from its last publish. `dense-crowd-routing` leaves out bounded convergence, because whether focus routing converges there is what it measures. Default sizes are the small-N unit-test sizes, so pass `-Ppeers` for large-N runs. |
 
 To add a scenario, add a `register(...)` line in `SimScenarios.init`. `SimScenarioSetup` accepts a `MeshSimScenario`, a `VenueScenario` with its `VenueScenarioParams`, or any `runWith(probes)` function that runs the scenario with those probes attached and returns the trace hash.

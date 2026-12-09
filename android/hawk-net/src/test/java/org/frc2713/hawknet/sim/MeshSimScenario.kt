@@ -15,7 +15,7 @@ internal data class MeshSimScenario(
     val topology: SimTopology = SimTopology.FullMesh(),
     val durationMs: Long,
     val workload: SimWorkload = SimWorkload.SharedChannel(),
-    val channelModel: SimChannelModel = IdealChannelModel(),
+    val radioModel: SimRadioModel = IdealRadioModel(),
     val engineConfig: MeshEngineConfig = MeshEngineConfig(),
     /** How often (virtual ms) the run samples State Digests for convergence. */
     val sampleIntervalMs: Long = 1_000L,
@@ -26,7 +26,7 @@ internal data class MeshSimScenario(
 ) {
     fun run(): MeshSimResult {
         val wallStart = System.nanoTime()
-        MeshSim(seed, topology, channelModel).use { sim ->
+        MeshSim(seed, topology, radioModel).use { sim ->
             repeat(peerCount) { i -> sim.addPeer(config = engineConfig, store = SimProbe.wrapStore(probes, i)) }
             probes.forEach { it.attach(sim) }
             val plan = workload.install(sim)

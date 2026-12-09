@@ -107,12 +107,12 @@ internal object SimScenarios {
     )
 
     /**
-     * The simulator's baseline: every Peer hears every other on an ideal channel and joins one Channel;
+     * The simulator's baseline: every Peer hears every other on an ideal radio and joins one Channel;
      * 10% of Peers (at least 1, at most 20) each publish 2 Records in the first 10 s.
      */
     fun fullyConnected() = SimScenarioSpec(
         name = "fully-connected",
-        description = "Full mesh, ideal channel, one shared Channel, publishes in the first 10 s. " +
+        description = "Full mesh, ideal radio, one shared Channel, publishes in the first 10 s. " +
             "Stresses Sync Session scheduling and digest convergence at density. Checks all standard invariants.",
         defaultPeers = 50,
         defaultDurationMs = 3 * 60_000L,

@@ -5,11 +5,11 @@ import java.util.SplittableRandom
 /**
  * Radio behaviour behind the transport seam. [MeshSim] asks the model about every advertisement,
  * connection attempt and frame; the model answers with delays or loss. All randomness must come from
- * the `random` argument (the run's `channel` seed stream), never from a model-owned source.
+ * the `random` argument (the run's `radio` seed stream), never from a model-owned source.
  *
  * Implementations may read live simulator state (for example advertisers in range) through [attach].
  */
-internal interface SimChannelModel {
+internal interface SimRadioModel {
     fun attach(sim: MeshSim) {}
 
     /** Virtual ms until [to] hears [from]'s advertisement, or null when this advertisement is lost. */
@@ -39,9 +39,9 @@ internal sealed interface SimConnectOutcome {
 }
 
 /** Lossless, zero-latency radio: reproduces the old `SimulatedMeshBus` behaviour on virtual time. */
-internal class IdealChannelModel(
+internal class IdealRadioModel(
     private val readvertiseIntervalMs: Long = 5_000L,
-) : SimChannelModel {
+) : SimRadioModel {
     override fun advertisementDelayMs(from: SimPeer, to: SimPeer, rssi: Int, random: SplittableRandom): Long = 0L
 
     override fun readvertiseIntervalMs(peer: SimPeer): Long = readvertiseIntervalMs

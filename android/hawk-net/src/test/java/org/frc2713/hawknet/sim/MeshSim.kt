@@ -31,12 +31,12 @@ import org.frc2713.hawknet.protocol.HawkNetProtocol
 internal class MeshSim(
     val seed: Long,
     val topology: SimTopology = SimTopology.FullMesh(),
-    val channelModel: SimChannelModel = IdealChannelModel(),
+    val radioModel: SimRadioModel = IdealRadioModel(),
 ) : AutoCloseable {
     val seeds = SimSeeds(seed)
     val scheduler = TestCoroutineScheduler()
     internal val loop = SimEventLoop(scheduler, seeds.splittable(SimSeeds.TIES))
-    internal val channelRandom = seeds.splittable(SimSeeds.CHANNEL)
+    internal val radioRandom = seeds.splittable(SimSeeds.RADIO)
     internal val transportRandom = seeds.splittable(SimSeeds.TRANSPORT)
 
     private val _peers = ArrayList<SimPeer>()
@@ -70,7 +70,7 @@ internal class MeshSim(
     val eventCount: Long get() = trace.eventCount
 
     init {
-        channelModel.attach(this)
+        radioModel.attach(this)
     }
 
     fun addObserver(observer: SimObserver) {
@@ -248,7 +248,7 @@ internal class MeshSim(
 
     private fun scheduleAdvertisement(from: SimPeer, to: SimPeer, serviceData: ByteArray) {
         val rssi = topology.rssi(from, to) ?: return
-        val delay = channelModel.advertisementDelayMs(from, to, rssi, channelRandom)
+        val delay = radioModel.advertisementDelayMs(from, to, rssi, radioRandom)
         if (delay == null) {
             emit(SimEvent.AdvertisementLost(nowMs, from.index, to.index))
             return
@@ -279,7 +279,7 @@ internal class MeshSim(
         val outcome = if ((clientPeer.index to serverPeer.index) in failingLinks) {
             SimConnectOutcome.Failed(0L, "forced")
         } else {
-            channelModel.connect(clientPeer, serverPeer, rssi, channelRandom)
+            radioModel.connect(clientPeer, serverPeer, rssi, radioRandom)
         }
         loop.schedule(outcome.latencyMs) {
             val serverCallbacks = serverPeer.transport.callbacks

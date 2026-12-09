@@ -53,7 +53,7 @@ internal class SimTransport(
         sim.emit(SimEvent.PeerStarted(sim.nowMs, peer.index))
         sim.onTransportStarted(this)
         readvertiseJob = sim.loop.scope.launch {
-            val interval = sim.channelModel.readvertiseIntervalMs(peer)
+            val interval = sim.radioModel.readvertiseIntervalMs(peer)
             // Seeded phase so Peers do not all re-advertise on the same tick.
             delay(1L + sim.transportRandom.nextLong(interval))
             while (isStarted) {
@@ -86,7 +86,7 @@ internal class SimTransport(
     }
 
     override fun updateScanMode(scanMode: MeshScanMode) {
-        val allowed = sim.channelModel.allowScanModeChange(peer, sim.nowMs)
+        val allowed = sim.radioModel.allowScanModeChange(peer, sim.nowMs)
         if (allowed) currentScanMode = scanMode else deniedScanModeChanges++
         sim.emit(SimEvent.ScanModeChanged(sim.nowMs, peer.index, scanMode.name, allowed))
     }
@@ -145,7 +145,7 @@ internal class SimLink(
     }
 
     private fun enqueue(dir: Direction, frame: ByteArray?) {
-        val tx = if (frame == null) 0L else sim.channelModel.frameTxMs(dir.from, dir.to, frame.size, sim.channelRandom)
+        val tx = if (frame == null) 0L else sim.radioModel.frameTxMs(dir.from, dir.to, frame.size, sim.radioRandom)
         val at = maxOf(sim.nowMs, dir.busyUntilMs) + tx
         dir.busyUntilMs = at
         dir.inFlight.addLast(frame)
