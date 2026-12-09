@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import org.frc2713.hawknet.relay.BuildConfig
 import org.frc2713.hawknet.relay.ui.components.BrandCalloutRail
 import org.frc2713.hawknet.relay.ui.components.BrandNumeralMark
-import org.frc2713.hawknet.relay.ui.theme.BrandFonts
 import org.frc2713.hawknet.relay.ui.theme.LocalBrandTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,6 +46,7 @@ fun PrivacySheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
@@ -57,13 +57,9 @@ fun PrivacySheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            SheetHeading("PRIVACY & HOW IT WORKS", onDismiss)
             Text(
-                text = "PRIVACY & HOW IT WORKS",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Text(
-                text = "HawkNet Relay turns your phone into a blind Bluetooth Low Energy Relay Peer so FRC teams can pass encrypted scouting Records across the stands without Wi-Fi or cell service.",
+                text = "Your phone passes encrypted scouting Records between nearby Peers over Bluetooth.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -72,7 +68,7 @@ fun PrivacySheet(
                 icon = Icons.Rounded.WifiOff,
                 railColor = tokens.calloutRuleRail,
                 title = "Zero Internet Permission",
-                body = "This app does not request Android's INTERNET permission. It is physically incapable of sending data to any server.",
+                body = "HawkNet Relay works offline and has no internet permission.",
             )
             GuaranteeRow(
                 icon = Icons.Rounded.Lock,
@@ -105,7 +101,7 @@ fun PrivacySheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "View Intro Walkthrough",
+                    text = "View setup guide",
                     style = MaterialTheme.typography.titleSmall,
                 )
             }
@@ -120,10 +116,7 @@ fun PrivacySheet(
                 )
                 Text(
                     text = "Red Hawk Robotics (FRC 2713) · v${BuildConfig.VERSION_NAME} · Peer $peerIdHex",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = BrandFonts.RobotoMono,
-                        fontFeatureSettings = "tnum",
-                    ),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

@@ -2,11 +2,16 @@ package org.frc2713.hawknet.relay
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +28,7 @@ import org.frc2713.hawknet.relay.ui.OnboardingScreen
 import org.frc2713.hawknet.relay.ui.RelayDashboardScreen
 import org.frc2713.hawknet.relay.ui.components.StationAmbientScreen
 import org.frc2713.hawknet.relay.ui.theme.HawkNetRelayTheme
+import org.frc2713.hawknet.relay.ui.theme.LocalBrandTokens
 
 class MainActivity : ComponentActivity() {
     private val controller: RelayController
@@ -30,21 +36,31 @@ class MainActivity : ComponentActivity() {
 
     private var startRelayAfterPermissions: Boolean = false
 
+    private var accessDenied by mutableStateOf(false)
+
+    private val appSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { finishAccessRequest(showDenial = false) }
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
+    ) { finishAccessRequest(showDenial = true) }
+
+    private fun finishAccessRequest(showDenial: Boolean) {
         controller.refreshPermissionsAndBluetooth()
-        if (HawkNetClient.hasRequiredPermissions(this)) {
+        val granted = HawkNetClient.hasRequiredPermissions(this)
+        accessDenied = !granted && showDenial
+        if (granted) {
             controller.completeOnboarding()
-            if (startRelayAfterPermissions) {
-                startRelayAfterPermissions = false
-                controller.setUserWantsRelay(true)
-            }
+            if (startRelayAfterPermissions) controller.setUserWantsRelay(true)
         }
+        startRelayAfterPermissions = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        startRelayAfterPermissions = savedInstanceState?.getBoolean("startAfterPermissions") ?: false
+        accessDenied = savedInstanceState?.getBoolean("accessDenied") ?: false
         enableEdgeToEdge()
 
         setContent {
@@ -62,13 +78,50 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Automatically enter ambient OLED view when Station Mode is toggled on while active
+                // Close the station display when its relay stops.
                 LaunchedEffect(state.preferences.stationModeEnabled, state.isActivelyRelaying) {
                     if (!state.preferences.stationModeEnabled || !state.isActivelyRelaying) {
                         showAmbientStationView = false
                     }
                 }
 
+                BackHandler(enabled = showIntroReplay || showAmbientStationView) {
+                    showIntroReplay = false
+                    showAmbientStationView = false
+                }
+                if (accessDenied && !state.hasBluetoothPermissions) {
+                    val canRetry = HawkNetClient.REQUIRED_PERMISSIONS.any { permission ->
+                        checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED &&
+                            shouldShowRequestPermissionRationale(permission)
+                    }
+                    AlertDialog(
+                        onDismissRequest = { accessDenied = false },
+                        title = { Text("Nearby devices access needed") },
+                        text = {
+                            Text(if (canRetry) "Allow Nearby devices so your phone can find other Peers over Bluetooth."
+                                else "In Android app settings, open Permissions and allow Nearby devices to start relaying.")
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                accessDenied = false
+                                if (canRetry) {
+                                    requestRuntimePermissions(startAfterGrant = true)
+                                } else {
+                                    startRelayAfterPermissions = true
+                                    appSettingsLauncher.launch(Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", packageName, null),
+                                    ))
+                                }
+                            }) { Text(if (canRetry) "Try again" else "App settings", color = LocalBrandTokens.current.link) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { accessDenied = false }) {
+                                Text("Cancel", color = LocalBrandTokens.current.link)
+                            }
+                        },
+                    )
+                }
                 when {
                     showIntroReplay -> {
                         OnboardingScreen(
@@ -99,10 +152,12 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         RelayDashboardScreen(
                             state = state,
+                            onRequestAccess = { requestRuntimePermissions(startAfterGrant = true) },
                             onToggleRelay = {
                                 if (!state.hasBluetoothPermissions && !state.userWantsRelay) {
                                     requestRuntimePermissions(startAfterGrant = true)
                                 } else {
+                                    startRelayAfterPermissions = false
                                     controller.toggleRelay()
                                 }
                             },
@@ -116,9 +171,6 @@ class MainActivity : ComponentActivity() {
                             },
                             onStationModeChanged = { enabled ->
                                 controller.setStationModeEnabled(enabled)
-                                if (enabled && state.isActivelyRelaying) {
-                                    showAmbientStationView = true
-                                }
                             },
                             onEnterAmbientStationView = {
                                 showAmbientStationView = true
@@ -132,6 +184,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("startAfterPermissions", startRelayAfterPermissions)
+        outState.putBoolean("accessDenied", accessDenied)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {

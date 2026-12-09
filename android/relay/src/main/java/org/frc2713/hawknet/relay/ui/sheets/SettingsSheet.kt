@@ -1,5 +1,9 @@
 package org.frc2713.hawknet.relay.ui.sheets
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -59,6 +63,7 @@ fun SettingsSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.background,
     ) {
         Column(
@@ -69,15 +74,15 @@ fun SettingsSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = "SETTINGS",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
+            SheetHeading("SETTINGS", onDismiss)
 
             // Dedicated Station Mode
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().toggleable(
+                    value = state.preferences.stationModeEnabled,
+                    role = Role.Switch,
+                    onValueChange = onStationModeChanged,
+                ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -93,15 +98,19 @@ fun SettingsSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Pins Backbone role and switches to a dim, burn-in-safe ambient screen for plugged-in pit or stand devices.",
+                        text = "Use a plugged-in phone as a Backbone Peer. Open the station display from the dashboard while relaying.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(
                     checked = state.preferences.stationModeEnabled,
-                    onCheckedChange = onStationModeChanged,
+                    onCheckedChange = null,
                     colors = SwitchDefaults.colors(
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurface,
+                        uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                        checkedBorderColor = MaterialTheme.colorScheme.onSurface,
                         checkedThumbColor = BrandColors.White,
                         checkedTrackColor = BrandColors.TrueRed,
                     ),
@@ -118,7 +127,7 @@ fun SettingsSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Auto-pause battery floor",
+                        text = "Pause below",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -133,20 +142,23 @@ fun SettingsSheet(
                     )
                 }
                 Text(
-                    text = "Automatically pauses relaying when unplugged below this level, and resumes when plugged in.",
+                    text = "Protects the battery while unplugged. Plug in to resume.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Slider(
+                    modifier = Modifier.semantics { contentDescription = "Battery pause threshold in percent" },
                     value = state.preferences.batteryThresholdPercent.toFloat(),
                     onValueChange = { onBatteryThresholdChanged((it / 5f).roundToInt() * 5) },
                     valueRange = RelayPreferences.MIN_BATTERY_THRESHOLD_PERCENT.toFloat()..
                         RelayPreferences.MAX_BATTERY_THRESHOLD_PERCENT.toFloat(),
                     steps = 8,
                     colors = SliderDefaults.colors(
-                        thumbColor = BrandColors.TrueRed,
-                        activeTrackColor = BrandColors.TrueRed,
-                        inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                        thumbColor = tokens.link,
+                        activeTickColor = androidx.compose.ui.graphics.Color.Transparent,
+                        inactiveTickColor = androidx.compose.ui.graphics.Color.Transparent,
+                        activeTrackColor = tokens.link,
+                        inactiveTrackColor = MaterialTheme.colorScheme.outline,
                     ),
                 )
             }
@@ -166,6 +178,9 @@ fun SettingsSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            Text("Relay role · ${state.localRelayWillingness.name.lowercase().replaceFirstChar { it.uppercase() }}",
+                style = MaterialTheme.typography.titleMedium)
+
             // Relay Buffer info & clear
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -174,7 +189,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Holding ${state.relayBufferRecordCount} opaque Records (${RelayFormatters.formatBytes(state.relayBufferBytes)} of 32 MB max · 4 MB per Channel · up to 24h TTL).",
+                    text = "${state.relayBufferRecordCount} encrypted Records · ${RelayFormatters.formatBytes(state.relayBufferBytes)} of 32 MB. Records expire within 24 hours.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -198,7 +213,7 @@ fun SettingsSheet(
             // Lifetime stats reset
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Local Impact Counters",
+                    text = "Lifetime activity",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
