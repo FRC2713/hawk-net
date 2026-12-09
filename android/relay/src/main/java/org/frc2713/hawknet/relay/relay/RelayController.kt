@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +27,7 @@ import org.frc2713.hawknet.HawkNetNotificationConfig
 import org.frc2713.hawknet.HawkNetPowerMode
 import org.frc2713.hawknet.HawkNetRelayRole
 import org.frc2713.hawknet.HawkNetService
+import org.frc2713.hawknet.HawkNetServiceState
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.relay.MainActivity
 import org.frc2713.hawknet.relay.R
@@ -174,6 +176,16 @@ class RelayController(
         }
 
         scope.launch {
+            HawkNetService.state.collect { serviceState ->
+                if (serviceState is HawkNetServiceState.Error) {
+                    // Foreground start failed after start() returned (for example an Android 14+
+                    // SecurityException in onStartCommand), so stop asking for the Relay.
+                    onServiceStartFailed(serviceState.message, serviceState.cause)
+                }
+            }
+        }
+
+        scope.launch {
             HawkNetService.isRunning.collect { running ->
                 val stoppedExternally = wasServiceRunning && !running && !expectingServiceStop
                 wasServiceRunning = running
@@ -219,11 +231,18 @@ class RelayController(
         if (decision.shouldRunMesh) {
             if (!HawkNetService.isRunning.value) {
                 expectingServiceStop = false
-                HawkNetService.start(
-                    context = appContext,
-                    client = client,
-                    notification = buildNotificationConfig(),
-                )
+                try {
+                    HawkNetService.start(
+                        context = appContext,
+                        client = client,
+                        notification = buildNotificationConfig(),
+                    )
+                } catch (t: Throwable) {
+                    // Android 12+ refuses foreground-service starts from the background
+                    // (for example when a battery broadcast resumes the Relay).
+                    onServiceStartFailed("Failed to start HawkNetService", t)
+                    return
+                }
             } else {
                 updateLiveNotificationIfRunning()
             }
@@ -235,6 +254,17 @@ class RelayController(
             }
             updateActiveTimer(running = false)
         }
+    }
+
+    private fun onServiceStartFailed(message: String, cause: Throwable?) {
+        Log.w(TAG, message, cause)
+        _uiState.update {
+            it.copy(
+                userWantsRelay = false,
+                runStatus = RelayRunStatus.STOPPED,
+            )
+        }
+        updateActiveTimer(running = false)
     }
 
     private fun updateActiveTimer(running: Boolean) {
@@ -367,6 +397,7 @@ class RelayController(
     }
 
     companion object {
+        private const val TAG = "HawkNetRelay"
         private const val ACTIVE_TIMER_TICK_MS = 10_000L
 
         val RELAY_BUFFER_CONFIG = RelayBufferConfig(

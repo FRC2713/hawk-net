@@ -88,7 +88,10 @@ android {
 }
 
 dependencies {
-    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+    // Pinned to FRC2713/hawk-net commit fdadb03 (branch feat/live-relay-role-and-clear-buffer),
+    // which adds setRelayRole() and clearRelayBuffer(). Switch to the next tagged release once
+    // it ships: v1.0.0-alpha.1 predates the relay roles, power modes, and service state used here.
+    implementation("com.github.FRC2713.hawk-net:hawk-net:fdadb03fbc")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)
