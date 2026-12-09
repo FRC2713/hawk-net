@@ -5,13 +5,13 @@ description: Real-world BLE throughput and multi-tablet Mesh convergence measure
 
 import BenchmarkChart from '../../../components/BenchmarkChart.astro';
 
-All numbers below were measured on **7 Samsung Galaxy Tab A11+ 5G (`SM-X238U`, Android 16)** tablets using realistic ~2 KB JSON scouting reports with randomized action arrays (~2.7x compression ratio).
+All numbers below were measured on **7 Samsung Galaxy Tab A11+ 5G (`SM-X238U`, Android 16)** tablets using realistic ~2 KB JSON scouting reports with randomized action arrays (~2.7x raw DEFLATE compression before encryption).
 
 ## Point-to-point BLE throughput
 
 <BenchmarkChart
   title="Measured wire transfer rate (KB/s)"
-  caption="Single GATT Sync Session at MTU 517 and CONNECTION_PRIORITY_HIGH."
+  caption="Single GATT Sync Session at MTU 517 and CONNECTION_PRIORITY_HIGH (wire rates in binary KiB/s; byte sizes shown in decimal KB)."
   max={120}
   items={[
     {
@@ -38,13 +38,7 @@ All numbers below were measured on **7 Samsung Galaxy Tab A11+ 5G (`SM-X238U`, A
   ]}
 />
 
-| Workload | Raw JSON | Wire bytes | Transfer time | Wire rate |
-| --- | ---: | ---: | ---: | ---: |
-| 50x 2 KB push, Write No-Response | <span class="hawk-figures">~100 KB</span> | <span class="hawk-figures">39.5 KB</span> | <span class="hawk-figures">0.40 s</span> | <span class="hawk-figures">95.5 KB/s</span> |
-| 187x 2 KB push, Write No-Response | <span class="hawk-figures">~375 KB</span> | <span class="hawk-figures">147.3 KB</span> | <span class="hawk-figures">1.31 s</span> | <span class="hawk-figures">110.1 KB/s</span> |
-| ~600x 2 KB pull, Notify (full regional event) | <span class="hawk-figures">~1.2 MB</span> | <span class="hawk-figures">437.8 KB</span> | <span class="hawk-figures">6.03 s</span> | <span class="hawk-figures">71.0 KB/s</span> |
-
-Even catching up a brand-new tablet that missed an entire 600-report regional event takes about **6 seconds** over BLE.
+Catching up a brand-new tablet that missed an entire 600-report regional event takes about **6 seconds** over BLE.
 
 ## Multi-tablet distributed Mesh convergence
 
@@ -89,6 +83,6 @@ Measured with all 7 tablets spread across rooms at signal strengths from **-62 d
 ## Why it stays fast in practice
 
 1. **DEFLATE before encryption.** Compressing JSON before AES-256-GCM cuts airtime by roughly 2.5x to 3x per Record.
-2. **MTU 517 + Write No-Response.** Each frame carries up to 504 bytes of payload instead of Bluetooth's 12-byte fallback at MTU 23.
-3. **Bucketed Merkle Manifests.** Once a Channel holds more than 32 Records, Sync Sessions exchange 64 bytes of bucket hashes instead of listing hundreds of UUIDs.
+2. **MTU 517 + Write No-Response.** Each frame carries up to 504 bytes of payload instead of a 12-byte chunk at MTU 23 (20-byte ATT payload minus the 8-byte header).
+3. **Bucketed Manifests.** Once a Channel holds more than 32 Records, Sync Sessions exchange 64 bytes of bucket hashes instead of listing hundreds of UUIDs.
 4. **Pairwise-Hash parallel fan-out.** Because each Peer initiates roughly half of its edges, multiple disjoint tablet pairs sync in parallel on every hop.

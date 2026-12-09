@@ -1,10 +1,22 @@
 # HawkNet v1 wire protocol specification
 
-This document defines the HawkNet wire protocol version 1 (`v1.0.0-alpha.2`, pre-release). Any BLE implementation on Android, iOS, Flutter, desktop, or Raspberry Pi that follows this specification can join the shared FRC venue Mesh, relay opaque encrypted Records for other teams, and decrypt Records for Channels whose 256-bit key it holds.
+This document is the normative specification for HawkNet wire protocol version `1` (first shipped with bucketed Manifests and raw-DEFLATE plaintext in library `v1.0.0-alpha.2`; not wire-compatible with `v1.0.0-alpha.1` Peers). Any BLE implementation on Android, iOS, Flutter, desktop, or Raspberry Pi that implements the normative sections below can join the shared FRC venue Mesh, relay opaque encrypted Envelopes for other teams, and decrypt Records for Subscribed Channels.
 
-All multi-byte integers are big-endian (network byte order). Canonical terms (`Mesh`, `Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Sync Session`) follow [GLOSSARY.md](GLOSSARY.md).
+### Conventions and conformance language
 
-Byte-exact test vectors for this specification live in [conformance/](conformance/README.md). An implementation should pass all of them before it joins a real venue Mesh.
+- The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** are interpreted as in RFC 2119 / RFC 8174. Sections 1–8 are **Normative** unless explicitly marked **Informative**; Appendix A is **Informative** (reference Android scheduler behavior).
+- All multi-byte integers are **big-endian** (network byte order).
+- Role equivalents used in this document: **Initiator** = GATT **Client** = BLE **Central**; **Server** = GATT **Server** = BLE **Peripheral**.
+- Canonical domain terms follow [GLOSSARY.md](GLOSSARY.md).
+- Byte-exact test vectors for covered primitives live in [conformance/](conformance/README.md). Implementations MUST pass all vectors before joining a venue Mesh.
+
+### Common helper: `sortedUuidHash(uuids, n)`
+
+Three wire digests use the same function (Record UUIDs SHOULD be ASCII, e.g., canonical lowercase RFC 4122 strings, so UTF-8 byte order and UTF-16 code-unit order are identical):
+1. Deduplicate `uuids` into the set of distinct UTF-8 Record UUID strings.
+2. Sort them in ascending byte-wise UTF-8 order.
+3. Join with ASCII line feed `0x0A` (`\n`) and encode as UTF-8. An empty set hashes the 0-byte sequence (`SHA-256("") = e3b0c44298fc1c14...`).
+4. Compute `SHA-256` and return the first `n` bytes.
 
 ## 1. BLE GATT profile and UUIDs
 
@@ -26,64 +38,58 @@ Every active Peer acts as both a BLE Peripheral (advertising and serving GATT) a
 
 | Byte offset | Length | Field | Encoding |
 | --- | --- | --- | --- |
-| `0` | 1 B | `versionAndFlags` | High nibble: `protocolVersion` (`1`). Low nibble: `flags` (`bits 0..1` = 2-bit `RelayWillingness`, `bits 2..3` = reserved `0`). Default `NORMAL` byte is `0x11`. |
+| `0` | 1 B | `versionAndFlags` | High nibble: `protocolVersion` (`1`). Low nibble: `scanFlags` (`bits 0..1` = 2-bit `RelayWillingness`, `bits 2..3` = reserved `0`). Default `NORMAL` byte is `0x11`. |
 | `1..4` | 4 B | `peerId` | Persistent random 4-byte `Peer ID` generated on first launch (8 lowercase hex chars). |
 | `5..11` | 7 B | `stateDigest` | First 7 bytes of the Peer's `State Digest` (14 lowercase hex chars). |
 
 No team numbers, Channel names, or Channel IDs appear in BLE advertisements or Scan Responses.
 
-### Scan Response `flags` and Relay Willingness
+### Scan Response `scanFlags` and Relay Willingness
 
-Bits `0..1` of the 4-bit Scan Response `flags` nibble (`byte[0] & 0x03`) advertise the Peer's 2-bit **Relay Willingness** level so dense venues can steer foreign Relay Buffer traffic through plugged-in or dedicated Backbone Peers with zero extra advertisement bytes. Bits `2..3` remain reserved (`0`).
+Bits `0..1` of `byte[0]` (`byte[0] & 0x03`) advertise the Peer's 2-bit **Relay Willingness** level so dense venues can steer foreign Relay Buffer traffic toward plugged-in or dedicated Peers with zero extra advertisement bytes. Bits `2..3` MUST be `0` when sending and ignored on receipt.
 
-| Bits `0..1` | Level | Typical meaning |
+| Bits `0..1` | Level | Meaning |
 | --- | --- | --- |
-| `0` (`0b00`) | `MINIMAL` | Low battery (`< 20%` unplugged) or `BATTERY_SAVER` power mode. |
+| `0` (`0b00`) | `MINIMAL` | Low battery (`< 20%` unplugged) or `HawkNetPowerMode.BATTERY_SAVER`. |
 | `1` (`0b01`) | `NORMAL` | Standard battery-powered Peer (default). |
-| `2` (`0b10`) | `PREFERRED` | Plugged-in / charging Peer or opt-in background `HawkNetService` relay. |
-| `3` (`0b11`) | `BACKBONE` | Explicitly configured Lead Scout, dedicated relay tablet, or pit bridge. |
+| `2` (`0b10`) | `PREFERRED` | Plugged-in / charging Peer, or opt-in `HawkNetService` relay when battery is `>= 20%`. |
+| `3` (`0b11`) | `BACKBONE` | Explicitly pinned lead scout tablet, dedicated Relay Peer, or AC-powered pit kiosk. |
+
+*Informative (`:hawk-net`):* Under `HawkNetRelayRole.AUTO`, precedence is `HawkNetPowerMode.BATTERY_SAVER` → `MINIMAL`, then charging → `PREFERRED`, then unplugged `< 20%` → `MINIMAL`, then `HawkNetService` running → `PREFERRED`, else `NORMAL`. An explicit `HawkNetRelayRole` replaces only the advertised `RelayWillingness` and role-scaled `RelayBufferConfig` defaults; `powerMode` still controls advertising and scan duty cycle.
 
 ### State Digest computation
 
-1. Collect all locally stored Record UUIDs across both Subscribed Channels and non-expired Relay Buffer entries.
-2. Sort the UUID strings in ascending lexicographical UTF-8 order.
-3. Join them with ASCII line feed `0x0A` (`\n`) and encode as UTF-8. An empty set hashes the 0-byte sequence.
-4. Compute `SHA-256` and truncate to the first 7 bytes (`DIGEST_BYTES = 7`).
+Compute `sortedUuidHash(uuids, 7)` (`DIGEST_BYTES = 7`) over the set of all **distinct** locally stored Record UUIDs across both Subscribed Channels and non-expired Relay Buffer entries.
 
 ### Peer discovery and deterministic tie-breaking
 
-- Scanners filter on the Primary Service UUID and parse Service Data for that UUID.
-- Discard advertisements shorter than 12 bytes, where `(byte[0] >>> 4) != 1`, or where `peerId` equals the local `Peer ID`.
-- When two Peers advertise different `State Digest` values, the GATT initiator is chosen by deterministic **Pairwise-Hash tie-breaking** over the two 4-byte `Peer ID` values:
-  1. If `localPeerId == remotePeerId`, do not initiate (`false`).
-  2. Order the two 4-byte `Peer ID` values in ascending unsigned lexicographical (lowercase hex) order as `minId` and `maxId`.
-  3. Compute `h = SHA-256(minId || maxId)` over the 8 concatenated bytes.
-  4. If `(h[0] & 0x01) == 1`, the higher `Peer ID` initiates; if `0`, the lower `Peer ID` initiates.
-  - Because `minId || maxId` is identical on both Peers, exactly one Peer initiates on every edge while distributing initiation ~50/50 across the Mesh for $O(\log N)$ parallel fan-out.
+- Scanners MUST filter on the Primary Service UUID and parse Service Data for that UUID.
+- Scanners MUST discard advertisements shorter than 12 bytes, where `(byte[0] >>> 4) != 1`, or where `peerId` equals the local `Peer ID`. Trailing bytes beyond byte 11 MAY be ignored for forward compatibility.
+- When two Peers advertise different `State Digest` values, the GATT initiator MUST be chosen by deterministic **Pairwise-Hash tie-breaking** over the two 4-byte `Peer ID` values:
+  1. Order the two 4-byte `Peer ID` values as unsigned big-endian 32-bit integers (equivalently, byte-wise) into `minId` and `maxId`.
+  2. Compute `h = SHA-256(minId || maxId)` over the 8 concatenated bytes.
+  3. If `(h[0] & 0x01) == 1`, `maxId` initiates; if `0`, `minId` initiates.
+  - Because `minId || maxId` is identical on both Peers, exactly one Peer initiates on every edge while distributing initiation ~50/50 across the Mesh for parallel fan-out.
   - Test vectors:
-    - `(00000001, 00000002)`: `SHA-256(0000000100000002)[0] = 0x0f` (bit 0 = `1`) -> `00000002` initiates.
-    - `(0fffffff, f0000001)`: `SHA-256(0ffffffff0000001)[0] = 0xa4` (bit 0 = `0`) -> `0fffffff` initiates.
-- When multiple eligible Peers need sync, the initiator ranks candidates locally (100% v1-wire-compatible) by healthy same-Channel priority first (Peers known from prior Manifests to share a Subscribed Channel with zero consecutive failures), then by effective link score combining RSSI, ETX reliability penalty (`successRateEwma`), observed transfer throughput (`throughputEwmaKBps`), and (for foreign Peers) a `RelayWillingness` bonus (`BACKBONE` > `PREFERRED` > `NORMAL` > `MINIMAL`), breaking ties by oldest `lastSyncAttemptMs`.
-- **Soft Backbone suppression (zero single point of failure):** Known same-Channel Peers always sync directly without deferral. When a `MINIMAL` or `NORMAL` Peer sees at least one healthy (`consecutiveFailures == 0`) `BACKBONE` or `PREFERRED` Peer nearby, it defers initiating foreign-only Sync Sessions with other `NORMAL`/`MINIMAL` Peers for an `8 s` grace window after first seeing a mismatched digest. If the digest still differs after `8 s` or no healthy `BACKBONE`/`PREFERRED` Peer is present, it falls back automatically to direct foreign syncing.
-- Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `25 s` stale Peer expiry (`30 s` while in `IDLE` radio mode), `256`-Peer tracker cap (evicting oldest non-syncing Peer), `4 s` base per-Peer retry cooldown with exponential failure backoff (`4 s -> 8 s -> 16 s -> 30 s` cap; `consecutiveFailures` resets to `0` only after a Sync Session succeeds, while a changed remote `State Digest` permits at most one rate-limited retry probe per `10 s`), `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout (enforced on both client and server), `20 s` server per-frame idle read timeout, and a `4,096` unique-UUID cap per incoming `WANT`.
-- Adaptive Trickle timing (local, 100% v1-wire-compatible): under the default `ADAPTIVE` power mode, Peers start in `ACTIVE` (`~100 ms` advertising, low-latency scanning), step down to `QUIET` (`~250 ms` advertising, low-latency scanning) after `15 s` idle, and `IDLE` (`~1000 ms` advertising, balanced scanning) after `60 s` idle, snapping back to `ACTIVE` on local publish, Channel join/leave, incoming new Record, or newly seen mismatched Peer. Scan-mode restarts enforce a minimum `15 s` cooldown to stay below Android's 5-scans-per-30s limit.
+    - `(hex"00000001", hex"00000002")`: `SHA-256(hex"0000000100000002")[0] = 0x0f` (bit 0 = `1`) -> `00000002` initiates.
+    - `(hex"0fffffff", hex"f0000001")`: `SHA-256(hex"0ffffffff0000001")[0] = 0xa4` (bit 0 = `0`) -> `0fffffff` initiates.
 
 ## 3. Framing and MTU chunking
 
-All protocol messages sent over `RX` (via `WRITE_TYPE_NO_RESPONSE`) and `TX` (via `NOTIFY`) are split into frames that begin with an 8-byte big-endian header:
+All protocol messages sent over `RX` (Initiators SHOULD use `WRITE_TYPE_NO_RESPONSE`; Servers MUST accept both `WRITE` and `WRITE_NO_RESPONSE`) and `TX` (`NOTIFY`) are split into frames beginning with an 8-byte big-endian header:
 
 | Byte offset | Length | Field | Notes |
 | --- | --- | --- | --- |
-| `0` | 1 B | `protocolVersion` | Must be `0x01`. Frames with other versions are ignored. |
+| `0` | 1 B | `protocolVersion` | MUST be `0x01`. Frames with other versions are ignored. |
 | `1` | 1 B | `frameType` | `0x01` = `MANIFEST`, `0x02` = `WANT`, `0x03` = `RECORD`, `0x04` = `SYNC_DONE`, `0x05` = `BUCKET_REQ`, `0x06` = `BUCKET_UUIDS`. |
-| `2..3` | 2 B | `transferId` | Unsigned 16-bit counter incremented per message per direction. |
+| `2..3` | 2 B | `transferId` | Unsigned 16-bit counter starting at `1` (or any uint16) and incremented per message per direction (wraps mod `65,536`). |
 | `4..5` | 2 B | `chunkIndex` | Unsigned 16-bit 0-based chunk index (`0 .. totalChunks - 1`). |
-| `6..7` | 2 B | `totalChunks` | Unsigned 16-bit total chunk count (`>= 1`). |
+| `6..7` | 2 B | `totalChunks` | Unsigned 16-bit total chunk count (`1 .. 11,350`; `MAX_CHUNKS_PER_TRANSFER = 11,350`). |
 | `8..` | 0..N B | `chunkPayload` | Slice of the message body. |
 
 ### MTU chunk sizing
 
-Clients request `MTU 517` (`REQUESTED_MTU = 517`) and `CONNECTION_PRIORITY_HIGH` after connecting, falling back to `DEFAULT_MTU = 23` if negotiation fails. Per-frame payload capacity is clamped to Bluetooth's 512-byte maximum GATT attribute value:
+Clients SHOULD request `MTU 517` (`REQUESTED_MTU = 517`) and `CONNECTION_PRIORITY_HIGH` after connecting, falling back to `DEFAULT_MTU = 23` if negotiation fails. Per-frame payload capacity is clamped to Bluetooth's 512-byte maximum GATT attribute value:
 
 ```text
 attPayload = clamp(mtu - 3, 20, 512)
@@ -97,20 +103,31 @@ Examples:
 
 ### Compression and CRC32 integrity
 
+Let `MAX_ENVELOPE_PAYLOAD_BYTES = 33,792` (`32 KB + 1,024 B`).
+
 - For `MANIFEST` (`0x01`), `WANT` (`0x02`), `BUCKET_REQ` (`0x05`), and `BUCKET_UUIDS` (`0x06`), the reassembled message body is:
   `4B CRC32 (big-endian, IEEE 802.3 over uncompressed raw bytes) || gzip(raw)`
-- Receivers MUST enforce a decompression cap (`135,168` bytes, equal to `MAX_ENVELOPE_PAYLOAD_BYTES * 4`) and verify that `CRC32(gunzip(compressed)) == expectedCrc` before decoding the message.
-- For `RECORD` (`0x03`), the reassembled message body is **not** gzipped, because AES-256-GCM ciphertext is incompressible and gzip would only add ~20 bytes of header per Record. Record plaintext is compressed *before* encryption instead (Section 4):
-  `4B CRC32 (big-endian, IEEE 802.3 over raw bytes) || raw Envelope`
+- Receivers MUST enforce a decompression cap of `135,168` bytes (`MAX_ENVELOPE_PAYLOAD_BYTES * 4`) and verify `CRC32(gunzip(compressed)) == expectedCrc` before decoding.
+- For `RECORD` (`0x03`), the reassembled message body is **not** gzipped on the wire, because AES-256-GCM ciphertext is incompressible. Record plaintext is compressed with raw DEFLATE *before* encryption (Section 4):
+  `4B CRC32 (big-endian, IEEE 802.3 over raw Envelope) || raw Envelope`
 - Receivers MUST verify `CRC32(raw) == expectedCrc` before decoding a `RECORD`.
-- For `SYNC_DONE` (`0x04`), the message body is empty (`0` bytes), encoded as a single 8-byte frame with `chunkIndex = 0` and `totalChunks = 1`.
+- For `SYNC_DONE` (`0x04`), the message body is empty (`0` bytes), encoded as one 8-byte frame with `chunkIndex = 0` and `totalChunks = 1`.
 
-### Reassembly limits
+### Reassembly limits and error handling
 
-Receivers bound per-connection reassembly state so a stalled or hostile Peer cannot exhaust memory:
+Receivers MUST bound per-connection reassembly state so a stalled or hostile Peer cannot exhaust memory:
 - At most `8` concurrently reassembling transfers (`MAX_IN_FLIGHT_TRANSFERS`), keyed by `(frameType, transferId)`. Starting a ninth evicts the oldest incomplete transfer.
-- At most `136,192` bytes (`MAX_REASSEMBLED_BODY_BYTES = MAX_ENVELOPE_PAYLOAD_BYTES * 4 + 1024`) of chunk payload per transfer. A transfer that exceeds this is discarded.
-- A frame whose `totalChunks` disagrees with an in-flight transfer of the same key discards that transfer.
+- At most `136,192` bytes (`MAX_REASSEMBLED_BODY_BYTES = MAX_ENVELOPE_PAYLOAD_BYTES * 4 + 1,024`) of chunk payload per transfer.
+
+| Condition | Required receiver action |
+| --- | --- |
+| Frame shorter than 8 bytes, `protocolVersion != 0x01`, `totalChunks == 0` or `> 11,350`, or `chunkIndex >= totalChunks` | Discard frame. |
+| Unknown `frameType` | Discard frame. |
+| `totalChunks` disagrees with an in-flight `(frameType, transferId)` or body exceeds `136,192` bytes | Discard that in-flight transfer. |
+| CRC32 mismatch, gunzip error, or gunzip output exceeds `135,168` bytes | Discard the message (the reference `:hawk-net` receiver logs and continues; a lost `MANIFEST`/`WANT` ends via session timeout, and a dropped `RECORD` still allows the session to finish). |
+| Unexpected frame type for current session state (duplicate `MANIFEST`, second `BUCKET_REQ`, `BUCKET_UUIDS` without a prior `BUCKET_REQ`, duplicate `WANT`, a `RECORD` received before this Peer has sent its own `WANT`, or duplicate `SYNC_DONE`) | Abort Sync Session. |
+| Unrequested `RECORD` (UUID not in this Peer's sent `WANT`) or invalid `RECORD` Envelope (GCM tag failure, inflate failure, hop limit, or Relay Buffer rejection) | Discard that Record and continue the Sync Session. |
+| Session timeout or unexpected GATT disconnect | Abort Sync Session; Records already validated and stored remain persisted. |
 
 ## 4. Cryptography and opaque Channel IDs
 
@@ -119,11 +136,13 @@ Receivers bound per-connection reassembly state so a stalled or hostile Peer can
 Every `Channel` is identified by a 32-byte (256-bit) symmetric key (`CHANNEL_KEY_BYTES = 32`).
 
 - **Random Channel (recommended):** Generate 32 bytes from a cryptographically secure RNG and share via a QR `Channel Invite`.
-- **Passphrase Channel:** Derive 32 bytes from a non-blank UTF-8 passphrase (minimum `12` characters, at least `4` distinct characters) using `PBKDF2WithHmacSHA256`:
-  - Salt: ASCII `"hawknet-v1-channel-key-derivation"` (33 bytes)
-  - Iterations: `600,000`
-  - Output length: `256` bits (`32` bytes)
-  - Because `channelId` is broadcast in cleartext, passive BLE observers can mount offline dictionary attacks against weak passphrases. Prefer random 256-bit keys; a future protocol revision (v2) will migrate passphrase derivation to Argon2id with a per-event/team salt.
+- **Passphrase Channel:** Derive 32 bytes using `PBKDF2WithHmacSHA256`:
+  - Validation: after trimming leading/trailing Unicode whitespace (`Character.isWhitespace`), the passphrase MUST be at least `12` UTF-16 code units (characters for ASCII/BMP) and contain at least `4` distinct non-whitespace characters.
+  - Input to PBKDF2: the exact **untrimmed** passphrase encoded as UTF-8.
+  - Salt: ASCII `"hawknet-v1-channel-key-derivation"` (33 bytes).
+  - Iterations: `600,000`.
+  - Output length: `256` bits (`32` bytes).
+  - Because `channelId` is sent in cleartext inside Sync Session Manifests and Envelopes, passive BLE observers can mount offline dictionary attacks against weak passphrases. Prefer random 256-bit keys; a future protocol revision (v2) will migrate passphrase derivation to Argon2id with a per-event/team salt.
 
 ### Opaque `channelId` derivation
 
@@ -143,19 +162,17 @@ Before encryption, the Record's private fields are packed into a big-endian bina
 | --- | --- | --- |
 | `recordTypeLen` | 1 B | Unsigned `1..64` |
 | `recordType` | `recordTypeLen` B | Non-blank UTF-8 string (e.g., `match_report`, `schedule`, `assignment`, `heartbeat`, `super_scout_note`, `pit_report`) |
-| `originPeerIdLen` | 1 B | Unsigned `1..32` |
-| `originPeerId` | `originPeerIdLen` B | UTF-8 `Peer ID` hex string of the authoring Peer |
-| `jsonPayload` | remaining bytes | UTF-8 JSON string, maximum `32,768` bytes (`32 KB`) |
+| `originPeerIdLen` | 1 B | Unsigned `1..32` (always 8 lowercase hex chars in v1; wider bound reserved for future ID formats) |
+| `originPeerId` | `originPeerIdLen` B | UTF-8 lowercase hex `Peer ID` of the authoring Peer |
+| `jsonPayload` | remaining bytes | UTF-8 string, maximum `32,768` bytes (`32 KB`) |
 
-### Plaintext compression (Envelope `flags` bit 0)
+### Plaintext compression (Envelope `envelopeFlags` bit 0)
 
-Before encryption, the sender compresses the packed plaintext with raw DEFLATE (RFC 1951, no zlib or gzip header). It keeps the compressed form only if it is strictly smaller than the packed plaintext.
-- If compressed: set Envelope `flags` bit 0 (`ENVELOPE_FLAG_DEFLATE = 0x01`) and encrypt the DEFLATE stream.
+Before encryption, the sender compresses the packed plaintext with raw DEFLATE (RFC 1951, no zlib or gzip header). It keeps the compressed form only if it is strictly smaller than the packed plaintext:
+- If compressed: set Envelope `envelopeFlags` bit 0 (`ENVELOPE_FLAG_DEFLATE = 0x01`) and encrypt the DEFLATE stream.
 - Otherwise: clear bit 0 and encrypt the packed plaintext as-is.
 
-Because `flags` is bound in the AAD, a relay cannot toggle the compression bit without failing GCM verification. After decrypting, a receiver whose Envelope has bit 0 set MUST inflate the plaintext with an output cap of `32,866` bytes (`1 + 64 + 1 + 32 + 32,768`). It MUST reject the Record if the stream is truncated, has trailing bytes, or exceeds the cap. Senders MUST NOT set bit 0 on an uncompressed plaintext.
-
-Typical ~2 KB JSON scouting reports compress about 2.5-3x, so this reduces BLE airtime for every Record. Gzipping ciphertext does not help, because ciphertext is incompressible.
+Because `envelopeFlags` is bound in the AAD, a relay cannot toggle the compression bit without failing GCM verification. After decrypting, a receiver whose Envelope has bit 0 set MUST inflate the plaintext with an output cap of `32,866` bytes (`1 + 64 + 1 + 32 + 32,768`) and MUST reject the Record if the stream is truncated, has trailing bytes, or exceeds the cap. Senders MUST NOT set bit 0 on an uncompressed plaintext.
 
 ### AES-256-GCM encryption and AAD binding
 
@@ -163,11 +180,11 @@ Records are encrypted with `AES-256-GCM` (`AES/GCM/NoPadding`):
 - **Key:** 32-byte Channel key.
 - **IV (nonce):** Fresh random 12-byte (`GCM_IV_BYTES = 12`) value per Record.
 - **Authentication tag:** 128 bits (`GCM_TAG_BYTES = 16`).
-- **AAD:** The exact immutable cleartext `Envelope` prefix (`aadBytes` defined in Section 5).
-- **Plaintext:** the packed plaintext above, raw-DEFLATE compressed when `flags` bit 0 is set.
-- **Sealed payload (`payloadBytes`):** `12B IV || ciphertext || 16B GCM tag`. Minimum length is `28` bytes; maximum is `33,792` bytes (`32 KB + 1024 B`).
+- **AAD (Additional Authenticated Data):** The exact immutable cleartext `Envelope` prefix (`aadBytes` defined in Section 5).
+- **Plaintext:** The packed plaintext above, raw-DEFLATE compressed when `envelopeFlags` bit 0 is set.
+- **Sealed payload (`payloadBytes`):** `12B IV || ciphertext || 16B GCM tag`. Minimum length is `28` bytes; maximum is `MAX_ENVELOPE_PAYLOAD_BYTES = 33,792` bytes (`32 KB + 1,024 B`).
 
-Because `protocolVersion`, `flags`, `channelId`, `uuid`, `createdAtMs`, `ttlSec`, and `maxHops` are bound as AAD, any modification to those metadata fields or transplantation of a ciphertext into another Channel fails GCM tag verification on member Peers. `hopCount` is intentionally excluded from AAD so relay Peers can increment it on each hop without holding the Channel key.
+Because `protocolVersion`, `envelopeFlags`, `channelId`, `uuid`, `createdAtMs`, `ttlSec`, and `maxHops` are bound as AAD, modifying those fields or transplanting ciphertext into another Channel fails GCM verification on member Peers. `hopCount` is excluded from AAD so relay Peers can increment it without holding the Channel key.
 
 ## 5. Binary Envelope format (`RECORD`, `0x03`)
 
@@ -176,12 +193,12 @@ The raw (uncompressed) body of a `RECORD` message is a single big-endian binary 
 | Section | Field | Length | Type / Constraints |
 | --- | --- | --- | --- |
 | **AAD** | `protocolVersion` | 1 B | uint8, must be `1` |
-| **AAD** | `flags` | 1 B | uint8. Bit 0 (`0x01`) = plaintext is raw-DEFLATE compressed (Section 4). Bits 1..7 reserved `0`. |
+| **AAD** | `envelopeFlags` | 1 B | uint8. Bit 0 (`0x01`) = plaintext is raw-DEFLATE compressed (Section 4). Bits 1..7 reserved `0` (senders MUST set `0`; receivers ignore reserved bits). |
 | **AAD** | `channelId` | 8 B | Opaque derived Channel ID |
 | **AAD** | `uuidLen` | 1 B | uint8, `1..64` |
-| **AAD** | `uuid` | `uuidLen` B | UTF-8 Record UUID |
+| **AAD** | `uuid` | `uuidLen` B | UTF-8 Record UUID (typically canonical lowercase RFC 4122) |
 | **AAD** | `createdAtMs` | 8 B | int64 BE, Unix epoch milliseconds |
-| **AAD** | `ttlSec` | 4 B | int32 BE, non-negative, default `7200` (2 hours) |
+| **AAD** | `ttlSec` | 4 B | int32 BE, non-negative, default `7200` (2 hours). Governs foreign Relay Buffer retention only; Subscribed Channel Records never expire. |
 | **AAD** | `maxHops` | 1 B | uint8, default `8` |
 | *Tail* | `hopCount` | 1 B | uint8, `0` at origin; incremented by `+1` (capped at `255`) by each receiver before storage |
 | *Tail* | `payloadLen` | 4 B | int32 BE, `0..33792`, must match remaining bytes |
@@ -191,13 +208,14 @@ The raw (uncompressed) body of a `RECORD` message is a single big-endian binary 
 
 When a Peer receives an `Envelope`:
 1. Reject if `protocolVersion != 1` or `payloadBytes.size < 28`.
-2. Compute `effectiveMaxHops = min(envelope.maxHops, localConfig.maxHops)`. Reject if `envelope.hopCount >= effectiveMaxHops`.
-3. Set stored `hopCount = min(envelope.hopCount + 1, 255)`.
-4. If the Peer is subscribed to `channelId`: decrypt and verify the AES-256-GCM tag with `aadBytes`, then inflate the plaintext if `flags` bit 0 is set. Reject tampered or transplanted Envelopes and plaintext that does not inflate. Store durably (`isRelayBuffer = false`).
-5. If the Peer is not subscribed to `channelId`: store in the bounded `Relay Buffer` (`isRelayBuffer = true`) subject to the guardrails in Section 7.
-6. If a Peer later joins a Channel for which it already holds buffered Envelopes, it verifies each buffered Envelope against the Channel key, deletes any invalid entries, and promotes valid entries to durable Subscribed storage.
+2. If `(channelId, uuid)` is already stored locally, ignore the duplicate.
+3. Compute `effectiveMaxHops = min(envelope.maxHops, localConfig.maxHops)`. Reject if `envelope.hopCount >= effectiveMaxHops` (checked before subscription, so all Peers drop Envelopes at or past `effectiveMaxHops`).
+4. Set stored `hopCount = min(envelope.hopCount + 1, 255)`.
+5. If the Peer is subscribed to `channelId`: decrypt and verify the AES-256-GCM tag with `aadBytes`, then inflate the plaintext if `envelopeFlags` bit 0 is set. Reject tampered or transplanted Envelopes and plaintext that does not inflate. Store durably (`isRelayBuffer = false`); `ttlSec` does not expire Subscribed Records.
+6. If the Peer is not subscribed to `channelId`: store in the bounded `Relay Buffer` (`isRelayBuffer = true`) subject to the guardrails in Section 7.
+7. If a Peer later joins a Channel for which it already holds buffered Envelopes, it verifies each buffered Envelope against the Channel key, deletes any invalid entries, and promotes valid entries to durable Subscribed storage.
 
-## 6. Bucketed Merkle Manifests and Sync Session flow
+## 6. Bucketed Manifests and Sync Session flow
 
 ### Binary `MANIFEST` format (`0x01`)
 
@@ -208,54 +226,54 @@ The raw (uncompressed) body of a `MANIFEST` message is big-endian:
 repeat channelCount times:
     8B channelId
     1B flags                (bit 0 = 0x01 if Peer is subscribed, 0x00 if relaying;
-                             bit 1 = 0x02 if bucketed mode, 0x00 if inline mode)
-    1B minHopsToSubscriber  (uint8: 0 if subscribed, 1..7 shortest known hops to a subscriber, 255 if unknown)
+                             bit 1 = 0x02 if bucketed mode, 0x00 if inline mode;
+                             bits 2..7 reserved 0, ignored on receipt)
+    1B minHopsToSubscriber  (uint8: 0 if subscribed, 1..7 shortest known hops to a subscriber, 255 if unknown; values 8..254 are ignored for transitive updates)
     1B encounterScore       (uint8: 0..255 PRoPHET delivery predictability; 255 if subscribed)
-    8B channelDigest        (first 8 bytes of SHA-256 over Channel's sorted UTF-8 UUIDs joined by '\n')
-    if (isBucketed == 0):           // Inline mode (uuidCount <= 32)
+    8B channelDigest        (sortedUuidHash(channelUuids, 8))
+    if ((flags & 0x02) == 0):       // Inline mode (uuidCount <= 32)
         4B uuidCount        (int32)
         repeat uuidCount times:
             1B uuidLen      (uint8, 1..64)
             uuidLen B uuid  (UTF-8)
-    if (isBucketed == 1):           // Bucketed mode (uuidCount > 32)
+    if ((flags & 0x02) != 0):       // Bucketed mode (uuidCount > 32)
         64B bucketHashes            // 16 x 4B big-endian bucket hashes (buckets 0..15)
 ```
 
+Let **newest-first order** mean `(createdAtMs DESC, receivedAtMs DESC, uuid ASC)` (with foreign `createdAtMs` clamped to `nowMs + 300_000` per Section 7).
+
 Manifest construction and bucketing rules:
-- List Subscribed Channels first (sorted ascending by `channelIdHex`, with `minHopsToSubscriber = 0` and `encounterScore = 255`), followed by foreign Channels (sorted ascending by `channelIdHex`).
-- Include a foreign Channel in `MANIFEST` if this Peer holds at least one forwardable Relay Buffer Record for it OR if this Peer holds an encounter-table entry with `encounterScore >= 16` (encounter-only entries use inline mode with `uuidCount = 0`).
-- Omit foreign Records that are expired or have `hopCount >= effectiveMaxHops`.
-- **`channelDigest` (8 bytes):** Sort the Channel's forwardable Record UUIDs in ascending lexicographical UTF-8 order, join with ASCII `\n` (`0x0A`), compute `SHA-256`, and truncate to the first 8 bytes (empty Channel = `e3b0c44298fc1c14`). Channels whose `channelDigest` matches the local Peer's `channelDigest` are skipped with zero UUID or bucket traffic.
-- **Inline vs. bucketed mode:** Channels with `<= 32` Records (`MANIFEST_INLINE_THRESHOLD = 32`) send their UUIDs inline (`isBucketed = 0`), ordered newest-first (`createdAtMs DESC`, then `receivedAtMs DESC`, then `uuid ASC`). Channels with `> 32` Records send 16 fixed 4-byte bucket hashes (`isBucketed = 1`, `64` bytes total).
-- **Bucket partitioning (clock-independent):** Each Record UUID is assigned to bucket `b = (SHA-256(uuidUtf8)[0] & 0xFF) >>> 4` (`0..15`).
-- **Bucket hash (4 bytes):** For each bucket `b in 0..15`, sort the UTF-8 UUIDs assigned to bucket `b` in ascending lexicographical order, join with `\n` (`0x0A`), compute `SHA-256`, and take the first 4 bytes as a big-endian `uint32` (empty bucket = first 4 bytes of `SHA-256("")` = `0xe3b0c442`).
+- List Subscribed Channels first (sorted ascending by `channelIdHex`, with `minHopsToSubscriber = 0` and `encounterScore = 255`), followed by Foreign Channels (sorted ascending by `channelIdHex`).
+- Include a Foreign Channel in `MANIFEST` if this Peer holds at least one forwardable Relay Buffer Record for it OR holds an encounter-table entry with `encounterScore >= 16` (encounter-only entries use inline mode with `uuidCount = 0`).
+- **Included Records:** Subscribed Channels include all stored Records; Foreign Channels omit Records that are expired or have `hopCount >= effectiveMaxHops` (Section 7).
+- **`channelDigest` (8 bytes):** `sortedUuidHash(includedUuids, 8)` (empty Channel = `e3b0c44298fc1c14`).
+- **Inline vs. bucketed mode:** Channels with `<= 32` included Records (`MANIFEST_INLINE_THRESHOLD = 32`) send their UUIDs inline (`(flags & 0x02) == 0`), ordered newest-first. Channels with `> 32` included Records send 16 fixed 4-byte bucket hashes (`(flags & 0x02) != 0`, `64` bytes total).
+- **Bucket partitioning (clock-independent):** Each Record UUID maps to bucket `b = (SHA-256(uuidUtf8)[0] & 0xFF) >>> 4` (`0..15`).
+- **Bucket hash (4 bytes):** For each bucket `b in 0..15`, compute `sortedUuidHash(bucketUuids, 4)` as a big-endian `uint32` (empty bucket = `0xe3b0c442`).
 
 ### Channel-aware gradient routing (PRoPHET Spray-and-Focus)
 
-Channel gradients operate strictly on opaque 8-byte `channelId` hashes inside Sync Session `MANIFEST` frames and never appear in BLE advertisements or Scan Responses.
+*Conformance note:* Gradient routing is **SHOULD** for multi-hop efficiency at large venues, but a minimal Peer that sends `minHopsToSubscriber = 255` and `encounterScore = 0` for Foreign Channels still interoperates for Subscribed Channels and Spray hops (`hopCount <= 2`).
 
-- **Bounded encounter table:** Each Peer maintains an in-memory table of up to `128` foreign `channelId`s mapping to `(minHopsToSubscriber, encounterScore, updatedAtMs)`. Locally subscribed Channels are excluded from the foreign encounter table.
-- **Exponential time decay (15-minute half-life):** Before reading or exchanging scores, decay each entry by:
-  ```text
-  score_decayed = score * 0.5 ^ (elapsedMs / 900_000)
-  ```
-  Prune entries whose decayed score drops below `5`. When inserting beyond `128` entries, evict the lowest-score entry (tie-breaking by oldest `updatedAtMs`, then `channelIdHex`).
-- **Direct and transitive updates on remote `MANIFEST`:** Let `P_old = score_decayed / 255` and `P_remote = remote.encounterScore / 255`:
-  - **Direct subscriber encounter** (`remote.isSubscribed == true`): set `minHopsToSubscriber = 1` and `P_new = P_old + (1 - P_old) * 0.75` (scaled to `0..255`).
-  - **Transitive gradient update** (`remote.isSubscribed == false`, `remote.minHopsToSubscriber in 1..6`, `remote.encounterScore > 0`): set `minHopsToSubscriber = min(localMinHops, remote.minHopsToSubscriber + 1)` and `P_new = P_old + (1 - P_old) * P_remote * 0.5` (scaled to `0..255`).
-- **Manifest inclusion threshold:** Include encounter-only foreign Channels (0 local Records) in `MANIFEST` only when `encounterScore >= 16`.
-- **Hybrid Spray-and-Focus forwarding:**
-  - **Spray (`hopCount <= 2`):** Foreign Records with `hopCount` in `0..2` may be forwarded and accepted into spare Relay Buffer capacity even when `encounterScore == 0`, preserving cold-start 1–2 hop bridges.
-  - **Focus (`hopCount >= 3`):** Foreign Records with `hopCount` in `3..maxHops - 1` are only forwarded to (and accepted by) a non-member Peer that has a positive gradient (`encounterScore > 0` / `minHopsToSubscriber < 255`) toward a subscriber of that Channel.
+Channel gradients operate strictly on opaque 8-byte `channelId` hashes inside Sync Session `MANIFEST` frames (never in BLE advertisements or Scan Responses):
+
+- **Bounded encounter table:** Up to `128` foreign `channelId`s mapping to `(minHopsToSubscriber, encounterScore, updatedAtMs)`. Subscribed Channels are excluded.
+- **Exponential time decay (15-minute half-life):** Before reading or exchanging scores, decay each entry by `score_decayed = score * 0.5 ^ (elapsedMs / 900_000)` and prune entries whose decayed score drops below `5`. When inserting beyond `128` entries, evict the lowest-score entry (tie-breaking by oldest `updatedAtMs`, then `channelIdHex`). Wire values are serialized as `decayed.roundToInt().coerceIn(0, 255)`.
+- **Updates on remote `MANIFEST`:** Let `P_old = score_decayed / 255` (`0.0` if no local entry exists), `localMinHops = 255` if no local entry exists, and `P_remote = remote.encounterScore / 255`:
+  - **Direct subscriber encounter** (`remote.isSubscribed == true`): set `minHopsToSubscriber = 1` and `P_new = P_old + (1 - P_old) * 0.75` (`newScore = (P_new * 255).coerceIn(0, 255)`).
+  - **Transitive gradient update** (`remote.isSubscribed == false`, `remote.minHopsToSubscriber in 1..6`, `remote.encounterScore > 0`): set `minHopsToSubscriber = min(localMinHops, remote.minHopsToSubscriber + 1)` and `P_new = P_old + (1 - P_old) * P_remote * 0.5`. Store only if `newScore >= 5`.
+- **Hybrid Spray-and-Focus forwarding (for Foreign Channels):**
+  - **Spray (`hopCount <= 2`):** Foreign Records with `hopCount` in `0..2` MAY be forwarded and accepted into spare Relay Buffer capacity even when `encounterScore == 0`.
+  - **Focus (`hopCount >= 3`):** For `hopCount` in `3..effectiveMaxHops - 1`, senders forward to a remote Peer only if that Peer's `MANIFEST` entry for the Channel shows `remote.isSubscribed == true || remote.encounterScore > 0 || remote.minHopsToSubscriber < 255`; non-member receivers accept a Focus Record only if their local encounter table has `encounterScore > 0 && minHopsToSubscriber < 255`.
 
 ### Binary `BUCKET_REQ` (`0x05`) and `BUCKET_UUIDS` (`0x06`) formats
 
-When a Peer receives a remote `MANIFEST`, it checks every remote bucketed Channel (`isBucketed == 1`):
-- If the local Peer's `channelDigest` matches `remote.channelDigest`, skip the Channel completely.
+When a Peer receives a remote `MANIFEST`, it checks every remote bucketed Channel (`(flags & 0x02) != 0`):
+- If the local Peer's `channelDigest` matches `remote.channelDigest`, skip the Channel completely (zero Round 2 or `WANT` traffic for that Channel; inline Channels always carry their UUIDs in `MANIFEST`).
 - If the local Peer has `0` Records for that Channel, request bitmask `0xFFFF` (all 16 buckets).
-- Otherwise, compare the local Peer's 16 bucket hashes (computed from local UUIDs if the local Channel is inline) against `remote.bucketHashes`, setting bit `(1 << b)` for each differing bucket `b in 0..15`.
+- Otherwise, compare the local Peer's 16 bucket hashes (computed from local UUIDs if the local Channel is inline) against `remote.bucketHashes`, setting bit `(1 << b)` for each differing bucket `b in 0..15`. If `channelDigest` differs yet all 16 4-byte bucket hashes match (hash collision), request `0xFFFF`.
 
-If no remote bucketed Channel needs a bucket request, Round 2 is skipped completely and the Peer proceeds directly to `WANT`. Otherwise, the Peer sends `BUCKET_REQ` (`0x05`):
+If no remote bucketed Channel needs a bucket request, this Peer skips Round 2 and proceeds directly to `WANT`. Otherwise it sends `BUCKET_REQ` (`0x05`):
 
 ```text
 2B channelCount (uint16)
@@ -264,7 +282,7 @@ repeat channelCount times:
     2B bucketBitmask (uint16, bit b = bucket b; 0xFFFF = all 16 buckets)
 ```
 
-The remote Peer replies with `BUCKET_UUIDS` (`0x06`), listing all forwardable UUIDs in the requested buckets for each requested Channel, ordered newest-first (`createdAtMs DESC`, then `receivedAtMs DESC`, then `uuid ASC`):
+The remote Peer replies with `BUCKET_UUIDS` (`0x06`), listing all included UUIDs in the requested buckets for each requested Channel, ordered newest-first:
 
 ```text
 2B channelCount (uint16)
@@ -276,32 +294,33 @@ repeat channelCount times:
         uuidLen B uuid (UTF-8)
 ```
 
-Once `BUCKET_UUIDS` arrives, the requester merges the returned UUIDs into the remote Manifest and runs the standard 3-tier `WANT` computation below.
+Once `BUCKET_UUIDS` arrives, the requester merges the returned UUIDs into the remote Manifest and computes `WANT`.
 
 ### `WANT` format (`0x02`)
 
 The raw (uncompressed) body of a `WANT` message is the list of requested Record UUIDs joined by ASCII `\n` (`0x0A`) in UTF-8, or 0 bytes if no Records are needed.
 
-Receivers build their `WANT` list in three priority tiers, deduplicating UUIDs already stored locally:
-1. **Mutually subscribed Channels** (`remote.isSubscribed == true` and locally subscribed): uncapped, newest-first.
-2. **Locally subscribed Channels relayed by the remote Peer** (`remote.isSubscribed == false` and locally subscribed): uncapped, newest-first.
-3. **Foreign Channels** (not locally subscribed): ranked by descending local `encounterScore` (round-robin newest-first within the same score tier), capped at `maxForeignPullPerSession` (default `64`).
+Receivers build `WANT` in three priority tiers, deduplicating UUIDs already stored locally:
+1. **Mutually Subscribed Channels** (`remote.isSubscribed == true` and locally subscribed): uncapped, newest-first.
+2. **Locally Subscribed Channels relayed by the remote Peer** (`remote.isSubscribed == false` and locally subscribed): uncapped, newest-first.
+3. **Foreign Channels** (not locally subscribed): ranked by descending local `encounterScore` (round-robin newest-first within the same `encounterScore` value), capped at `maxForeignPullPerSession` (default `64`, `MINIMAL`: `16`). Receivers SHOULD NOT request foreign UUIDs they would reject under Focus or Relay Buffer admission; senders MUST skip (not error on) any requested UUID that fails the sender-side Focus check or is no longer forwardable (skipped UUIDs still count toward the receiver's requested `WANT` cap).
 
-### Sync Session handshake
+### Sync Session sequence
 
 ```text
-Initiator (Pairwise-Hash)                        Server (non-initiator)
+Initiator (GATT Client)                           Server (GATT Server)
   |-- GATT connect, HIGH priority, MTU 517 -------->|
   |-- Discover service, enable TX CCCD ------------>|
   |-- MANIFEST (Round 1: inline/bucketed) --------->|
   |<-- MANIFEST (Round 1: inline/bucketed) ---------|
   |                                                 |
-  |  [Round 2: only for differing bucketed Channels; skipped with zero frames otherwise]
+  |  [Round 2: independent per direction, only for differing bucketed Channels]
   |<-- BUCKET_REQ (optional, if server needs) ------|
   |-- BUCKET_REQ (optional, if initiator needs) --->|
   |-- BUCKET_UUIDS (if server sent BUCKET_REQ) ---->|
   |<-- BUCKET_UUIDS (if initiator sent BUCKET_REQ) -|
   |                                                 |
+  |  [Both directions send WANT and stream RECORD frames concurrently]
   |<-- WANT (UUIDs server wants from initiator) ----|
   |-- WANT (UUIDs initiator wants from server) ---->|
   |<-- RECORD frames (in WANT order) ---------------|
@@ -311,27 +330,27 @@ Initiator (Pairwise-Hash)                        Server (non-initiator)
   |-- GATT disconnect ----------------------------->|
 ```
 
-Both Peers stream `RECORD` frames in the exact order requested by `WANT`, skipping any Record that is no longer forwardable. The initiator disconnects once it has both sent its own `SYNC_DONE` and received the server's `SYNC_DONE`.
+Each side operates its receive/request pipeline independently: as soon as a Peer receives the other's `MANIFEST` (and `BUCKET_UUIDS` if it sent `BUCKET_REQ`), it sends `WANT` immediately without waiting for the other side's `BUCKET_REQ` or `WANT`. Both Peers stream `RECORD` frames in `WANT` order concurrently (skipping any Record no longer forwardable) followed by `SYNC_DONE`. The initiator disconnects once it has both sent its own `SYNC_DONE` and received the server's `SYNC_DONE`.
 
 ## 7. Relay Buffer guardrails and anti-loop termination
 
 Non-member Peers forward foreign Records through a bounded `Relay Buffer` so a single team or buggy app cannot exhaust venue airtime or tablet storage. Subscribed Channel Records are stored durably and are never evicted by Relay Buffer limits.
 
-| Guardrail | Default (`NORMAL` / `PREFERRED`) | Role-scaled defaults (`BACKBONE` / `MINIMAL`) | Rule |
+| Guardrail | Default (`NORMAL` / `PREFERRED`) | Role-scaled override | Rule |
 | --- | --- | --- | --- |
-| Total Relay Buffer cap | `4 MB` (`4,194,304` B) | `BACKBONE`: `16 MB` (`16,777,216` B) | Measured by exact Envelope wire size. Evicts lowest-`encounterScore` foreign Records first (LRU within the same score tier: `receivedAtMs ASC`, `createdAtMs ASC`, `uuid ASC`), never evicting higher-score Records for a lower-score arrival. |
-| Per-foreign-channel cap | `512 KB` (`524,288` B) | `BACKBONE`: `1 MB` (`1,048,576` B) | Enforced before total cap. Evicts oldest foreign Records from the same `channelId` only, isolating noisy Channels from other teams. |
-| Foreign TTL | `7,200 s` (2 hours) | Same | `effectiveTtlSec = min(envelope.ttlSec, config.foreignTtlSec)`. Expired when `(nowMs - createdAtMs) >= effectiveTtlMs` OR `(nowMs - receivedAtMs) >= foreignTtlSec * 1000`. |
-| Future clock skew | `+5 min` (`300,000 ms`) | Same | Foreign Envelopes with `createdAtMs > nowMs + 300_000` are rejected by the Relay Buffer; Manifest newest-first sorting also clamps foreign `createdAtMs` to `nowMs + 300_000` so spoofed future timestamps cannot starve legitimate Records in `WANT`. |
-| Max hops | `8` | Same | `effectiveMaxHops = min(envelope.maxHops, config.maxHops)`. Records with `hopCount >= effectiveMaxHops` are neither stored in the Relay Buffer nor forwarded. |
+| Total Relay Buffer cap | `4 MB` (`4,194,304` B) | `BACKBONE`: `16 MB` (`16,777,216` B); `MINIMAL`: default | Measured by exact uncompressed Envelope wire size. Evicts lowest-`encounterScore` foreign Records first (LRU within the same `encounterScore` value: `receivedAtMs ASC`, `createdAtMs ASC`, `uuid ASC`). Never evicts higher-score Records for a lower-score arrival (the arrival is rejected). |
+| Per-foreign-Channel cap | `512 KB` (`524,288` B) | `BACKBONE`: `1 MB` (`1,048,576` B); `MINIMAL`: default | Enforced before total cap. Evicts oldest foreign Records (`receivedAtMs ASC`, `createdAtMs ASC`, `uuid ASC`) from the same `channelId` only. |
+| Foreign TTL | `7,200 s` (2 hours) | Same | `effectiveTtlSec = min(envelope.ttlSec, config.foreignTtlSec)`. Expired when `(nowMs - createdAtMs) >= effectiveTtlSec * 1000` OR `(nowMs - receivedAtMs) >= config.foreignTtlSec * 1000` (local hold time is intentionally capped by `foreignTtlSec`). |
+| Future clock skew | `+5 min` (`300,000 ms`) | Same | Foreign Envelopes with `createdAtMs > nowMs + 300_000` are rejected by the Relay Buffer; Manifest newest-first sorting clamps foreign `createdAtMs` to `nowMs + 300_000`. |
+| Max hops | `8` | Same | `effectiveMaxHops = min(envelope.maxHops, config.maxHops)`. Envelopes with `hopCount >= effectiveMaxHops` are dropped on receipt by all Peers and never forwarded. |
 | Per-session foreign pull cap | `64` Records | `MINIMAL`: `16` Records | Bounds how many foreign Records a Peer requests in Tier 3 of a single `WANT` message. |
 
-Role-scaled defaults apply automatically when `RelayBufferConfig` is left at its default values; explicit `RelayBufferConfig` overrides are always respected.
+*Informative (`:hawk-net`):* Role-scaled defaults apply per field whenever that `RelayBufferConfig` field is left at its default value; explicit field overrides are always respected.
 
-### Anti-loop termination
+### Anti-loop termination (Informative)
 
 Because Relay Buffers are bounded and per-Peer subscriptions differ, two Peers can finish a Sync Session and still have different `State Digest` values. To prevent reconnect loops:
-- When a Sync Session initiated with remote Peer `P` completes cleanly, record `P.lastSyncedRemoteDigestHex = targetDigestAtStart` (the digest `P` advertised when the session began).
+- When a Sync Session initiated with remote Peer `P` completes cleanly **and no other source added local Records during the session**, record `P.lastSyncedRemoteDigestHex = targetDigestAtStart` (the digest `P` advertised when the session began).
 - The scheduler skips initiating a new Sync Session with `P` while `P.digestHex == P.lastSyncedRemoteDigestHex`.
 - As soon as `P` advertises a new digest (`P.digestHex != P.lastSyncedRemoteDigestHex`), or local Records change (which clears `lastSyncedRemoteDigestHex` for mismatched Peers), the initiator reconnects promptly.
 
@@ -344,7 +363,41 @@ hawknet://v1/channel?k=<base64url-32B-key>&name=<optional-label>
 ```
 
 - **Scheme:** `hawknet`
-- **Host:** `v1`
+- **Host:** `v1` (unknown hosts MUST be rejected)
 - **Path:** `/channel`
-- **`k` (required):** The 32-byte symmetric key encoded with RFC 4648 Base64URL without `=` padding (43 characters). Decoded length MUST be exactly 32 bytes.
-- **`name` (optional):** Human-readable Channel label, UTF-8 percent-encoded (spaces encoded as `%20`). Trimmed of leading/trailing whitespace on parse; omitted when blank or null.
+- **`k` (required):** The 32-byte symmetric key encoded with RFC 4648 Base64URL without `=` padding (43 characters). Decoded length MUST be exactly 32 bytes; decoders SHOULD accept optional `=` padding.
+- **`name` (optional):** Human-readable Channel label, UTF-8 percent-encoded (spaces encoded as `%20`). Trimmed of leading/trailing whitespace on parse; omitted when serializing a blank or null name.
+- **Unknown query parameters:** Decoders SHOULD ignore unrecognized query parameters for forward compatibility.
+
+## Appendix A: Reference Android scheduler behavior (Informative)
+
+The rules below are local to `:hawk-net` and do not affect wire compatibility; other platforms MAY tune them to fit their OS BLE constraints.
+
+### Candidate ranking
+
+When multiple eligible Peers need sync, `:hawk-net` ranks candidates in order:
+1. Healthy same-Channel Peers first (Peers known from prior Manifests to share a Subscribed Channel with `consecutiveFailures == 0`).
+2. Effective link score combining RSSI, Expected Transmission Count (ETX) reliability penalty from an Exponentially Weighted Moving Average (`successRateEwma`), observed transfer throughput (`throughputEwmaKBps`), and — for foreign Peers — a `RelayWillingness` bonus (`BACKBONE` > `PREFERRED` > `NORMAL` > `MINIMAL`).
+3. Oldest `lastSyncAttemptMs`, breaking final ties by `peerIdHex`.
+
+### Soft Backbone suppression
+
+Known same-Channel Peers always sync directly without deferral. When a `MINIMAL` or `NORMAL` Peer sees at least one healthy (`consecutiveFailures == 0`) `BACKBONE` or `PREFERRED` Peer nearby, it defers initiating foreign-only Sync Sessions with other `NORMAL`/`MINIMAL` Peers for an `8 s` grace window after first seeing a mismatched digest. If the digest still differs after `8 s`, or no healthy `BACKBONE`/`PREFERRED` Peer is present, it falls back automatically to direct foreign syncing.
+
+### Reference scheduler timings and limits
+
+| Parameter | Value |
+| --- | --- |
+| Scheduler tick | `500 ms` |
+| Stale Peer expiry | `25 s` (`30 s` in `IDLE` radio mode) |
+| Peer tracker cap | `256` Peers (evicts oldest non-syncing Peer) |
+| Per-Peer retry backoff | `4 s` base, exponential `4 s -> 8 s -> 16 s -> 30 s` cap; `consecutiveFailures` resets to `0` on Sync Session success or is halved when the local `State Digest` changes; a changed remote `State Digest` permits at most one rate-limited retry probe per `10 s` |
+| Digest refresh debounce | `150 ms` |
+| GATT connect / MTU / discovery / CCCD timeouts | `4 s` connect; `2 s` MTU (fallback to 23); `5 s` service discovery; `5 s` CCCD write |
+| Sync Session timeout | `90 s` (enforced on both client and server) |
+| Server per-frame idle read timeout | `20 s` |
+| Incoming `WANT` UUID cap | `4,096` unique UUIDs |
+
+### Adaptive Trickle power management
+
+Under the default `ADAPTIVE` power mode, Peers start in `ACTIVE` (`~100 ms` advertising, low-latency scanning), step down to `QUIET` (`~250 ms` advertising, low-latency scanning) after `15 s` idle, and `IDLE` (`~1000 ms` advertising, balanced scanning) after `60 s` idle, snapping back to `ACTIVE` on local publish, Channel join/leave, incoming new Record, or newly seen mismatched Peer. Scan-mode restarts enforce a minimum `15 s` cooldown to stay below Android's 5-scans-per-30s limit.
