@@ -151,6 +151,7 @@ internal class SimLink(
         dir.inFlight.addLast(frame)
         // Events pop the head of the direction's queue, so same-instant tie shuffling never reorders a link.
         sim.loop.scheduleAt(at) {
+            if (dir.inFlight.isEmpty()) return@scheduleAt // sever() already discarded this frame
             val next = dir.inFlight.removeFirst()
             if (next == null) {
                 dir.remoteClosed = true
