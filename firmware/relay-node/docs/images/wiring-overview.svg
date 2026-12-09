@@ -1,100 +1,85 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 560" width="1040" height="560" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
-  <rect width="1040" height="560" fill="#FFFFFF"/>
-  <text x="30" y="40" font-size="22" font-weight="700" font-style="italic">RELAY PEER WIRING</text>
-  <text x="30" y="62" fill="#555">Match pad names to the silkscreen on your parts. Layout is schematic, not physical. Charger labels follow the Adafruit bq24074 board.</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 600" width="1040" height="600" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
+  <rect width="1040" height="600" fill="#FFFFFF"/>
+  <text x="30" y="40" font-size="22" font-weight="700" font-style="italic">RELAY PEER POWER AND WIRING</text>
+  <text x="30" y="62" fill="#555">Grey boxes are already on the board. You add only the LiPo (JST socket)</text>
+  <text x="30" y="80" fill="#555">and the antenna pigtail (u.FL jack).</text>
 
-  <!-- 18650 cell -->
-  <rect x="40" y="180" width="180" height="90" rx="12" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
-  <rect x="220" y="208" width="10" height="34" rx="2" fill="#A3A19E" stroke="#333"/>
-  <text x="130" y="222" text-anchor="middle" font-weight="700" font-size="16">18650 cell</text>
-  <text x="130" y="242" text-anchor="middle">protected, in holder</text>
-  <text x="246" y="192" font-weight="700" fill="#BA0C2F">+ red lead</text>
-  <text x="165" y="312" text-anchor="middle" font-weight="700">− black lead</text>
+  <!-- display board outline -->
+  <rect x="250" y="90" width="560" height="440" rx="14" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="270" y="116" font-weight="700">XIAO 1.47" IPS Touch Display (ESP32-S3)</text>
+  <rect x="470" y="130" width="320" height="330" rx="10" fill="none" stroke="#777" stroke-width="2"/>
+  <text x="630" y="152" text-anchor="middle" font-weight="700" fill="#555">XIAO ESP32-S3 Plus module</text>
 
-  <!-- TP4056 -->
-  <rect x="330" y="150" width="190" height="150" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
-  <rect x="400" y="138" width="50" height="16" rx="4" fill="#A3A19E" stroke="#333"/>
-  <text x="425" y="128" text-anchor="middle" font-weight="700">USB-C  CHARGE</text>
-  <text x="425" y="232" text-anchor="middle" font-weight="700" font-size="16">bq24074</text>
-  <text x="425" y="250" text-anchor="middle" font-size="12">power-path charger</text>
-  <rect x="326" y="194" width="12" height="12" fill="#BA0C2F"/>
-  <rect x="326" y="244" width="12" height="12" fill="#333"/>
-  <rect x="512" y="194" width="12" height="12" fill="#BA0C2F"/>
-  <rect x="512" y="244" width="12" height="12" fill="#333"/>
-  <text x="344" y="205" font-weight="700">LIPO</text>
-  <text x="344" y="255" font-weight="700">GND</text>
-  <text x="506" y="205" text-anchor="end" font-weight="700">OUT</text>
-  <text x="506" y="255" text-anchor="end" font-weight="700">GND</text>
+  <!-- USB-C -->
+  <rect x="660" y="60" width="70" height="22" rx="6" fill="#A3A19E" stroke="#333"/>
+  <text x="742" y="76" font-weight="700">USB-C: charge + flash</text>
+  <line x1="695" y1="82" x2="695" y2="215" stroke="#BA0C2F" stroke-width="4"/>
+  <text x="705" y="120" font-size="12">VBUS 5 V</text>
 
-  <text x="425" y="325" text-anchor="middle" font-size="12" fill="#555">OUT runs from USB when plugged in (≤ 4.4 V),</text>
-  <text x="425" y="341" text-anchor="middle" font-size="12" fill="#555">from the cell when not</text>
-  <!-- cell to charger -->
-  <line x1="230" y1="200" x2="326" y2="200" stroke="#BA0C2F" stroke-width="4"/>
-  <polyline points="40,250 30,250 30,290 300,290 300,250 326,250" fill="none" stroke="#000" stroke-width="4"/>
+  <!-- charger -->
+  <rect x="490" y="180" width="160" height="70" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="570" y="208" text-anchor="middle" font-weight="700">SGM40567 charger</text>
+  <text x="570" y="226" text-anchor="middle" font-size="12">linear, 4.2 V, about 100 mA</text>
+  <text x="570" y="242" text-anchor="middle" font-size="12">(220k on IREF)</text>
+  <line x1="695" y1="215" x2="650" y2="215" stroke="#BA0C2F" stroke-width="4"/>
 
-  <!-- OUT+ to switch -->
-  <line x1="524" y1="200" x2="580" y2="200" stroke="#BA0C2F" stroke-width="4"/>
-  <circle cx="584" cy="200" r="6" fill="#FFF" stroke="#333" stroke-width="2"/>
-  <circle cx="640" cy="200" r="6" fill="#FFF" stroke="#333" stroke-width="2"/>
-  <line x1="588" y1="196" x2="636" y2="178" stroke="#333" stroke-width="3"/>
-  <text x="612" y="160" text-anchor="middle" font-weight="700">Toggle switch</text>
+  <!-- system path -->
+  <rect x="680" y="280" width="90" height="50" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="725" y="302" text-anchor="middle" font-weight="700" font-size="13">diode +</text>
+  <text x="725" y="319" text-anchor="middle" font-weight="700" font-size="13">PMOS</text>
+  <line x1="695" y1="165" x2="725" y2="165" stroke="#BA0C2F" stroke-width="4"/>
+  <line x1="725" y1="165" x2="725" y2="280" stroke="#BA0C2F" stroke-width="4"/>
+  <text x="715" y="350" text-anchor="end" font-size="12">load sharing: USB runs the</text>
+  <text x="715" y="364" text-anchor="end" font-size="12">unit when plugged in</text>
+  <line x1="725" y1="330" x2="725" y2="390" stroke="#BA0C2F" stroke-width="4"/>
+  <rect x="660" y="390" width="120" height="50" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="720" y="412" text-anchor="middle" font-weight="700" font-size="13">3.3 V buck</text>
+  <text x="720" y="429" text-anchor="middle" font-size="12">→ ESP32-S3R8</text>
 
-  <!-- switched + to XIAO BAT+ -->
-  <line x1="646" y1="200" x2="820" y2="200" stroke="#BA0C2F" stroke-width="4"/>
-  <circle cx="720" cy="200" r="5" fill="#BA0C2F"/>
+  <!-- VBAT rail -->
+  <line x1="570" y1="250" x2="570" y2="305" stroke="#BA0C2F" stroke-width="4"/>
+  <line x1="400" y1="305" x2="680" y2="305" stroke="#BA0C2F" stroke-width="4"/>
+  <text x="585" y="296" font-size="12" font-weight="700">VBAT</text>
 
-  <!-- divider R1 -->
-  <polyline points="720,200 720,222 732,228 708,240 732,252 708,264 732,276 720,282 720,300" fill="none" stroke="#333" stroke-width="2.5"/>
-  <text x="740" y="256">100k</text>
-  <circle cx="720" cy="300" r="5" fill="#5FC7BA" stroke="#333"/>
-  <line x1="720" y1="300" x2="820" y2="300" stroke="#5FC7BA" stroke-width="4"/>
-  <text x="770" y="292" text-anchor="middle" font-size="12">sense</text>
-  <!-- R2 -->
-  <polyline points="720,300 720,322 732,328 708,340 732,352 708,364 732,376 720,382 720,400" fill="none" stroke="#333" stroke-width="2.5"/>
-  <text x="740" y="356">100k</text>
-  <!-- cap -->
-  <polyline points="720,300 660,300 660,343" fill="none" stroke="#333" stroke-width="2.5"/>
-  <line x1="644" y1="343" x2="676" y2="343" stroke="#333" stroke-width="3"/>
-  <line x1="644" y1="353" x2="676" y2="353" stroke="#333" stroke-width="3"/>
-  <line x1="660" y1="353" x2="660" y2="400" stroke="#333" stroke-width="2.5"/>
-  <text x="636" y="353" text-anchor="end">0.1 µF</text>
-  <line x1="660" y1="400" x2="820" y2="400" stroke="#000" stroke-width="4"/>
-  <text x="682" y="430" text-anchor="middle" font-size="12" fill="#555">optional battery-sense divider</text>
-  <rect x="570" y="214" width="225" height="226" rx="8" fill="none" stroke="#A3A19E" stroke-dasharray="6 5"/>
+  <!-- divider -->
+  <rect x="320" y="420" width="150" height="60" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="395" y="444" text-anchor="middle" font-weight="700" font-size="13">÷3 divider</text>
+  <text x="395" y="462" text-anchor="middle" font-size="12">→ GPIO10 (ADC1_CH9)</text>
+  <line x1="452" y1="305" x2="452" y2="420" stroke="#BA0C2F" stroke-width="3"/>
 
-  <!-- OUT- to XIAO BAT- -->
-  <polyline points="524,250 560,250 560,470 790,470 790,445 820,445" fill="none" stroke="#000" stroke-width="4"/>
+  <!-- slide switch -->
+  <circle cx="356" cy="305" r="6" fill="#FFF" stroke="#333" stroke-width="2"/>
+  <circle cx="400" cy="305" r="6" fill="#FFF" stroke="#333" stroke-width="2"/>
+  <line x1="360" y1="301" x2="396" y2="284" stroke="#333" stroke-width="3"/>
+  <text x="378" y="270" text-anchor="middle" font-weight="700">Power slide switch</text>
+  <text x="378" y="336" text-anchor="middle" font-size="12">must be ON to charge</text>
 
-  <!-- XIAO -->
-  <rect x="820" y="130" width="190" height="350" rx="10" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
-  <text x="915" y="166" text-anchor="middle" font-weight="700" font-size="16">XIAO ESP32S3</text>
-  <rect x="816" y="194" width="12" height="12" fill="#BA0C2F"/>
-  <rect x="816" y="294" width="12" height="12" fill="#5FC7BA" stroke="#333"/>
-  <rect x="816" y="394" width="12" height="12" fill="#333"/>
-  <rect x="816" y="439" width="12" height="12" fill="#333"/>
-  <text x="836" y="205" font-weight="700">BAT+ pad</text>
-  <text x="836" y="223" font-size="12" fill="#555">underside</text>
-  <text x="836" y="305" font-weight="700">D0 / GPIO1 pin</text>
-  <text x="836" y="405" font-weight="700">GND pin</text>
-  <text x="836" y="450" font-weight="700">BAT− pad</text>
-  <text x="836" y="468" font-size="12" fill="#555">underside</text>
+  <!-- JST socket -->
+  <rect x="262" y="285" width="44" height="60" rx="4" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="284" y="370" text-anchor="middle" font-size="12" font-weight="700">JST PH 2.0</text>
+  <line x1="306" y1="305" x2="350" y2="305" stroke="#BA0C2F" stroke-width="4"/>
+
+  <!-- LiPo -->
+  <rect x="40" y="260" width="170" height="110" rx="10" fill="#FFFFFF" stroke="#333" stroke-width="2"/>
+  <text x="125" y="298" text-anchor="middle" font-weight="700" font-size="16">1S LiPo</text>
+  <text x="125" y="318" text-anchor="middle">3.7 V, 1000 to 1200 mAh</text>
+  <text x="125" y="338" text-anchor="middle" font-size="12">with built-in protection</text>
+  <line x1="210" y1="300" x2="262" y2="300" stroke="#BA0C2F" stroke-width="4"/>
+  <line x1="210" y1="330" x2="262" y2="330" stroke="#000" stroke-width="4"/>
+  <text x="236" y="292" text-anchor="middle" font-size="12" font-weight="700" fill="#BA0C2F">+</text>
+  <text x="236" y="350" text-anchor="middle" font-size="12" font-weight="700">−</text>
+  <text x="125" y="395" text-anchor="middle" font-size="12" fill="#BA0C2F" font-weight="700">Check polarity before plugging in:</text>
+  <text x="125" y="411" text-anchor="middle" font-size="12" fill="#BA0C2F">JST leads come wired both ways</text>
 
   <!-- antenna -->
-  <circle cx="985" cy="150" r="6" fill="#A3A19E" stroke="#333"/>
-  <polyline points="985,144 985,100" fill="none" stroke="#A3A19E" stroke-width="4" stroke-dasharray="8 4"/>
-  <line x1="985" y1="100" x2="985" y2="40" stroke="#333" stroke-width="3"/>
-  <polygon points="970,40 1000,40 985,62" fill="none" stroke="#333" stroke-width="2"/>
-  <text x="960" y="88" text-anchor="end">u.FL → RP-SMA pigtail → whip</text>
+  <circle cx="790" cy="480" r="8" fill="#FFF" stroke="#333" stroke-width="2"/>
+  <text x="790" y="508" text-anchor="middle" font-size="12" font-weight="700">u.FL</text>
+  <path d="M798 480 C 860 480, 860 400, 900 400" fill="none" stroke="#333" stroke-width="3"/>
+  <rect x="900" y="388" width="40" height="24" rx="3" fill="#A3A19E" stroke="#333"/>
+  <text x="920" y="436" text-anchor="middle" font-size="12" font-weight="700">RP-SMA bulkhead</text>
+  <line x1="920" y1="388" x2="920" y2="250" stroke="#333" stroke-width="6" stroke-linecap="round"/>
+  <text x="935" y="300" font-size="12" font-weight="700">2.4 GHz whip</text>
 
-  <!-- USB data -->
-  <rect x="890" y="476" width="50" height="16" rx="4" fill="#A3A19E" stroke="#333"/>
-  <text x="915" y="512" text-anchor="middle" font-weight="700">USB-C  DATA (flashing)</text>
-
-  <!-- legend -->
-  <g font-size="13">
-    <line x1="30" y1="520" x2="62" y2="520" stroke="#BA0C2F" stroke-width="4"/><text x="70" y="525">battery +</text>
-    <line x1="160" y1="520" x2="192" y2="520" stroke="#000" stroke-width="4"/><text x="200" y="525">ground</text>
-    <line x1="280" y1="520" x2="312" y2="520" stroke="#5FC7BA" stroke-width="4"/><text x="320" y="525">sense signal</text>
-    <line x1="430" y1="520" x2="462" y2="520" stroke="#A3A19E" stroke-width="4" stroke-dasharray="8 4"/><text x="470" y="525">antenna coax</text>
-  </g>
+  <text x="30" y="568" fill="#555" font-size="13">USB plugged in: the unit runs from USB and the charger tops up the cell at about 100 mA. Unplugged: the cell runs the unit. No reboot either way.</text>
+  <text x="30" y="586" fill="#555" font-size="13">Switch OFF: the cell is disconnected. USB still runs the unit, but the cell doesn't charge.</text>
 </svg>

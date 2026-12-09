@@ -6,12 +6,20 @@
 
 namespace hawknet_hw {
 
-// XIAO ESP32S3 defaults:
-// - GPIO21: onboard user LED (active-low)
-// - GPIO1 (ADC1_CH0): optional 1:1 battery voltage divider
+// Seeed XIAO 1.47" IPS Touch Display (XIAO ESP32-S3 Plus), per Seeed's KiCad files:
+// - GPIO21: XIAO user LED (active-low)
+// - GPIO10 (ADC1_CH9): battery sense. The display board divides the switched
+//   battery (after its power slide switch) by about 3 (1M over 499k on the v1.0
+//   KiCad files; the wiki lists 316k over 160k, the same ratio).
+// - GPIO12: LCD backlight MOSFET gate, 1M pull-down on the board. Held low so the
+//   backlight stays dark; the display isn't used.
 constexpr int STATUS_LED_GPIO = 21;
 constexpr bool STATUS_LED_ACTIVE_LOW = true;
-constexpr bool BATTERY_ADC_ENABLED = false;  // Set true once 1:1 divider is wired to GPIO1
+constexpr int LCD_BACKLIGHT_GPIO = 12;
+constexpr bool BATTERY_ADC_ENABLED = true;
+// Battery millivolts = pin millivolts * NUM / DEN.
+constexpr int BATTERY_DIVIDER_NUM = 1499;
+constexpr int BATTERY_DIVIDER_DEN = 499;
 
 void hw_status_init();
 void hw_led_set(bool on);

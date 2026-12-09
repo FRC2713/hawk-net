@@ -6,10 +6,10 @@ It joins the shared FRC venue BLE Mesh as a pure Relay Peer (zero subscribed Cha
 
 ## Hardware target
 
-- **Board:** Seeed Studio XIAO ESP32S3 (8 MB OPI PSRAM, 8 MB flash, u.FL connector)
+- **Board:** Seeed Studio XIAO 1.47" IPS Touch Display (ESP32-S3): a XIAO ESP32-S3 Plus (8 MB OPI PSRAM, 16 MB flash, u.FL jack) on a carrier with a JST battery socket, power switch, battery-voltage divider, display, and microSD slot. The display and microSD aren't used.
 - **Antenna:** u.FL to RP-SMA bulkhead pigtail + 2.4 GHz 2 to 3 dBi whip antenna
-- **Power:** protected 18650 (3000 to 3500 mAh) + bq24074 power-path USB-C charger (1 A); runs from USB while charging, from the cell otherwise
-- **Battery sense (optional):** 1:1 resistor divider (2x 100k + 0.1 uF cap) from the switched supply to `GPIO1` (`ADC1_CH0`)
+- **Power:** 1S LiPo (1000 to 1200 mAh, protected, JST PH 2.0) charged at about 100 mA through the board's USB-C, which also flashes the firmware
+- **Battery sense:** built in on `GPIO10` (`ADC1_CH9`)
 
 See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/build-guide.md) for assembly, and [docs/hardware.md](docs/hardware.md) for wiring, runtime, and battery thresholds.
 
@@ -23,8 +23,8 @@ hawk-net-relay-node/
 ├── test_host/              # Host C++ unit tests (macOS / Linux, no ESP-IDF required)
 ├── docs/
 │   ├── bom.md / bom.csv    # Parts, tools, and consumables per unit
-│   ├── build-guide.md      # Step-by-step assembly, flashing, and checkout
-│   └── hardware.md         # Wiring, battery scaling, and venue compliance notes
+│   ├── build-guide.md      # Enclosure, flashing, and checkout
+│   └── hardware.md         # Charging, battery sizing, pins, and venue compliance
 ├── CMakeLists.txt          # ESP-IDF top-level project file
 ├── platformio.ini          # PlatformIO (framework = espidf) build config
 └── sdkconfig.defaults      # ESP32-S3 + NimBLE + PSRAM + Wi-Fi disabled defaults
