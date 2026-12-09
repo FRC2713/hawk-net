@@ -11,13 +11,36 @@ import org.frc2713.hawknet.engine.StoredEnvelope
 internal class RoomMeshLocalStore(
     private val recordDao: RecordDao,
     private val channelDao: ChannelDao,
+    private val keyProtector: ChannelKeyProtector,
 ) : MeshLocalStore {
     override suspend fun getAllChannels(): List<StoredChannel> {
-        return channelDao.getAll().map { it.toStored() }
+        return channelDao.getAll().map { entity ->
+            val unwrappedKey = keyProtector.unwrap(entity.channelIdHex, entity.keyBytes)
+            if (!keyProtector.isWrapped(entity.keyBytes)) {
+                // Transparently upgrade legacy plaintext rows at rest on first load.
+                channelDao.upsert(
+                    entity.copy(keyBytes = keyProtector.wrap(entity.channelIdHex, unwrappedKey)),
+                )
+            }
+            StoredChannel(
+                channelIdHex = entity.channelIdHex,
+                keyBytes = unwrappedKey,
+                name = entity.name,
+                joinedAtMs = entity.joinedAtMs,
+            )
+        }
     }
 
     override suspend fun upsertChannel(channel: StoredChannel) {
-        channelDao.upsert(channel.toEntity())
+        val wrappedKey = keyProtector.wrap(channel.channelIdHex, channel.keyBytes)
+        channelDao.upsert(
+            ChannelEntity(
+                channelIdHex = channel.channelIdHex,
+                keyBytes = wrappedKey,
+                name = channel.name,
+                joinedAtMs = channel.joinedAtMs,
+            ),
+        )
     }
 
     override suspend fun deleteChannel(channelIdHex: String) {
@@ -104,20 +127,6 @@ internal class RoomMeshLocalStore(
         recordDao.deleteAll()
     }
 }
-
-private fun ChannelEntity.toStored(): StoredChannel = StoredChannel(
-    channelIdHex = channelIdHex,
-    keyBytes = keyBytes.copyOf(),
-    name = name,
-    joinedAtMs = joinedAtMs,
-)
-
-private fun StoredChannel.toEntity(): ChannelEntity = ChannelEntity(
-    channelIdHex = channelIdHex,
-    keyBytes = keyBytes.copyOf(),
-    name = name,
-    joinedAtMs = joinedAtMs,
-)
 
 // Room materializes a fresh ByteArray per cursor row and copies on bind, so record payloads are passed
 // through without defensive copies (payloads up to ~33 KB each).

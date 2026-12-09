@@ -28,10 +28,13 @@ data class DownlinkConfig(
     init {
         require(endpointUrl.isNotBlank()) { "endpointUrl must not be blank" }
         require(defaultRecordType.isNotBlank()) { "defaultRecordType must not be blank" }
+        validateHttpHeaders(headers)
     }
 
     companion object {
         const val TBA_BASE_URL = "https://www.thebluealliance.com/api/v3"
+        private val TBA_EVENT_KEY_REGEX = Regex("^[a-zA-Z0-9_-]+$")
+        private val TBA_ENDPOINT_SUFFIX_REGEX = Regex("^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*$")
 
         /**
          * Builds a [DownlinkConfig] preconfigured for The Blue Alliance v3 API.
@@ -46,7 +49,14 @@ data class DownlinkConfig(
         ): DownlinkConfig {
             val cleanBase = baseUrl.trimEnd('/')
             val cleanEvent = eventKey.trim()
-            val cleanSuffix = endpointSuffix.trimStart('/')
+            val cleanSuffix = endpointSuffix.trim().trimStart('/').trimEnd('/')
+            require(TBA_EVENT_KEY_REGEX.matches(cleanEvent)) {
+                "Invalid TBA eventKey '$eventKey': must match ^[a-zA-Z0-9_-]+$"
+            }
+            require(TBA_ENDPOINT_SUFFIX_REGEX.matches(cleanSuffix)) {
+                "Invalid TBA endpointSuffix '$endpointSuffix'"
+            }
+            require(apiKey.isNotBlank()) { "TBA apiKey must not be blank" }
             return DownlinkConfig(
                 endpointUrl = "$cleanBase/event/$cleanEvent/$cleanSuffix",
                 headers = mapOf("X-TBA-Auth-Key" to apiKey),
@@ -145,10 +155,11 @@ class HawkNetDownlinkBridge(
             )
         }
 
-        val responseEtag = response.headers.entries
-            .firstOrNull { it.key.equals("ETag", ignoreCase = true) }
-            ?.value
-            ?.takeIf { it.isNotBlank() }
+        val responseEtag = sanitizeEtag(
+            response.headers.entries
+                .firstOrNull { it.key.equals("ETag", ignoreCase = true) }
+                ?.value,
+        )
         if (responseEtag != null) {
             etagByUrl[config.endpointUrl] = responseEtag
         }
@@ -232,7 +243,15 @@ class HawkNetDownlinkBridge(
 
     companion object {
         const val DEFAULT_MAX_FINGERPRINTS_PER_ENDPOINT = 4_096
+        private const val MAX_ETAG_LENGTH = 256
         private val HEX_DIGITS = "0123456789abcdef".toCharArray()
+
+        private fun sanitizeEtag(raw: String?): String? {
+            val trimmed = raw?.trim() ?: return null
+            if (trimmed.isEmpty() || trimmed.length > MAX_ETAG_LENGTH) return null
+            if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) return null
+            return trimmed
+        }
 
         fun defaultParser(recordType: String): (String) -> List<DownlinkRecord> = { body ->
             val trimmed = body.trim()

@@ -197,9 +197,9 @@ class RelayBufferAndSyncTest {
         val engineC = MeshEngine(idC, InMemoryMeshLocalStore(), tC, config = fastTestConfig(), clock = nowMs::get)
 
         try {
-            val chAOnA = engineA.joinChannel("team-a-ttl", name = "Team A")
-            val chBOnB = engineB.joinChannel("team-b-ttl", name = "Team B")
-            val chAOnC = engineC.joinChannel("team-a-ttl", name = "Team A")
+            val chAOnA = engineA.joinChannel("team-a-ttl-passphrase", name = "Team A")
+            val chBOnB = engineB.joinChannel("team-b-ttl-passphrase", name = "Team B")
+            val chAOnC = engineC.joinChannel("team-a-ttl-passphrase", name = "Team A")
 
             val recA = chAOnA.publish(RecordTypes.MATCH_REPORT, """{"team":"A"}""", uuid = "aaaa0000-0000-0000-0000-000000000001")
             val recB = chBOnB.publish(RecordTypes.MATCH_REPORT, """{"team":"B"}""", uuid = "bbbb0000-0000-0000-0000-000000000001")

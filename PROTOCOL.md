@@ -65,7 +65,7 @@ Bits `0..1` of the 4-bit Scan Response `flags` nibble (`byte[0] & 0x03`) adverti
     - `(0fffffff, f0000001)`: `SHA-256(0ffffffff0000001)[0] = 0xa4` (bit 0 = `0`) -> `0fffffff` initiates.
 - When multiple eligible Peers need sync, the initiator ranks candidates locally (100% v1-wire-compatible) by healthy same-Channel priority first (Peers known from prior Manifests to share a Subscribed Channel with zero consecutive failures), then by effective link score combining RSSI, ETX reliability penalty (`successRateEwma`), observed transfer throughput (`throughputEwmaKBps`), and (for foreign Peers) a `RelayWillingness` bonus (`BACKBONE` > `PREFERRED` > `NORMAL` > `MINIMAL`), breaking ties by oldest `lastSyncAttemptMs`.
 - **Soft Backbone suppression (zero single point of failure):** Known same-Channel Peers always sync directly without deferral. When a `MINIMAL` or `NORMAL` Peer sees at least one healthy (`consecutiveFailures == 0`) `BACKBONE` or `PREFERRED` Peer nearby, it defers initiating foreign-only Sync Sessions with other `NORMAL`/`MINIMAL` Peers for an `8 s` grace window after first seeing a mismatched digest. If the digest still differs after `8 s` or no healthy `BACKBONE`/`PREFERRED` Peer is present, it falls back automatically to direct foreign syncing.
-- Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `25 s` stale Peer expiry (`30 s` while in `IDLE` radio mode), `4 s` base per-Peer retry cooldown with exponential failure backoff (`4 s -> 8 s -> 16 s -> 30 s` cap, resetting on Sync Session success or changed remote `State Digest`), `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout.
+- Reference scheduler timings in `:hawk-net`: `500 ms` scheduler tick, `25 s` stale Peer expiry (`30 s` while in `IDLE` radio mode), `4 s` base per-Peer retry cooldown with exponential failure backoff (`4 s -> 8 s -> 16 s -> 30 s` cap, resetting on Sync Session success or changed remote `State Digest`), `150 ms` digest refresh debounce, `4 s` GATT connect timeout, `90 s` Sync Session timeout (enforced on both client and server), `20 s` server per-frame idle read timeout, and a `4,096` unique-UUID cap per incoming `WANT`.
 - Adaptive Trickle timing (local, 100% v1-wire-compatible): under the default `ADAPTIVE` power mode, Peers start in `ACTIVE` (`~100 ms` advertising, low-latency scanning), step down to `QUIET` (`~250 ms` advertising, low-latency scanning) after `15 s` idle, and `IDLE` (`~1000 ms` advertising, balanced scanning) after `60 s` idle, snapping back to `ACTIVE` on local publish, Channel join/leave, incoming new Record, or newly seen mismatched Peer. Scan-mode restarts enforce a minimum `15 s` cooldown to stay below Android's 5-scans-per-30s limit.
 
 ## 3. Framing and MTU chunking
@@ -118,11 +118,12 @@ Receivers bound per-connection reassembly state so a stalled or hostile Peer can
 
 Every `Channel` is identified by a 32-byte (256-bit) symmetric key (`CHANNEL_KEY_BYTES = 32`).
 
-- **Random Channel:** Generate 32 bytes from a cryptographically secure RNG.
-- **Passphrase Channel:** Derive 32 bytes from a non-blank UTF-8 passphrase using `PBKDF2WithHmacSHA256`:
+- **Random Channel (recommended):** Generate 32 bytes from a cryptographically secure RNG and share via a QR `Channel Invite`.
+- **Passphrase Channel:** Derive 32 bytes from a non-blank UTF-8 passphrase (minimum `12` characters, at least `4` distinct characters) using `PBKDF2WithHmacSHA256`:
   - Salt: ASCII `"hawknet-v1-channel-key-derivation"` (33 bytes)
-  - Iterations: `100,000`
+  - Iterations: `600,000`
   - Output length: `256` bits (`32` bytes)
+  - Because `channelId` is broadcast in cleartext, passive BLE observers can mount offline dictionary attacks against weak passphrases. Prefer random 256-bit keys; a future protocol revision (v2) will migrate passphrase derivation to Argon2id with a per-event/team salt.
 
 ### Opaque `channelId` derivation
 

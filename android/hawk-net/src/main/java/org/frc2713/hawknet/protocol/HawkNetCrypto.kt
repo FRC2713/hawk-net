@@ -21,7 +21,9 @@ internal data class RecordPlaintext(
 internal object HawkNetCrypto {
     private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
-    private const val PBKDF2_ITERATIONS = 100_000
+    const val PBKDF2_ITERATIONS = 600_000
+    const val MIN_PASSPHRASE_LENGTH = 12
+    const val MIN_PASSPHRASE_UNIQUE_CHARS = 4
     private val PBKDF2_SALT = "hawknet-v1-channel-key-derivation".toByteArray(Charsets.UTF_8)
     private val CHANNEL_ID_DOMAIN = "hawknet-v1-channel-id:".toByteArray(Charsets.UTF_8)
 
@@ -47,7 +49,15 @@ internal object HawkNetCrypto {
     }
 
     fun deriveKeyFromPassphrase(passphrase: String): ByteArray {
-        require(passphrase.isNotBlank()) { "Channel passphrase must not be blank" }
+        val trimmed = passphrase.trim()
+        require(trimmed.isNotEmpty()) { "Channel passphrase must not be blank" }
+        require(trimmed.length >= MIN_PASSPHRASE_LENGTH) {
+            "Channel passphrase must be at least $MIN_PASSPHRASE_LENGTH non-padded characters; " +
+                "prefer random 256-bit keys via createChannel() and QR Channel Invites"
+        }
+        require(trimmed.filterNot { it.isWhitespace() }.toSet().size >= MIN_PASSPHRASE_UNIQUE_CHARS) {
+            "Channel passphrase is too repetitive (requires at least $MIN_PASSPHRASE_UNIQUE_CHARS distinct non-whitespace characters)"
+        }
         val spec = PBEKeySpec(
             passphrase.toCharArray(),
             PBKDF2_SALT,

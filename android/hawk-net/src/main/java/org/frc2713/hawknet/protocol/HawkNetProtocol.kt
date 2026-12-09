@@ -74,6 +74,9 @@ internal object HawkNetProtocol {
     /** Cap on the reassembled body of one message (4B CRC32 + compressed/raw body). */
     const val MAX_REASSEMBLED_BODY_BYTES = MAX_ENVELOPE_PAYLOAD_BYTES * 4 + 1024
 
+    /** Max chunks a valid message can span at minimum MTU 23 (12 bytes per chunk). */
+    const val MAX_CHUNKS_PER_TRANSFER = MAX_REASSEMBLED_BODY_BYTES / 12 + 1
+
     private val HEX_DIGITS = "0123456789abcdef".toCharArray()
     private val sha256Local = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
@@ -826,8 +829,7 @@ internal object FrameCodec {
 internal class FrameReassembler {
     private data class Key(val frameType: Byte, val transferId: Int)
     private class InFlight(val totalChunks: Int) {
-        val chunks: Array<ByteArray?> = arrayOfNulls(totalChunks)
-        var received: Int = 0
+        val chunks: HashMap<Int, ByteArray> = HashMap()
         var bytes: Int = 0
     }
 
@@ -846,7 +848,9 @@ internal class FrameReassembler {
         val transferId = buf.short.toInt() and 0xFFFF
         val chunkIndex = buf.short.toInt() and 0xFFFF
         val totalChunks = buf.short.toInt() and 0xFFFF
-        if (totalChunks <= 0 || chunkIndex >= totalChunks) return null
+        if (totalChunks <= 0 || totalChunks > HawkNetProtocol.MAX_CHUNKS_PER_TRANSFER || chunkIndex >= totalChunks) {
+            return null
+        }
 
         val payloadLen = frame.size - HawkNetProtocol.FRAME_HEADER_BYTES
         val key = Key(frameType, transferId)
@@ -873,23 +877,22 @@ internal class FrameReassembler {
             inFlight[key] = state
         }
 
-        if (state.chunks[chunkIndex] == null) {
+        if (!state.chunks.containsKey(chunkIndex)) {
             if (state.bytes + payloadLen > HawkNetProtocol.MAX_REASSEMBLED_BODY_BYTES) {
                 inFlight.remove(key)
                 return null
             }
             state.chunks[chunkIndex] = frame.copyOfRange(HawkNetProtocol.FRAME_HEADER_BYTES, frame.size)
-            state.received++
             state.bytes += payloadLen
         }
 
-        if (state.received < state.totalChunks) return null
+        if (state.chunks.size < state.totalChunks) return null
         inFlight.remove(key)
 
         val combined = ByteArray(state.bytes)
         var offset = 0
-        for (chunk in state.chunks) {
-            val c = chunk ?: return null
+        for (idx in 0 until state.totalChunks) {
+            val c = state.chunks[idx] ?: return null
             System.arraycopy(c, 0, combined, offset, c.size)
             offset += c.size
         }

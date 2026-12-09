@@ -55,16 +55,36 @@ class HawkNetChannel internal constructor(
      */
     suspend fun clearLocalRecords() = engine.clearLocalRecords(channelIdHex)
 
+    private val keyLock = Any()
+    private var revoked: Boolean = false
+
     /**
      * Encodes this Channel's 256-bit key and optional label as a shareable
      * `hawknet://v1/channel?k=<base64url-32B-key>&name=<optional-label>` Channel Invite URI.
+     *
+     * @throws IllegalStateException if [leave] has been called on this Channel.
      */
-    fun toInviteUri(): String = ChannelInvite.encodeUri(keyBytes, name)
+    fun toInviteUri(): String = synchronized(keyLock) {
+        check(!revoked) { "Channel $channelIdHex has been left; invite URI is revoked" }
+        ChannelInvite.encodeUri(keyBytes, name)
+    }
 
     /**
      * Unsubscribes from this Channel and removes its persisted key from local storage.
      */
-    suspend fun leave() = engine.leaveChannel(channelIdHex)
+    suspend fun leave() {
+        engine.leaveChannel(channelIdHex)
+        revoke()
+    }
+
+    internal fun revoke() {
+        synchronized(keyLock) {
+            if (!revoked) {
+                revoked = true
+                keyBytes.fill(0)
+            }
+        }
+    }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

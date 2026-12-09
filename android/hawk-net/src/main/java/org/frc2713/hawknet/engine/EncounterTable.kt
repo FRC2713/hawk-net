@@ -32,8 +32,10 @@ internal class EncounterTable {
     ) {
         synchronized(lock) {
             decayAndPruneLocked(nowMs)
+            val seenChannels = HashSet<String>(remoteManifest.size)
             for (remote in remoteManifest) {
                 val channelId = remote.channelIdHex
+                if (!seenChannels.add(channelId)) continue
                 if (channelId in localSubscribedChannelIds) {
                     entries.remove(channelId)
                     continue

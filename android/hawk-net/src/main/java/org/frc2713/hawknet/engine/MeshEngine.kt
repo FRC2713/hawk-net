@@ -161,6 +161,8 @@ internal class MeshEngine(
                         peerIdHex = null,
                         remoteAddress = connection.remoteAddress,
                     ),
+                    timeoutMs = config.sessionTimeoutMs,
+                    idleFrameTimeoutMs = config.sessionIdleFrameTimeoutMs,
                 )
             }
         }
@@ -276,6 +278,10 @@ internal class MeshEngine(
         ensureChannelsLoaded()
         channelMutex.withLock {
             val removed = channelsById.remove(channelIdHex)
+            if (removed != null) {
+                removed.stored.keyBytes.fill(0)
+                removed.handle.revoke()
+            }
             evictCachedPlaintexts(channelIdHex)
             store.deleteChannel(channelIdHex)
             store.deleteByChannel(channelIdHex)
@@ -469,10 +475,11 @@ internal class MeshEngine(
         remoteManifest: List<ChannelManifest>,
     ): List<StoredEnvelope> {
         if (uuids.isEmpty()) return emptyList()
+        val uniqueUuids = MeshSyncSession.normalizeWantedUuids(uuids)
         val now = clock()
         val effectiveConfig = effectiveRelayBufferConfig()
-        val byUuid = store.getByUuids(uuids).associateBy { it.uuid }
-        return uuids.mapNotNull { uuid ->
+        val byUuid = store.getByUuids(uniqueUuids).associateBy { it.uuid }
+        return uniqueUuids.mapNotNull { uuid ->
             val env = byUuid[uuid] ?: return@mapNotNull null
             if (ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig)) {
                 env

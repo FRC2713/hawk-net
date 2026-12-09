@@ -42,6 +42,26 @@ class HawkNetCryptoTest {
         HawkNetCrypto.deriveKeyFromPassphrase("   ")
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun shortPassphraseIsRejected() {
+        HawkNetCrypto.deriveKeyFromPassphrase("short-pass")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun lowEntropyRepeatedPassphraseIsRejected() {
+        HawkNetCrypto.deriveKeyFromPassphrase("aaaaaaaaaaaa")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun whitespacePaddedWeakPassphraseIsRejected() {
+        HawkNetCrypto.deriveKeyFromPassphrase("   abc      ")
+    }
+
+    @Test
+    fun passphraseKdfUses600kIterations() {
+        assertEquals(600_000, HawkNetCrypto.PBKDF2_ITERATIONS)
+    }
+
     @Test
     fun channelInviteUriRoundTripsWithAndWithoutLabel() {
         val key = HawkNetCrypto.generateChannelKey()

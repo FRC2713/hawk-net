@@ -247,6 +247,7 @@ internal data class MeshEngineConfig(
     val maxSyncRetryBackoffMs: Long = 30_000L,
     val digestDebounceMs: Long = 150L,
     val sessionTimeoutMs: Long = 90_000L,
+    val sessionIdleFrameTimeoutMs: Long = 20_000L,
     val relayBuffer: RelayBufferConfig = RelayBufferConfig(),
     val powerMode: HawkNetPowerMode = HawkNetPowerMode.ADAPTIVE,
     val relayRole: HawkNetRelayRole = HawkNetRelayRole.AUTO,

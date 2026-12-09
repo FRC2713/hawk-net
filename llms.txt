@@ -63,15 +63,12 @@ class ScoutingActivity : ComponentActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             // Pick one way to join or create a Channel (persisted across restarts):
-            // 1. Random 256-bit key (lead tablet creates, then shares via QR/URI):
-            //    teamChannel = mesh.createChannel(name = "Team 2713 - Worcester")
-            // 2. Shared passphrase (PBKDF2-HMAC-SHA256, 100k iterations):
-            teamChannel = mesh.joinChannel(
-                passphrase = "replace-with-team-secret",
-                name = "Team 2713 - Worcester",
-            )
-            // 3. Scanned Channel Invite URI:
+            // 1. Recommended: random 256-bit key (lead tablet creates, then shares via QR/URI):
+            teamChannel = mesh.createChannel(name = "Team 2713 - Worcester")
+            // 2. Scanned Channel Invite URI:
             //    teamChannel = mesh.joinFromUri("hawknet://v1/channel?k=...&name=Team%202713")
+            // 3. Shared passphrase (PBKDF2-HMAC-SHA256, 600k iterations, min 12 non-padded chars):
+            //    teamChannel = mesh.joinChannel(passphrase = "replace-with-team-secret", name = "Team 2713 - Worcester")
         }
     }
 
@@ -207,7 +204,7 @@ Do not call `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` i
 
 ## 5. Optional Internet Bridge (`:hawk-net-bridge`)
 
-On a lead tablet or mentor phone that occasionally gets Wi-Fi or cellular:
+On a lead tablet or mentor phone that occasionally gets Wi-Fi or cellular (`UrlConnectionBridgeHttpClient` enforces `https://` by default, disables automatic redirects, and caps response reads at 4 MB; pass `allowInsecureHttp = true` only for local dev):
 
 ```kotlin
 import org.frc2713.hawknet.RecordTypes
