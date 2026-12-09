@@ -21,11 +21,14 @@ internal data class MeshSimScenario(
     val sampleIntervalMs: Long = 1_000L,
     /** Extra set-up after Peers exist and before they start: faults, observers, telemetry. */
     val configure: (MeshSim) -> Unit = {},
+    /** Metrics and invariant checks attached to the run (#69). See [SimProbe]. */
+    val probes: List<SimProbe> = emptyList(),
 ) {
     fun run(): MeshSimResult {
         val wallStart = System.nanoTime()
         MeshSim(seed, topology, channelModel).use { sim ->
-            repeat(peerCount) { sim.addPeer(config = engineConfig) }
+            repeat(peerCount) { i -> sim.addPeer(config = engineConfig, store = SimProbe.wrapStore(probes, i)) }
+            probes.forEach { it.attach(sim) }
             val plan = workload.install(sim)
             configure(sim)
             sim.peers.forEach { it.engine.start() }
@@ -34,7 +37,9 @@ internal data class MeshSimScenario(
             while (sim.nowMs < durationMs) {
                 sim.runFor(minOf(sampleIntervalMs, durationMs - sim.nowMs))
                 if (convergedAtMs == null && plan.isConverged(sim)) convergedAtMs = sim.nowMs
+                probes.forEach { it.onSample(sim, plan) }
             }
+            probes.forEach { it.finish(sim, plan) }
             val counts = sim.peers.map { peer -> plan.subscribedRecordCount(sim, peer) }
             return MeshSimResult(
                 seed = seed,

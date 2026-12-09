@@ -32,6 +32,25 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// Simulator runner (#69), outside the default test task:
+//   ./gradlew :hawk-net:simRun -Pscenario=fully-connected -Ppeers=100 -Pseed=1
+//   ./gradlew :hawk-net:simRun -Pscenario=fully-connected -Pseeds=1..100
+// Optional: -PdurationMs=<virtual ms>, -Pout=<dir for metrics JSON> (default build/sim). See docs/simulation-metrics.md.
+tasks.register<JavaExec>("simRun") {
+    group = "verification"
+    description = "Runs a registered Mesh simulator scenario (or a seed sweep) with metrics and invariant checks."
+    dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac")
+    // AGP registers testDebugUnitTest late, so resolve its classpath lazily.
+    val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
+    classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
+    mainClass.set("org.frc2713.hawknet.sim.SimRunner")
+    maxHeapSize = "6g"
+    workingDir = projectDir
+    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "out")
+        .mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } }
+    args(simArgs)
+}
+
 dependencies {
     implementation(libs.bundles.room)
     ksp(libs.androidx.room.compiler)
