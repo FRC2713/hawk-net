@@ -81,6 +81,19 @@ class HawkNetClient private constructor(
     fun stop() = engine.stop()
 
     /**
+     * Updates the local [HawkNetRelayRole] live without restarting the Mesh or tearing down
+     * active Sync Sessions. Re-evaluates [HawkNetStats.localRelayWillingness] and updates BLE
+     * advertising flags immediately when running.
+     */
+    fun setRelayRole(role: HawkNetRelayRole) = engine.setRelayRole(role)
+
+    /**
+     * Deletes all foreign Records currently held in the local Relay Buffer without affecting
+     * Subscribed Channel Records, then refreshes the local State Digest and advertising.
+     */
+    suspend fun clearRelayBuffer() = engine.clearRelayBuffer()
+
+    /**
      * Permanently stops the Mesh, unregisters power monitors, cancels internal coroutine scopes,
      * and releases the live-client registration for this client's `serviceUuid`. Idempotent.
      */
