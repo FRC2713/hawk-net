@@ -315,8 +315,8 @@ Everything under `ble`, `data`, `engine`, and `protocol` is `internal`.
 
 | Type | Purpose |
 | --- | --- |
-| `HawkNetClient` | Entry point (`AutoCloseable`): `create`, `start` (returns `HawkNetStartResult`), `stop`, `close`, `awaitReady`, `createChannel`, `joinChannel`, `joinFromUri`, `getChannel`, `observeRawEnvelopes`, `peerIdHex`, `displayLabel`, `state` (`StateFlow<HawkNetState>`), `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions`. |
-| `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish` (throws `DuplicateRecordException` on duplicate UUID), `observeRecords`, `observeRecordsByType`, `observeRawEnvelopes`, `getLatestByType`, `clearLocalRecords`, `toInviteUri`, `leave`. |
+| `HawkNetClient` | Entry point (`AutoCloseable`): `create`, `start` (returns `HawkNetStartResult`), `stop`, `close`, `awaitReady`, `setRelayRole`, `clearRelayBuffer`, `createChannel`, `joinChannel`, `joinFromUri`, `getChannel`, `observeRawEnvelopes`, `peerIdHex`, `displayLabel`, `state` (`StateFlow<HawkNetState>`), `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions`. |
+| `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish` (optional `uuid` and `ttlSec`; throws `DuplicateRecordException` on duplicate UUID), `observeRecords`, `observeRecordsByType`, `observeRawEnvelopes`, `getLatestByType`, `clearLocalRecords`, `toInviteUri`, `leave`. |
 | `HawkNetChannelInvite` | Public Channel Invite validator (`parseMetadata`, `isValid`, `HawkNetChannelInviteMetadata`) without exposing raw symmetric key bytes. |
 | `HawkNetRecord` | Decrypted immutable Record: `uuid`, `channelIdHex`, `recordType`, `jsonPayload`, `originPeerId`, `hopCount`, `createdAtMs`, `receivedAtMs`. |
 | `HawkNetEnvelope` | Raw encrypted wire Envelope exposed for blind export without decryption. |

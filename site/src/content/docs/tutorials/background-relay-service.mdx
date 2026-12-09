@@ -86,7 +86,8 @@ val mesh = HawkNetClient.create(
     ),
 )
 
-// Or switch live from a settings toggle:
+// Or switch live from a settings toggle without restarting the Mesh
+// or tearing down active Sync Sessions (refreshes BLE advertising immediately):
 mesh.setRelayRole(HawkNetRelayRole.BACKBONE)
 ```
 
@@ -110,7 +111,7 @@ val stats by mesh.stats.collectAsStateWithLifecycle()
 // stats.localRelayWillingness (MINIMAL, NORMAL, PREFERRED, BACKBONE)
 ```
 
-To wipe cached foreign Records without touching subscribed team Channels:
+To wipe cached foreign Records without touching subscribed team Channels (recomputes the local State Digest and updates BLE advertising automatically):
 
 ```kotlin
 lifecycleScope.launch(Dispatchers.IO) {
