@@ -88,7 +88,7 @@ android {
 }
 
 dependencies {
-    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)
