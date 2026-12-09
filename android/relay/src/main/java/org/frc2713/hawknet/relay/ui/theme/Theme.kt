@@ -20,7 +20,7 @@ import org.frc2713.hawknet.relay.R
 
 /**
  * Red Hawk Robotics (FRC Team 2713) primitive palette.
- * Source: FRC2713/hawk-brand brand/tokens.json (commit e8dfbb0be2c81c817b37b7c811f72ed3ae2a3161).
+ * Source: FRC2713/hawk-brand brand/tokens.json (commit 5e7e99ed61cb263f0626428bae1e26e73598a6c0).
  */
 object BrandColors {
     val TrueRed = Color(0xFFBA0C2F)
@@ -39,9 +39,8 @@ object BrandColors {
 }
 
 object BrandFonts {
-    // Use supplied slant without synthetic bold or italic (hawk-brand/brand/updates.md).
-    val SfSportsNight = FontFamily(
-        Font(R.font.sf_sports_night, FontWeight.Normal),
+    val BarlowCondensed = FontFamily(
+        Font(R.font.barlow_condensed_bold_italic, FontWeight.Bold, FontStyle.Italic),
     )
 
     val Barlow = FontFamily(
@@ -125,10 +124,11 @@ private val DarkColorScheme = darkColorScheme(
     background = BrandColors.DarkPage,
     onBackground = BrandColors.LightGrey,
     surface = BrandColors.DarkCard,
+    surfaceContainerHigh = BrandColors.DarkMuted,
     onSurface = BrandColors.LightGrey,
     surfaceVariant = BrandColors.DarkMuted,
     onSurfaceVariant = BrandColors.CoolGrey7,
-    outline = BrandColors.Charcoal,
+    outline = BrandColors.CoolGrey7,
     outlineVariant = BrandColors.Charcoal,
 )
 
@@ -146,25 +146,28 @@ private val LightColorScheme = lightColorScheme(
     background = BrandColors.White,
     onBackground = BrandColors.Charcoal,
     surface = BrandColors.LightGrey,
+    surfaceContainerHigh = BrandColors.LightGrey,
     onSurface = BrandColors.Charcoal,
     surfaceVariant = BrandColors.LightGrey,
     // Charcoal at 80% keeps >= 6:1 WCAG AA contrast on White and Light Grey without introducing new hues.
     onSurfaceVariant = BrandColors.Charcoal.copy(alpha = 0.80f),
-    outline = BrandColors.CoolGrey7,
+    outline = BrandColors.Charcoal,
     outlineVariant = BrandColors.CoolGrey7.copy(alpha = 0.65f),
 )
 
 private val RelayTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = BrandFonts.SfSportsNight,
-        fontWeight = FontWeight.Normal,
+        fontFamily = BrandFonts.BarlowCondensed,
+        fontStyle = FontStyle.Italic,
+        fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 32.sp,
         letterSpacing = 0.5.sp,
     ),
     headlineSmall = TextStyle(
-        fontFamily = BrandFonts.SfSportsNight,
-        fontWeight = FontWeight.Normal,
+        fontFamily = BrandFonts.Barlow,
+        fontStyle = FontStyle.Italic,
+        fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = 0.4.sp,

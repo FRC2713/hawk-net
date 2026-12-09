@@ -5,6 +5,8 @@
          NO INTERNET, NO LOCATION, NO CAMERA, NO REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
          Android 12+ BLE permissions (BLUETOOTH_SCAN with neverForLocation, BLUETOOTH_ADVERTISE,
          BLUETOOTH_CONNECT) are merged automatically from :hawk-net. -->
+    <!-- Also declared by hawk-net. Declare locally for connectedDevice service lint. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

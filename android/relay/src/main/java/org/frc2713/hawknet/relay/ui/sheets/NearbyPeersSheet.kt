@@ -4,16 +4,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SignalCellularAlt1Bar
 import androidx.compose.material.icons.rounded.SignalCellularAlt2Bar
@@ -31,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.relay.relay.RelayFormatters
-import org.frc2713.hawknet.relay.ui.components.BrandCalloutRail
 import org.frc2713.hawknet.relay.ui.components.StatusChiclet
 import org.frc2713.hawknet.relay.ui.theme.BrandFonts
 import org.frc2713.hawknet.relay.ui.theme.LocalBrandTokens
@@ -42,69 +38,28 @@ fun NearbyPeersSheet(
     peers: List<HawkNetPeer>,
     onDismiss: () -> Unit,
 ) {
-    val tokens = LocalBrandTokens.current
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.background,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+        LazyColumn(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                text = "NEARBY PEERS (${peers.size})",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-
-            BrandCalloutRail(railColor = tokens.calloutContextRail) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = tokens.calloutContextRail,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "Only anonymized Peer IDs and signal strength are visible. No team numbers or Channel names are broadcast.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            item { SheetHeading("NEARBY PEERS (${peers.size})", onDismiss) }
+            item {
+                Text("Peers use random IDs. Team numbers and Channel names stay private.",
+                    style = MaterialTheme.typography.bodyMedium)
             }
-
             if (peers.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "No HawkNet Peers detected nearby yet. When scouting tablets or other Relay Peers come within Bluetooth range, they will appear here.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    items(peers.sortedByDescending { it.rssi }, key = { it.peerIdHex }) { peer ->
-                        PeerRow(peer = peer)
-                    }
+                item {
+                    Text("No nearby Peers. Scouting tablets and other relay phones appear here when they come within Bluetooth range.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            items(peers.sortedByDescending { it.rssi }, key = { it.peerIdHex }) { PeerRow(peer = it) }
         }
     }
 }
@@ -148,7 +103,7 @@ private fun PeerRow(peer: HawkNetPeer) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Peer ${peer.peerIdHex}",
                     style = MaterialTheme.typography.titleMedium.copy(
