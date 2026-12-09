@@ -15,21 +15,28 @@ import org.frc2713.hawknet.data.PeerIdentityStore
 import org.frc2713.hawknet.data.RoomMeshLocalStore
 import org.frc2713.hawknet.engine.MeshEngine
 import org.frc2713.hawknet.engine.MeshEngineConfig
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Public entry point for the HawkNet v1 encrypted BLE Mesh.
  *
  * Typical usage:
- * 1. Create once (e.g. in Application or Activity) via [HawkNetClient.create].
+ * 1. Create once per process (e.g. in `Application` or a retained `ViewModel`) via [HawkNetClient.create].
  * 2. Request [REQUIRED_PERMISSIONS] at runtime before calling [start].
  * 3. Call [start] in `onStart()` and [stop] in `onStop()` for foreground-only syncing.
  * 4. Obtain a [HawkNetChannel] handle via [createChannel], [joinChannel], or [joinFromUri],
  *    then call [HawkNetChannel.publish] and [HawkNetChannel.observeRecords].
+ * 5. Call [close] when permanently disposing of the client (e.g. in tests or a teardown path)
+ *    to stop BLE transport, unregister power monitors, and cancel internal coroutines.
  */
 class HawkNetClient private constructor(
     private val identityStore: PeerIdentityStore,
     private val engine: MeshEngine,
-) {
+    private val onClose: () -> Unit,
+) : AutoCloseable {
+    private val closed = AtomicBoolean(false)
     val peerIdHex: String
         get() = identityStore.peerIdHex
 
@@ -38,6 +45,12 @@ class HawkNetClient private constructor(
         set(value) {
             identityStore.displayLabel = value
         }
+
+    /**
+     * Live lifecycle and error state of the Mesh transport.
+     */
+    val state: StateFlow<HawkNetState>
+        get() = engine.state
 
     val isRunning: StateFlow<Boolean>
         get() = engine.isRunning
@@ -63,9 +76,22 @@ class HawkNetClient private constructor(
     val joinedChannels: StateFlow<List<HawkNetChannel>>
         get() = engine.joinedChannels
 
-    fun start() = engine.start()
+    fun start(): HawkNetStartResult = engine.start()
 
     fun stop() = engine.stop()
+
+    /**
+     * Permanently stops the Mesh, unregisters power monitors, cancels internal coroutine scopes,
+     * and releases the live-client registration for this client's `serviceUuid`. Idempotent.
+     */
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        try {
+            engine.close()
+        } finally {
+            onClose()
+        }
+    }
 
     /**
      * Creates a new encrypted Channel backed by a random 256-bit key and persists it locally.
@@ -121,6 +147,32 @@ class HawkNetClient private constructor(
 
     companion object {
         private const val TAG = "HawkNet"
+        private val liveClientsByServiceUuid = ConcurrentHashMap<UUID, Any>()
+
+        private fun acquireServiceUuidSlot(serviceUuid: UUID): Any {
+            val token = Any()
+            val existing = liveClientsByServiceUuid.putIfAbsent(serviceUuid, token)
+            check(existing == null) {
+                "A live HawkNetClient is already active for serviceUuid=$serviceUuid. " +
+                    "Scope one HawkNetClient per process (e.g. in Application or a retained ViewModel) " +
+                    "or call close() on the previous client before creating another."
+            }
+            return token
+        }
+
+        private fun releaseServiceUuidSlot(serviceUuid: UUID, token: Any) {
+            liveClientsByServiceUuid.remove(serviceUuid, token)
+        }
+
+        internal fun registerLiveClientForTest(serviceUuid: UUID): AutoCloseable {
+            val token = acquireServiceUuidSlot(serviceUuid)
+            val released = AtomicBoolean(false)
+            return AutoCloseable {
+                if (released.compareAndSet(false, true)) {
+                    releaseServiceUuidSlot(serviceUuid, token)
+                }
+            }
+        }
 
         val REQUIRED_PERMISSIONS: Array<String> = arrayOf(
             Manifest.permission.BLUETOOTH_SCAN,
@@ -135,34 +187,44 @@ class HawkNetClient private constructor(
         }
 
         fun create(context: Context, config: HawkNetConfig = HawkNetConfig()): HawkNetClient {
-            val appContext = context.applicationContext
-            val db = HawkNetDatabase.getInstance(appContext, config.databaseName)
-            val identityStore = PeerIdentityStore(appContext)
-            val keyProtector = AesGcmChannelKeyProtector(
-                AndroidKeyStoreChannelKeyProvider.forDatabase(config.databaseName),
-            )
-            val localStore = RoomMeshLocalStore(db.recordDao(), db.channelDao(), keyProtector)
-            val transport = AndroidBleTransport(
-                context = appContext,
-                serviceUuid = config.serviceUuid,
-            )
-            val powerMonitor = AndroidDevicePowerMonitor(
-                context = appContext,
-                isServiceRunning = HawkNetService.isRunning,
-            )
-            val engine = MeshEngine(
-                identity = identityStore.toPeerIdentity(),
-                store = localStore,
-                transport = transport,
-                config = MeshEngineConfig(
-                    relayBuffer = config.relayBuffer,
-                    powerMode = config.powerMode,
-                    relayRole = config.relayRole,
-                ),
-                onLog = { line -> Log.i(TAG, line) },
-                powerStateProvider = powerMonitor,
-            )
-            return HawkNetClient(identityStore, engine)
+            val token = acquireServiceUuidSlot(config.serviceUuid)
+            try {
+                val appContext = context.applicationContext
+                val db = HawkNetDatabase.getInstance(appContext, config.databaseName)
+                val identityStore = PeerIdentityStore(appContext)
+                val keyProtector = AesGcmChannelKeyProtector(
+                    AndroidKeyStoreChannelKeyProvider.forDatabase(config.databaseName),
+                )
+                val localStore = RoomMeshLocalStore(db.recordDao(), db.channelDao(), keyProtector)
+                val transport = AndroidBleTransport(
+                    context = appContext,
+                    serviceUuid = config.serviceUuid,
+                )
+                val powerMonitor = AndroidDevicePowerMonitor(
+                    context = appContext,
+                    isServiceRunning = HawkNetService.isRunning,
+                )
+                val engine = MeshEngine(
+                    identity = identityStore.toPeerIdentity(),
+                    store = localStore,
+                    transport = transport,
+                    config = MeshEngineConfig(
+                        relayBuffer = config.relayBuffer,
+                        powerMode = config.powerMode,
+                        relayRole = config.relayRole,
+                    ),
+                    onLog = { line -> Log.i(TAG, line) },
+                    powerStateProvider = powerMonitor,
+                )
+                return HawkNetClient(
+                    identityStore = identityStore,
+                    engine = engine,
+                    onClose = { releaseServiceUuidSlot(config.serviceUuid, token) },
+                )
+            } catch (t: Throwable) {
+                releaseServiceUuidSlot(config.serviceUuid, token)
+                throw t
+            }
         }
     }
 }

@@ -14,6 +14,7 @@ internal interface DevicePowerStateProvider {
     fun currentState(): DevicePowerState
     fun startObserving(onStateChanged: (DevicePowerState) -> Unit) {}
     fun stopObserving() {}
+    fun close() {}
 }
 
 internal class StaticDevicePowerStateProvider(

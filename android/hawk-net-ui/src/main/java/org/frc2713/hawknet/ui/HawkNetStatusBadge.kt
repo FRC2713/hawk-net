@@ -25,9 +25,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetPeer
+import org.frc2713.hawknet.HawkNetState
 import org.frc2713.hawknet.HawkNetStats
 
 private val StatusColorStopped = Color(0xFFE74C3C)
+private val StatusColorError = Color(0xFFE67E22)
 private val StatusColorScanning = Color(0xFF64B5F6)
 private val StatusColorActive = Color(0xFF2ECC71)
 private val StatusColorSyncing = Color(0xFFF39C12)
@@ -44,12 +46,14 @@ fun HawkNetStatusBadge(
     onClick: (() -> Unit)? = null,
 ) {
     val isRunning by client.isRunning.collectAsStateWithLifecycle()
+    val state by client.state.collectAsStateWithLifecycle()
     val stats by client.stats.collectAsStateWithLifecycle()
     val peers by client.peers.collectAsStateWithLifecycle()
     HawkNetStatusBadge(
         isRunning = isRunning,
         stats = stats,
         peers = peers,
+        state = state,
         modifier = modifier,
         onClick = onClick,
     )
@@ -64,15 +68,18 @@ fun HawkNetStatusBadge(
     stats: HawkNetStats,
     peers: List<HawkNetPeer> = emptyList(),
     modifier: Modifier = Modifier,
+    state: HawkNetState? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val uiState = HawkNetUiFormatter.deriveBadgeState(
         isRunning = isRunning,
         stats = stats,
         peers = peers,
+        state = state,
     )
     val dotColor = when (uiState.status) {
         HawkNetBadgeStatus.STOPPED -> StatusColorStopped
+        HawkNetBadgeStatus.ERROR -> StatusColorError
         HawkNetBadgeStatus.SCANNING -> StatusColorScanning
         HawkNetBadgeStatus.ACTIVE -> StatusColorActive
         HawkNetBadgeStatus.SYNCING -> StatusColorSyncing

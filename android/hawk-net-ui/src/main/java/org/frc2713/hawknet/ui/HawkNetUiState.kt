@@ -1,7 +1,9 @@
 package org.frc2713.hawknet.ui
 
+import org.frc2713.hawknet.HawkNetErrorReason
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRadioMode
+import org.frc2713.hawknet.HawkNetState
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.RelayWillingness
@@ -12,6 +14,7 @@ import java.util.Locale
  */
 enum class HawkNetBadgeStatus {
     STOPPED,
+    ERROR,
     SCANNING,
     ACTIVE,
     SYNCING,
@@ -45,7 +48,17 @@ object HawkNetUiFormatter {
         isRunning: Boolean,
         stats: HawkNetStats,
         peers: List<HawkNetPeer> = emptyList(),
+        state: HawkNetState? = null,
     ): HawkNetStatusUiState {
+        if (state is HawkNetState.Error) {
+            return HawkNetStatusUiState(
+                status = HawkNetBadgeStatus.ERROR,
+                label = errorReasonLabel(state.reason),
+                peerCount = 0,
+                sameChannelPeerCount = 0,
+                isSyncing = false,
+            )
+        }
         if (!isRunning) {
             return HawkNetStatusUiState(
                 status = HawkNetBadgeStatus.STOPPED,
@@ -85,6 +98,14 @@ object HawkNetUiFormatter {
                 isSyncing = false,
             )
         }
+    }
+
+    fun errorReasonLabel(reason: HawkNetErrorReason): String = when (reason) {
+        HawkNetErrorReason.MISSING_PERMISSIONS -> "Permissions"
+        HawkNetErrorReason.BLUETOOTH_DISABLED -> "BT Off"
+        HawkNetErrorReason.BLE_UNSUPPORTED -> "No BLE"
+        HawkNetErrorReason.GATT_SERVER_FAILED -> "BLE Error"
+        HawkNetErrorReason.CLIENT_CLOSED -> "Mesh Closed"
     }
 
     fun formatPeerCount(count: Int): String = if (count == 1) "1 peer" else "$count peers"

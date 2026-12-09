@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 @Database(
     entities = [RecordEntity::class, ChannelEntity::class],
     version = 5,
-    exportSchema = false,
+    exportSchema = true,
 )
 internal abstract class HawkNetDatabase : RoomDatabase() {
     abstract fun recordDao(): RecordDao
@@ -77,7 +77,6 @@ internal abstract class HawkNetDatabase : RoomDatabase() {
                     dbName,
                 )
                     .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
             }
         }

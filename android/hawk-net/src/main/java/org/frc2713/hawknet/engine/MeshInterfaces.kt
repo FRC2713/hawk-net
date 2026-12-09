@@ -2,6 +2,7 @@ package org.frc2713.hawknet.engine
 
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
+import org.frc2713.hawknet.HawkNetErrorReason
 import org.frc2713.hawknet.HawkNetPowerMode
 import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetRelayRole
@@ -249,8 +250,16 @@ internal enum class MeshScanMode {
     BALANCED,
 }
 
+internal sealed class MeshTransportStartResult {
+    data object Started : MeshTransportStartResult()
+    data class Failed(
+        val reason: HawkNetErrorReason,
+        val message: String,
+    ) : MeshTransportStartResult()
+}
+
 internal interface MeshTransport {
-    fun start(callbacks: MeshTransportCallbacks): Boolean
+    fun start(callbacks: MeshTransportCallbacks): MeshTransportStartResult
     fun stop()
     suspend fun updateAdvertisement(serviceData: ByteArray)
     fun updateRadioMode(radioMode: HawkNetRadioMode) {}

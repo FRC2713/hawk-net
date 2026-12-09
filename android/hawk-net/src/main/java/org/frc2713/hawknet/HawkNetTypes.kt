@@ -299,3 +299,57 @@ data class HawkNetConfig(
         val DEFAULT_SERVICE_UUID: UUID = UUID.fromString("27130001-7268-7220-7363-6f7574696e67")
     }
 }
+
+/**
+ * Typed failure reasons surfaced by [HawkNetClient.start] and [HawkNetState.Error].
+ */
+enum class HawkNetErrorReason {
+    /** One or more Android 12+ Bluetooth runtime permissions are not granted. */
+    MISSING_PERMISSIONS,
+
+    /** Bluetooth adapter is turned off. */
+    BLUETOOTH_DISABLED,
+
+    /** Device lacks Bluetooth or BLE advertiser/scanner hardware support. */
+    BLE_UNSUPPORTED,
+
+    /** Opening the local BLE GATT server failed. */
+    GATT_SERVER_FAILED,
+
+    /** [HawkNetClient.close] has already been called on this client. */
+    CLIENT_CLOSED,
+}
+
+/**
+ * Lifecycle and error state exposed by [HawkNetClient.state].
+ */
+sealed class HawkNetState {
+    /** Mesh is intentionally stopped. */
+    data object Stopped : HawkNetState()
+
+    /** Mesh BLE transport is active (advertising, scanning, and accepting Sync Sessions). */
+    data object Running : HawkNetState()
+
+    /** The last [HawkNetClient.start] call failed with a typed [reason] and diagnostic [message]. */
+    data class Error(
+        val reason: HawkNetErrorReason,
+        val message: String,
+    ) : HawkNetState()
+}
+
+/**
+ * Typed outcome returned by [HawkNetClient.start].
+ */
+sealed class HawkNetStartResult {
+    /** BLE transport started and the Mesh is now running. */
+    data object Started : HawkNetStartResult()
+
+    /** Mesh was already running; no-op. */
+    data object AlreadyRunning : HawkNetStartResult()
+
+    /** BLE transport failed to start; see [reason] and [message]. */
+    data class Failure(
+        val reason: HawkNetErrorReason,
+        val message: String,
+    ) : HawkNetStartResult()
+}
