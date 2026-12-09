@@ -12,11 +12,11 @@ HawkNet targets Android 12+ (`minSdk 31`) and is published through [JitPack](htt
 If you use Claude Code, Cursor, Codex, Antigravity, or Copilot, paste this prompt into your scouting app session. It points the agent at `llms.txt`, which carries the exact API signatures and production guardrails.
 
 ```text
-Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0-alpha.1.
+Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0-alpha.2.
 Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and follow it exactly.
 
 Specifically:
-1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1 if this app uses Jetpack Compose).
+1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2 if this app uses Jetpack Compose).
 2. Wire HawkNetClient.create(this) with runtime HawkNetClient.REQUIRED_PERMISSIONS checks and start()/stop() in onStart()/onStop(). Keep the default Service UUID so we share the venue Mesh.
 3. Let the lead scout create an encrypted Channel via createChannel() and share it with ChannelInviteQrDialog, and let other tablets join via ChannelInviteJoinDialog (which includes the built-in CameraX QR scanner). Do not hardcode Channel keys or passphrases in git.
 4. Publish our scouting JSON reports through channel.publish(RecordTypes.MATCH_REPORT, json) and observe synced reports with channel.observeRecordsByType(RecordTypes.MATCH_REPORT).
@@ -43,13 +43,13 @@ Specifically:
 
    ```kotlin
    dependencies {
-       implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+       implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")
 
        // Optional Jetpack Compose status badge, inspector sheet, and QR dialogs
-       implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1")
+       implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2")
 
        // Optional opportunistic HTTP uplink and TBA downlink bridge
-       implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1")
+       implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.2")
    }
    ```
 

@@ -18,7 +18,7 @@ val publishVersion = providers.gradleProperty("version").orNull
     ?.takeIf { it != "unspecified" && it.isNotBlank() }
     ?: providers.environmentVariable("VERSION").orNull
         ?.takeIf { it != "unspecified" && it.isNotBlank() }
-    ?: "1.0.0-alpha.1"
+    ?: "1.0.0-alpha.2"
 
 subprojects {
     plugins.withId("org.jetbrains.kotlin.android") {

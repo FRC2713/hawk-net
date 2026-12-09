@@ -1,4 +1,4 @@
-# HawkNet v1.0.0-alpha.1 integration guide for AI coding assistants
+# HawkNet v1.0.0-alpha.2 integration guide for AI coding assistants
 
 HawkNet (`FRC2713/hawk-net`) is an open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android (`minSdk 31`, Android 12+). All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels. Non-member Peers automatically relay opaque Records through a bounded Relay Buffer.
 
@@ -20,13 +20,13 @@ Add dependencies to your app's `build.gradle.kts` (only `:hawk-net` is required)
 
 ```kotlin
 dependencies {
-    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")
 
     // Optional Jetpack Compose status badge, inspector sheet, and QR Channel Invite dialogs
-    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1")
+    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2")
 
     // Optional opportunistic HTTP uplink and TBA/Nexus downlink bridge
-    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1")
+    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.2")
 }
 ```
 
