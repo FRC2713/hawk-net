@@ -151,12 +151,13 @@ This tutorial walks through building a clean, production-ready integration of `:
            channel.publish(
                recordType = RecordTypes.MATCH_REPORT,
                jsonPayload = payload,
+               // Optional: override default 7,200 s (2 h) foreign Relay Buffer TTL, e.g. ttlSec = 43_200
            )
        }
    }
    ```
 
-   Each Record payload must be valid UTF-8 under `32 KB` (`32,768` bytes). Publishing with a `uuid` that already exists in the Channel throws `DuplicateRecordException` (subclass of `IllegalStateException`).
+   Each Record payload must be valid UTF-8 under `32 KB` (`32,768` bytes). Pass `ttlSec` to override the default `7,200 s` (2-hour) Envelope lifetime used by foreign Relay Buffers (subscribed Peers always store Records durably). Publishing with a `uuid` that already exists in the Channel throws `DuplicateRecordException` (subclass of `IllegalStateException`).
 
 6. **Observe synced Records in Compose and resolve corrections.**
 
