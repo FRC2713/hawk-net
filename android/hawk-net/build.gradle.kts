@@ -22,6 +22,9 @@ android {
         val vectorsDir = rootProject.file("../conformance/vectors")
         test.inputs.dir(vectorsDir).withPropertyName("conformanceVectors")
         test.systemProperty("hawknet.conformanceDir", vectorsDir.absolutePath)
+        // Large-N simulator runs (MeshSimLargeTest) only run with -Phawknet.sim.large=true.
+        test.systemProperty("hawknet.sim.large", providers.gradleProperty("hawknet.sim.large").getOrElse("false"))
+        test.maxHeapSize = "4g"
     }
 }
 
@@ -36,6 +39,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    testImplementation(libs.kotlinx.coroutines.test)
 
     androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(libs.androidx.test.ext.junit)
