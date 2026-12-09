@@ -1,0 +1,102 @@
+---
+title: Add status badge, inspector, and QR invites
+description: Drop Material 3 Mesh status controls, a live Peer inspector sheet, and CameraX QR Channel Invite dialogs into a Jetpack Compose app.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+`:hawk-net-ui` gives you ready-made Material 3 Composables for showing Mesh status, inspecting live Relay Buffer usage and nearby Peers, generating QR `Channel Invite` codes, and scanning them with CameraX.
+
+## Wire the full UI set in one Composable
+
+<Steps>
+
+1. **Add `:hawk-net-ui` to `app/build.gradle.kts`.**
+
+   ```kotlin
+   dependencies {
+       implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+       implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1")
+   }
+   ```
+
+2. **Place `HawkNetStatusBadge` in your top bar and wire the dialogs.**
+
+   ```kotlin
+   import androidx.compose.runtime.Composable
+   import androidx.compose.runtime.getValue
+   import androidx.compose.runtime.mutableStateOf
+   import androidx.compose.runtime.remember
+   import androidx.compose.runtime.setValue
+   import org.frc2713.hawknet.HawkNetChannel
+   import org.frc2713.hawknet.HawkNetClient
+   import org.frc2713.hawknet.ui.ChannelInviteJoinDialog
+   import org.frc2713.hawknet.ui.ChannelInviteQrDialog
+   import org.frc2713.hawknet.ui.HawkNetInspectorSheet
+   import org.frc2713.hawknet.ui.HawkNetStatusBadge
+
+   @Composable
+   fun MeshTopBarControls(client: HawkNetClient) {
+       var showInspector by remember { mutableStateOf(false) }
+       var shareChannel by remember { mutableStateOf<HawkNetChannel?>(null) }
+       var showJoinDialog by remember { mutableStateOf(false) }
+
+       HawkNetStatusBadge(
+           client = client,
+           onClick = { showInspector = true },
+       )
+
+       if (showInspector) {
+           HawkNetInspectorSheet(
+               client = client,
+               onDismissRequest = { showInspector = false },
+               onShareChannel = { shareChannel = it },
+               onJoinChannelClick = { showJoinDialog = true },
+           )
+       }
+
+       shareChannel?.let { channel ->
+           ChannelInviteQrDialog(
+               channel = channel,
+               onDismissRequest = { shareChannel = null },
+           )
+       }
+
+       if (showJoinDialog) {
+           ChannelInviteJoinDialog(
+               client = client,
+               onDismissRequest = { showJoinDialog = false },
+           )
+       }
+   }
+   ```
+
+</Steps>
+
+## What each component gives your scouters
+
+- **`HawkNetStatusBadge`**: Shows stopped, scanning, active, or syncing status plus nearby Peer count. Tap it to open the inspector.
+- **`HawkNetInspectorSheet` / `HawkNetInspectorContent`**: Displays live `HawkNetStats` (nearby Peers, subscribed Records, Relay Buffer byte usage, Records relayed for other teams), your subscribed Channels with Share buttons, and live nearby Peers with RSSI and sync status. Use `HawkNetInspectorContent` directly if you prefer embedding the inspector inside a dedicated Settings tab instead of a bottom sheet.
+- **`ChannelInviteQrDialog` / `ChannelInviteQrCard` / `ChannelInviteQrCode`**: Renders a crisp vector QR code for `channel.toInviteUri()` (`hawknet://v1/channel?k=...&name=...`) plus copy/share actions.
+- **`ChannelInviteJoinDialog`**: Accepts either a pasted URI or a live QR scan. Tapping **Scan QR Code** opens `ChannelInviteQrScannerDialog`, which requests `CAMERA` permission automatically and decodes `hawknet://v1/channel?...` invites over CameraX.
+
+## Custom camera pipelines and validation
+
+If your app already owns a CameraX `ImageAnalysis` pipeline (for example, a combined QR scouting scanner), pass `onScanQrClick` to `ChannelInviteJoinDialog` and decode Y-plane frames with `ChannelInviteQrCodec`:
+
+```kotlin
+// Pass the padded Y-plane directly without repacking rows:
+val decodedUri: String? = ChannelInviteQrCodec.decodeLuminance(
+    luminance = yBytes,
+    width = image.width,
+    height = image.height,
+    rowStride = yPlane.rowStride,
+)
+
+// Validate before attempting to join:
+val validation = ChannelInviteValidationResult.of(decodedUri.orEmpty())
+```
+
+<Aside type="tip" title="Building custom Mesh screens">
+If your app designs its own diagnostics screen instead of using `HawkNetInspectorSheet`, reuse `HawkNetPeerRow(peer)` and `HawkNetMetricTile(label, value, subtitle)` from `:hawk-net-ui` to stay consistent with live Peer state.
+</Aside>

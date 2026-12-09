@@ -1,0 +1,142 @@
+---
+title: Quickstart
+description: Add offline BLE Mesh sync to an Android 12+ scouting app using JitPack or an AI coding agent.
+---
+
+import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+HawkNet targets Android 12+ (`minSdk 31`) and is published through [JitPack](https://jitpack.io/#FRC2713/hawk-net). Only the core `:hawk-net` module is required.
+
+## Option A: Integrate with an AI coding agent
+
+If you use Claude Code, Cursor, Codex, Antigravity, or Copilot, paste this prompt into your scouting app session. It points the agent at `llms.txt`, which carries the exact API signatures and production guardrails.
+
+```text
+Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0-alpha.1.
+Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and follow it exactly.
+
+Specifically:
+1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1 if this app uses Jetpack Compose).
+2. Wire HawkNetClient.create(this) with runtime HawkNetClient.REQUIRED_PERMISSIONS checks and start()/stop() in onStart()/onStop(). Keep the default Service UUID so we share the venue Mesh.
+3. Let the lead scout create an encrypted Channel via createChannel() and share it with ChannelInviteQrDialog, and let other tablets join via ChannelInviteJoinDialog (which includes the built-in CameraX QR scanner). Do not hardcode Channel keys or passphrases in git.
+4. Publish our scouting JSON reports through channel.publish(RecordTypes.MATCH_REPORT, json) and observe synced reports with channel.observeRecordsByType(RecordTypes.MATCH_REPORT).
+5. If using Compose, add HawkNetStatusBadge in the top bar wired to HawkNetInspectorSheet so scouters can see nearby Peers and sync status.
+```
+
+## Option B: Manual setup
+
+<Steps>
+
+1. **Add the JitPack repository** to `settings.gradle.kts`.
+
+   ```kotlin
+   dependencyResolutionManagement {
+       repositories {
+           google()
+           mavenCentral()
+           maven("https://jitpack.io")
+       }
+   }
+   ```
+
+2. **Add the Gradle dependencies** to your app's `build.gradle.kts`.
+
+   ```kotlin
+   dependencies {
+       implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+
+       // Optional Jetpack Compose status badge, inspector sheet, and QR dialogs
+       implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1")
+
+       // Optional opportunistic HTTP uplink and TBA downlink bridge
+       implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1")
+   }
+   ```
+
+   Android 12+ Bluetooth permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, and `BLUETOOTH_CONNECT`) are declared in `:hawk-net` and merged into your manifest automatically.
+
+3. **Create a singleton `HawkNetClient` and wire runtime permissions.**
+
+   ```kotlin
+   class MainActivity : ComponentActivity() {
+       private lateinit var mesh: HawkNetClient
+       private var channel: HawkNetChannel? = null
+
+       private val permissionLauncher = registerForActivityResult(
+           ActivityResultContracts.RequestMultiplePermissions(),
+       ) { results ->
+           if (results.values.all { it }) {
+               mesh.start()
+           }
+       }
+
+       override fun onCreate(savedInstanceState: Bundle?) {
+           super.onCreate(savedInstanceState)
+           mesh = HawkNetClient.create(this)
+
+           lifecycleScope.launch(Dispatchers.IO) {
+               // Pick one way to join or create a Channel (persisted across restarts):
+               channel = mesh.createChannel(name = "Team 2713 - Worcester")
+               // channel = mesh.joinFromUri("hawknet://v1/channel?k=...&name=Team%202713")
+               // channel = mesh.joinChannel(passphrase = "replace-with-team-secret", name = "Team 2713")
+           }
+       }
+
+       override fun onStart() {
+           super.onStart()
+           if (HawkNetClient.hasRequiredPermissions(this)) {
+               mesh.start()
+           } else {
+               permissionLauncher.launch(HawkNetClient.REQUIRED_PERMISSIONS)
+           }
+       }
+
+       override fun onStop() {
+           super.onStop()
+           mesh.stop()
+       }
+   }
+   ```
+
+4. **Publish and observe Records.**
+
+   ```kotlin
+   // Publish a match scouting report (UTF-8 JSON, max 32 KB)
+   lifecycleScope.launch(Dispatchers.IO) {
+       channel?.publish(
+           recordType = RecordTypes.MATCH_REPORT,
+           jsonPayload = reportJson,
+       )
+   }
+
+   // Observe match reports in Compose as they arrive over BLE
+   val matchReports by channel
+       .observeRecordsByType(RecordTypes.MATCH_REPORT)
+       .collectAsState(initial = emptyList())
+   ```
+
+</Steps>
+
+<Aside type="caution" title="Keep the default Service UUID in production">
+Never change `HawkNetConfig.serviceUuid` per team. Every production Peer uses `27130001-7268-7220-7363-6f7574696e67` so all teams at a venue form one BLE Mesh while Channels stay end-to-end encrypted. Override `serviceUuid` only in isolated lab or unit tests.
+</Aside>
+
+## Local co-development
+
+If you are developing `hawk-net` alongside a scouting app on the same machine, point your app's `settings.gradle.kts` at the `android/` subdirectory of your local clone:
+
+```kotlin
+includeBuild("../hawk-net/android")
+```
+
+To run the pure-JVM unit tests (including the shared conformance vectors) from `hawk-net`:
+
+```bash
+cd android
+./gradlew testDebugUnitTest
+```
+
+## Next steps
+
+- Read [Modules overview](/hawk-net/getting-started/modules/) to decide whether your app needs `:hawk-net-ui` or `:hawk-net-bridge`.
+- Follow the [Build an offline scouting app](/hawk-net/tutorials/scouting-app/) tutorial for a complete `Application`-scoped setup with Compose state and latest-wins corrections.

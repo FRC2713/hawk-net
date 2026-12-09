@@ -1,0 +1,119 @@
+---
+title: Run a background or Backbone Relay Peer
+description: Keep HawkNet relaying with the screen off using HawkNetService and configure dedicated Lead Scout or pit Backbone tablets.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+Foreground-only scouting apps do not need a background service. For mentor pocket relays, dedicated pit tablets, or Lead Scout tablets that must keep syncing with the screen locked, `:hawk-net` includes an opt-in `connectedDevice` Foreground Service (`HawkNetService`) and configurable `HawkNetRelayRole` / `HawkNetPowerMode` settings.
+
+## Enable screen-off relaying with `HawkNetService`
+
+<Steps>
+
+1. **Declare permissions and the service in `AndroidManifest.xml`.**
+
+   `:hawk-net` intentionally does not merge foreground-service permissions automatically. Add them only in apps that opt into background relaying:
+
+   ```xml
+   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+   <application>
+       <service
+           android:name="org.frc2713.hawknet.HawkNetService"
+           android:exported="false"
+           android:foregroundServiceType="connectedDevice" />
+   </application>
+   ```
+
+2. **Start and stop `HawkNetService` with your existing singleton `HawkNetClient`.**
+
+   ```kotlin
+   import org.frc2713.hawknet.HawkNetNotificationConfig
+   import org.frc2713.hawknet.HawkNetService
+
+   fun startBackgroundRelay(context: Context, mesh: HawkNetClient) {
+       HawkNetService.start(
+           context = context,
+           client = mesh,
+           notification = HawkNetNotificationConfig(
+               title = "HawkNet Mesh Active",
+               contentText = "Relaying encrypted scouting Records over BLE",
+           ),
+       )
+   }
+
+   fun stopBackgroundRelay(context: Context) {
+       HawkNetService.stop(context)
+   }
+   ```
+
+3. **Guard `Activity.onStop()` so the screen lock does not stop the Mesh.**
+
+   ```kotlin
+   override fun onStop() {
+       super.onStop()
+       if (!HawkNetService.isRunning.value) {
+           mesh.stop()
+       }
+   }
+   ```
+
+</Steps>
+
+<Aside type="caution" title="Always check HawkNetService.isRunning">
+Calling `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true` will shut down the BLE radio even though the foreground notification stays visible.
+</Aside>
+
+## Pin a Lead Scout or pit tablet as `BACKBONE`
+
+By default, `HawkNetConfig.relayRole` is `HawkNetRelayRole.AUTO`:
+- Plugged-in / charging tablets or active `HawkNetService` relays automatically advertise `PREFERRED`.
+- Unplugged tablets below 20% battery or in `BATTERY_SAVER` mode advertise `MINIMAL` (16 foreign pulls per session).
+- All other tablets advertise `NORMAL`.
+
+For a dedicated Lead Scout tablet, pit bridge, or zero-channel Relay Peer plugged into a battery pack, pin `BACKBONE` either at startup or live at runtime:
+
+```kotlin
+// At startup:
+val mesh = HawkNetClient.create(
+    context = applicationContext,
+    config = HawkNetConfig(
+        relayRole = HawkNetRelayRole.BACKBONE,
+        powerMode = HawkNetPowerMode.ADAPTIVE,
+    ),
+)
+
+// Or switch live from a settings toggle:
+mesh.setRelayRole(HawkNetRelayRole.BACKBONE)
+```
+
+Pinning `BACKBONE` does two things automatically (unless you passed a custom `RelayBufferConfig`):
+1. Scales the Relay Buffer from `4 MB` total / `512 KB` per foreign Channel up to **`16 MB` total / `1 MB` per foreign Channel**.
+2. Advertises `RelayWillingness.BACKBONE` (`0b11`) in the Scan Response so nearby `NORMAL` and `MINIMAL` Peers steer foreign traffic through this tablet first.
+
+## Choose the right `HawkNetPowerMode`
+
+| Mode | Behavior | Best for |
+| --- | --- | --- |
+| `ADAPTIVE` (default) | 3-tier Adaptive Trickle (`ACTIVE` -> `QUIET` at 15 s -> `IDLE` at 60 s). Snaps back to `ACTIVE` on publish or new mismatched Peer. | Standard scouter tablets and Lead Scout tablets. |
+| `BATTERY_SAVER` | Reduced radio duty cycle and advertises `MINIMAL` willingness (16 foreign pulls/session). | All-day mentor pocket relays on phone battery. |
+| `LOW_LATENCY` | Keeps radio in `ACTIVE` low-latency advertising and scanning continuously. | Peak throughput benchmarks or AC-powered pit kiosks. |
+
+You can observe live radio state and willingness on `mesh.stats`:
+
+```kotlin
+val stats by mesh.stats.collectAsState()
+// stats.radioMode (ACTIVE, QUIET, IDLE)
+// stats.localRelayWillingness (MINIMAL, NORMAL, PREFERRED, BACKBONE)
+```
+
+To wipe cached foreign Records without touching subscribed team Channels:
+
+```kotlin
+lifecycleScope.launch(Dispatchers.IO) {
+    mesh.clearRelayBuffer()
+}
+```

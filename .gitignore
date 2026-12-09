@@ -19,3 +19,8 @@ google-services.json
 .env
 .env.*
 !.env.example
+
+# Docs site (Astro Starlight)
+site/node_modules/
+site/dist/
+site/.astro/

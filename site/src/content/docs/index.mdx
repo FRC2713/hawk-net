@@ -1,0 +1,135 @@
+---
+title: hawk-net
+description: Offline BLE peer-to-peer encrypted gossip Mesh library for Android, built by Red Hawk Robotics (FRC Team 2713).
+template: splash
+hero:
+  title: Offline BLE Mesh for FRC Scouting
+  tagline: Sync immutable JSON Records across Android tablets over Bluetooth Low Energy alone. No Wi-Fi, no cell service, no per-match QR scanning.
+  image:
+    html: '<img src="/hawk-net/images/explainer/3-reports-hop-across-venue.gif" alt="A scouting report hopping tablet to tablet in the stands, then carried to the pits by a scout who walks over" width="760" height="440" />'
+  actions:
+    - text: Quickstart
+      link: /hawk-net/getting-started/quickstart/
+      icon: right-arrow
+      variant: primary
+    - text: How HawkNet works
+      link: /hawk-net/explainers/how-hawknet-works/
+      variant: secondary
+    - text: Wire protocol v1
+      link: /hawk-net/reference/wire-protocol/
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components';
+
+<div class="hawk-metrics-grid">
+  <div class="hawk-metric-card">
+    <div class="hawk-metric-value">110.1 KB/s</div>
+    <div class="hawk-metric-label">Peak BLE wire rate</div>
+    <p class="hawk-metric-sub">187 scouting reports (~375 KB raw JSON) pushed in 1.31 s on Galaxy Tab A11+.</p>
+  </div>
+  <div class="hawk-metric-card">
+    <div class="hawk-metric-value">4 s</div>
+    <div class="hawk-metric-label">1-to-N Mesh fan-out</div>
+    <p class="hawk-metric-sub">Across 7 tablets at -62 to -102 dBm across rooms, starting from the farthest tablet.</p>
+  </div>
+  <div class="hawk-metric-card">
+    <div class="hawk-metric-value">AES-256-GCM</div>
+    <div class="hawk-metric-label">End-to-end encrypted</div>
+    <p class="hawk-metric-sub">Every team shares one venue Mesh while payloads stay locked inside per-team Channels.</p>
+  </div>
+  <div class="hawk-metric-card">
+    <div class="hawk-metric-value">0 servers</div>
+    <div class="hawk-metric-label">Strictly offline core</div>
+    <p class="hawk-metric-sub">Core :hawk-net requires no INTERNET, location, or camera permissions.</p>
+  </div>
+</div>
+
+## Why teams use HawkNet
+
+FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the stands, cellular reception drops during packed matches, and scanning QR codes after every match slows down scouters. HawkNet moves scouting Records over Bluetooth Low Energy with no central server.
+
+<CardGrid>
+  <Card title="One shared venue Mesh" icon="random">
+    Every Peer uses the same 128-bit Service UUID, so neighboring teams' tablets relay opaque Envelopes across the stands. More tablets in the building means more paths to the pits.
+  </Card>
+  <Card title="Encrypted Channels with AAD" icon="approve-check-circle">
+    Records are compressed with raw DEFLATE and encrypted with AES-256-GCM. Channel metadata is bound as AAD, so relays can increment `hopCount` without reading or tampering with Records.
+  </Card>
+  <Card title="Bounded Relay Buffer" icon="setting">
+    Foreign Records live in a short-lived, quota-capped Relay Buffer (4 MB total, 512 KB per foreign Channel, 2-hour TTL, 8 max hops). Subscribed team Records are durable and never evicted.
+  </Card>
+  <Card title="Drop-in Compose UI and Bridge" icon="puzzle">
+    Add `:hawk-net-ui` for a status pill, live Mesh inspector, and CameraX QR Channel Invites. Add `:hawk-net-bridge` to sync with your backend or The Blue Alliance whenever one tablet gets signal.
+  </Card>
+</CardGrid>
+
+## Add HawkNet in two minutes
+
+<Tabs>
+  <TabItem label="Gradle (JitPack)">
+```kotlin
+// settings.gradle.kts
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://jitpack.io")
+    }
+}
+
+// app/build.gradle.kts
+dependencies {
+    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+
+    // Optional Compose status badge, inspector sheet, and QR dialogs
+    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1")
+
+    // Optional opportunistic HTTP uplink and TBA schedule downlink
+    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1")
+}
+```
+  </TabItem>
+  <TabItem label="Kotlin">
+```kotlin
+val mesh = HawkNetClient.create(context)
+val channel = mesh.createChannel(name = "Team 2713 - Worcester")
+
+// Publish an immutable JSON Record (max 32 KB UTF-8)
+channel.publish(
+    recordType = RecordTypes.MATCH_REPORT,
+    jsonPayload = reportJson,
+)
+
+// Observe synced Records in Jetpack Compose as they arrive over BLE
+val matchReports by channel
+    .observeRecordsByType(RecordTypes.MATCH_REPORT)
+    .collectAsState(initial = emptyList())
+```
+  </TabItem>
+</Tabs>
+
+## Explore the docs
+
+<CardGrid>
+  <LinkCard
+    title="How HawkNet works"
+    description="Plain-language walkthrough with animated diagrams. No networking background needed."
+    href="/hawk-net/explainers/how-hawknet-works/"
+  />
+  <LinkCard
+    title="Build an offline scouting app"
+    description="Step-by-step Android and Jetpack Compose tutorial from Gradle setup to live synced reports."
+    href="/hawk-net/tutorials/scouting-app/"
+  />
+  <LinkCard
+    title="Security and encryption"
+    description="Channel keys, opaque Channel IDs, raw DEFLATE compression, and AES-256-GCM AAD layout."
+    href="/hawk-net/explainers/security-and-encryption/"
+  />
+  <LinkCard
+    title="Wire protocol v1 and conformance"
+    description="Byte-exact BLE GATT spec and JSON test vectors for iOS, Flutter, desktop, or Raspberry Pi."
+    href="/hawk-net/reference/wire-protocol/"
+  />
+</CardGrid>

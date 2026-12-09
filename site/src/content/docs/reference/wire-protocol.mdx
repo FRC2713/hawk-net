@@ -1,0 +1,170 @@
+---
+title: Wire protocol v1
+description: Platform-neutral, byte-exact HawkNet v1 BLE GATT wire specification for Android, iOS, Flutter, desktop, and Raspberry Pi.
+---
+
+import ByteLayout from '../../../components/ByteLayout.astro';
+import SyncFlowDiagram from '../../../components/SyncFlowDiagram.astro';
+
+This specification defines HawkNet wire protocol version 1 (`v1.0.0-alpha.1`, pre-release). Any BLE implementation that follows this specification and passes the [conformance test vectors](/hawk-net/reference/conformance/) can join the shared FRC venue Mesh, relay opaque Envelopes, and decrypt Records for Channels whose 256-bit key it holds.
+
+All multi-byte integers are **big-endian** (network byte order).
+
+## 1. BLE GATT profile and UUIDs
+
+Every production HawkNet Peer MUST use the canonical 128-bit Service UUID so all teams at a venue share one Mesh.
+
+| Role | UUID | Properties / Permissions | Direction |
+| --- | --- | --- | --- |
+| Primary Service | `27130001-7268-7220-7363-6f7574696e67` | Primary GATT Service | Both |
+| `RX` Characteristic | `27130002-7268-7220-7363-6f7574696e67` | `WRITE`, `WRITE_NO_RESPONSE` / `PERMISSION_WRITE` | Client -> Server |
+| `TX` Characteristic | `27130003-7268-7220-7363-6f7574696e67` | `NOTIFY` / `PERMISSION_READ` | Server -> Client |
+| `CCCD` Descriptor (on `TX`) | `00002902-0000-1000-8000-00805f9b34fb` | `PERMISSION_READ`, `PERMISSION_WRITE` | Client enables notifications (`0x01 0x00`) |
+
+## 2. Advertising and 12-byte Scan Response
+
+Every active Peer runs as both a BLE Peripheral and a BLE Central.
+- **Advertisement packet:** Connectable, device name omitted (`includeDeviceName = false`), containing the 128-bit Primary Service UUID.
+- **Scan Response packet:** Device name omitted, containing Service Data keyed by the 128-bit Primary Service UUID with an exact 12-byte payload:
+
+<ByteLayout
+  title="12-byte Scan Response Service Data"
+  subtitle="No team numbers, Channel names, or Channel IDs ever appear here"
+  segments={[
+    {
+      offset: '0',
+      bytes: '1 B',
+      label: 'versionAndFlags',
+      tone: 'red',
+      detail: 'High nibble: v1 (0x1). Low nibble: bits 0..1 = RelayWillingness, bits 2..3 = 0. Default NORMAL = 0x11.',
+    },
+    {
+      offset: '1..4',
+      bytes: '4 B',
+      label: 'peerId',
+      tone: 'charcoal',
+      detail: 'Persistent random 4-byte Peer ID generated on first launch (8 lowercase hex chars).',
+    },
+    {
+      offset: '5..11',
+      bytes: '7 B',
+      label: 'stateDigest',
+      tone: 'teal',
+      detail: 'First 7 bytes of SHA-256 over sorted local Record UUIDs joined by 0x0A.',
+    },
+  ]}
+/>
+
+### Relay Willingness (`byte[0] & 0x03`)
+
+| Bits `0..1` | Level | Meaning |
+| --- | --- | --- |
+| `0` (`0b00`) | `MINIMAL` | Low battery (`< 20%` unplugged) or `BATTERY_SAVER`. |
+| `1` (`0b01`) | `NORMAL` | Standard battery-powered Peer (default). |
+| `2` (`0b10`) | `PREFERRED` | Plugged-in / charging Peer or opt-in `HawkNetService` relay. |
+| `3` (`0b11`) | `BACKBONE` | Explicitly pinned Lead Scout, dedicated Relay Peer, or pit bridge. |
+
+### State Digest computation
+
+1. Collect all locally stored Record UUIDs across Subscribed Channels and non-expired Relay Buffer entries.
+2. Sort UUID strings in ascending lexicographical UTF-8 order.
+3. Join with ASCII line feed `0x0A` (`\n`) and encode as UTF-8 (empty set hashes the 0-byte sequence).
+4. Compute `SHA-256` and take the first 7 bytes.
+
+### Pairwise-Hash tie-breaking
+
+1. If `localPeerId == remotePeerId`, return `false`.
+2. Order the two 4-byte IDs in ascending unsigned order as `minId`, `maxId`.
+3. Compute `h = SHA-256(minId || maxId)` over the 8 concatenated bytes.
+4. If `(h[0] & 0x01) == 1`, `maxId` initiates; if `0`, `minId` initiates.
+
+## 3. Framing, MTU chunking, and CRC32
+
+Every message sent over `RX` (`WRITE_TYPE_NO_RESPONSE`) or `TX` (`NOTIFY`) is split into frames with an 8-byte big-endian header:
+
+<ByteLayout
+  title="8-byte GATT frame header"
+  subtitle="attPayload = clamp(mtu - 3, 20, 512) | maxChunk = max(attPayload - 8, 12)"
+  segments={[
+    { offset: '0', bytes: '1 B', label: 'protocolVersion', tone: 'red', detail: 'Must be 0x01' },
+    { offset: '1', bytes: '1 B', label: 'frameType', tone: 'teal', detail: '0x01..0x06' },
+    { offset: '2..3', bytes: '2 B', label: 'transferId', tone: 'charcoal', detail: 'uint16 per direction' },
+    { offset: '4..5', bytes: '2 B', label: 'chunkIndex', tone: 'grey', detail: '0 .. totalChunks - 1' },
+    { offset: '6..7', bytes: '2 B', label: 'totalChunks', tone: 'grey', detail: 'uint16 >= 1' },
+    { offset: '8..', bytes: '0..504 B', label: 'chunkPayload', tone: 'charcoal', detail: 'Slice of message body' },
+  ]}
+/>
+
+Frame types:
+- `0x01` `MANIFEST`
+- `0x02` `WANT`
+- `0x03` `RECORD`
+- `0x04` `SYNC_DONE`
+- `0x05` `BUCKET_REQ`
+- `0x06` `BUCKET_UUIDS`
+
+### Compression and integrity
+
+- **`MANIFEST`, `WANT`, `BUCKET_REQ`, `BUCKET_UUIDS`:** `4B CRC32 (big-endian IEEE 802.3 over uncompressed bytes) || gzip(raw)`. Receivers MUST cap gunzip output at `135,168` bytes (`MAX_ENVELOPE_PAYLOAD_BYTES * 4`) and verify CRC32.
+- **`RECORD`:** `4B CRC32 (big-endian IEEE 802.3 over raw Envelope) || raw Envelope` (not gzipped on the wire, because plaintext is compressed with raw DEFLATE before AES-256-GCM encryption).
+- **`SYNC_DONE`:** Empty body (`0` bytes), sent as one 8-byte frame (`chunkIndex = 0`, `totalChunks = 1`).
+
+### Reassembly limits
+
+Receivers bound per-connection reassembly state to at most `8` concurrent transfers keyed by `(frameType, transferId)` and at most `136,192` bytes per transfer. A mismatched `totalChunks` discards the in-flight transfer.
+
+## 4. Cryptography and opaque Channel IDs
+
+- **Key size:** 32 bytes (256 bits). Random RNG key recommended; passphrase derivation uses `PBKDF2WithHmacSHA256` with salt `"hawknet-v1-channel-key-derivation"`, `600,000` iterations, minimum 12 characters with at least 4 distinct characters.
+- **Opaque `channelId`:** `SHA-256("hawknet-v1-channel-id:" || keyBytes)[0..8]`.
+- **Plaintext layout (big-endian):** `1B recordTypeLen (1..64) || recordType || 1B originPeerIdLen (1..32) || originPeerId || jsonPayload (<= 32,768 B)`.
+- **Raw DEFLATE compression:** Compress packed plaintext with raw DEFLATE (RFC 1951). Keep compressed form only if strictly smaller, setting Envelope `flags` bit 0 (`0x01`). On decrypt, inflate with a `32,866`-byte output cap.
+- **AES-256-GCM:** 12-byte random IV per Record, 128-bit (16-byte) tag, immutable Envelope prefix bound as AAD, sealed payload `12B IV || ciphertext || 16B tag` (`28..33,792` bytes).
+
+## 5. Binary Envelope format (`RECORD`, `0x03`)
+
+| Section | Field | Length | Constraints |
+| --- | --- | --- | --- |
+| **AAD** | `protocolVersion` | `1 B` | `uint8`, must be `1` |
+| **AAD** | `flags` | `1 B` | `bit 0` (`0x01`) = raw DEFLATE plaintext; `bits 1..7` reserved `0` |
+| **AAD** | `channelId` | `8 B` | Opaque derived Channel ID |
+| **AAD** | `uuidLen` | `1 B` | `uint8`, `1..64` |
+| **AAD** | `uuid` | `uuidLen B` | UTF-8 Record UUID |
+| **AAD** | `createdAtMs` | `8 B` | `int64` BE, Unix epoch milliseconds |
+| **AAD** | `ttlSec` | `4 B` | `int32` BE, non-negative, default `7200` |
+| **AAD** | `maxHops` | `1 B` | `uint8`, default `8` |
+| *Tail* | `hopCount` | `1 B` | `uint8`, `0` at origin; receiver stores `min(hopCount + 1, 255)` |
+| *Tail* | `payloadLen` | `4 B` | `int32` BE, `0..33792` |
+| *Tail* | `payloadBytes` | `payloadLen B` | `12B IV \|\| ciphertext \|\| 16B GCM tag` (`>= 28 B`) |
+
+## 6. Bucketed Merkle Manifests and Sync Session
+
+```text
+2B channelCount (uint16)
+repeat channelCount times:
+    8B channelId
+    1B flags                (bit 0 = subscribed, bit 1 = bucketed)
+    1B minHopsToSubscriber  (0 if subscribed, 1..7 known hops, 255 unknown)
+    1B encounterScore       (0..255 PRoPHET score; 255 if subscribed)
+    8B channelDigest        (first 8B of SHA-256 over sorted UTF-8 UUIDs joined by '\n')
+    if (isBucketed == 0):   // <= 32 Records
+        4B uuidCount (int32)
+        repeat uuidCount times: 1B uuidLen || uuidLen B uuid
+    if (isBucketed == 1):   // > 32 Records
+        64B bucketHashes    // 16 x 4B big-endian bucket hashes (buckets 0..15)
+```
+
+Bucket assignment for each UUID is `b = (SHA-256(uuidUtf8)[0] & 0xFF) >>> 4`. Each bucket hash is the first 4 bytes of `SHA-256` over the bucket's sorted UUIDs joined by `\n` (empty bucket: `0xe3b0c442`).
+
+<SyncFlowDiagram />
+
+## 7. Channel Invite URI format
+
+```text
+hawknet://v1/channel?k=<base64url-32B-key>&name=<optional-label>
+```
+
+- `k` (required): 32-byte key encoded as RFC 4648 Base64URL without `=` padding (43 characters).
+- `name` (optional): UTF-8 percent-encoded Channel label (`%20` for spaces).
+
+For the full canonical source document in the repository, see [`PROTOCOL.md`](https://github.com/FRC2713/hawk-net/blob/main/PROTOCOL.md).

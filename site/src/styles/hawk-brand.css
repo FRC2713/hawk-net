@@ -1,0 +1,275 @@
+/* Red Hawk Robotics (FRC 2713) brand theme for Astro Starlight
+ * Consumed hawk-brand revision: 5e7e99ed61cb263f0626428bae1e26e73598a6c0
+ */
+
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/barlow-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/barlow-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/fonts/barlow-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow';
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/fonts/barlow-latin-700-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Barlow Condensed';
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/fonts/barlow-condensed-latin-700-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Open Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/open-sans-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Open Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/open-sans-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/roboto-mono-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Roboto Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/fonts/roboto-mono-latin-700-normal.woff2') format('woff2');
+}
+
+/* Canonical Hawk Brand primitive tokens */
+:root {
+  --hawk-true-red: #BA0C2F;
+  --hawk-tone-red: #C91F43;
+  --hawk-charcoal: #333333;
+  --hawk-black: #000000;
+  --hawk-cool-grey-7: #A3A19E;
+  --hawk-light-grey: #F2F2F2;
+  --hawk-white: #FFFFFF;
+  --hawk-light-teal: #5FC7BA;
+
+  --hawk-font-heading: 'Barlow', Arial, sans-serif;
+  --hawk-font-display: 'Barlow Condensed', 'Barlow', Arial, sans-serif;
+  --hawk-font-body: 'Open Sans', Arial, sans-serif;
+  --hawk-font-figures: 'Roboto Mono', monospace;
+  --hawk-callout-rail: 4px;
+
+  /* Starlight typography */
+  --sl-font: var(--hawk-font-body);
+  --sl-font-mono: var(--hawk-font-figures);
+
+  /* Dark mode (Starlight default :root) */
+  --sl-color-accent-low: #183431;
+  --sl-color-accent: #5FC7BA;
+  --sl-color-accent-high: #A9E6DE;
+  --sl-color-white: #FFFFFF;
+  --sl-color-gray-1: #EFEFEF;
+  --sl-color-gray-2: #C8C6C4;
+  --sl-color-gray-3: #A3A19E;
+  --sl-color-gray-4: #5C5B5A;
+  --sl-color-gray-5: #333333;
+  --sl-color-gray-6: #242424;
+  --sl-color-black: #181818;
+
+  --hawk-surface-card: #242424;
+  --hawk-surface-elevated: #2D2D2D;
+  --hawk-border-subtle: #3D3D3D;
+  --hawk-ink-muted: #B8B6B3;
+}
+
+/* Light mode */
+:root[data-theme='light'] {
+  --sl-color-accent-low: #FBE6EA;
+  --sl-color-accent: #BA0C2F;
+  --sl-color-accent-high: #7E0820;
+  --sl-color-white: #1E1E1E;
+  --sl-color-gray-1: #333333;
+  --sl-color-gray-2: #4A4A4A;
+  --sl-color-gray-3: #666563;
+  --sl-color-gray-4: #A3A19E;
+  --sl-color-gray-5: #DCDAD8;
+  --sl-color-gray-6: #F2F2F2;
+  --sl-color-gray-7: #F9F9F9;
+  --sl-color-black: #FFFFFF;
+
+  --hawk-surface-card: #F2F2F2;
+  --hawk-surface-elevated: #FFFFFF;
+  --hawk-border-subtle: #D5D3D0;
+  --hawk-ink-muted: #5A5957;
+}
+
+/* Heading hierarchy */
+h1,
+.hero h1 {
+  font-family: var(--hawk-font-heading);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.hero h1 {
+  font-family: var(--hawk-font-display);
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.015em;
+}
+
+h2,
+h3,
+h4,
+.sl-markdown-content h2,
+.sl-markdown-content h3,
+.sl-markdown-content h4 {
+  font-family: var(--hawk-font-heading);
+  font-weight: 600;
+}
+
+.site-title {
+  font-family: var(--hawk-font-heading);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  gap: 0.6rem;
+}
+
+.site-title img {
+  height: 1.45rem;
+  width: auto;
+}
+
+/* Primary CTA buttons in True Red */
+.sl-link-button.primary {
+  background-color: var(--hawk-true-red);
+  border-color: var(--hawk-true-red);
+  color: var(--hawk-white);
+  font-family: var(--hawk-font-heading);
+  font-weight: 600;
+}
+
+.sl-link-button.primary:hover {
+  background-color: #9E0A28;
+  border-color: #9E0A28;
+  color: var(--hawk-white);
+}
+
+.sl-link-button.secondary,
+.sl-link-button.minimal {
+  font-family: var(--hawk-font-heading);
+  font-weight: 600;
+}
+
+/* Table headers & tabular numeric figures */
+.sl-markdown-content table th {
+  font-family: var(--hawk-font-heading);
+  font-weight: 600;
+}
+
+.hawk-figures,
+.sl-markdown-content td.num,
+.sl-markdown-content th.num {
+  font-family: var(--hawk-font-figures);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Hero polish */
+.hero {
+  padding-block: clamp(2rem, 5vw, 4rem);
+}
+
+.hero .tagline {
+  font-size: clamp(1.05rem, 1.4vw, 1.2rem);
+  line-height: 1.55;
+  max-width: 52ch;
+}
+
+.hero img {
+  border-radius: 10px;
+  border: 1px solid var(--hawk-border-subtle);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+}
+
+/* Metric strip on landing page */
+.hawk-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+  margin-block: 1.5rem 2.25rem;
+}
+
+.hawk-metric-card {
+  background: var(--hawk-surface-card);
+  border: 1px solid var(--hawk-border-subtle);
+  border-left: var(--hawk-callout-rail) solid var(--hawk-true-red);
+  border-radius: 8px;
+  padding: 1rem 1.15rem;
+  margin: 0 !important;
+}
+
+:root:not([data-theme='light']) .hawk-metric-card {
+  border-left-color: var(--hawk-light-teal);
+}
+
+.hawk-metric-value {
+  font-family: var(--hawk-font-figures);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.65rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--sl-color-white);
+  margin: 0;
+}
+
+.hawk-metric-label {
+  font-family: var(--hawk-font-heading);
+  font-weight: 600;
+  font-size: 0.9rem;
+  margin: 0.35rem 0 0.15rem;
+  color: var(--sl-color-gray-1);
+}
+
+.hawk-metric-sub {
+  font-size: 0.8rem;
+  color: var(--hawk-ink-muted);
+  margin: 0;
+  line-height: 1.35;
+}
+
+/* Aside / callout left rail accent */
+.starlight-aside {
+  border-inline-start-width: var(--hawk-callout-rail);
+}
+
+/* Prevent horizontal overflow on small screens */
+.sl-markdown-content table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}

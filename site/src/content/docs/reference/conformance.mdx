@@ -1,0 +1,36 @@
+---
+title: Conformance test vectors
+description: Language-neutral JSON test vectors that every HawkNet implementation must pass to guarantee byte-for-byte wire compatibility.
+---
+
+The `conformance/` directory in `FRC2713/hawk-net` holds shared JSON test vectors generated from `PROTOCOL.md` by an independent standard-library Python reference script (`conformance/tools/generate_vectors.py`). Any implementation (Android, iOS, Flutter, desktop, or Raspberry Pi) that passes all vectors agrees on the wire.
+
+## Vector files
+
+| File | What it tests | Spec section |
+| --- | --- | --- |
+| `conformance/vectors/tiebreak.json` | Pairwise-Hash tie-breaking: which Peer opens the GATT connection | Section 2 |
+| `conformance/vectors/state-digest.json` | 7-byte State Digest over a set of Record UUIDs | Section 2 |
+| `conformance/vectors/service-data.json` | 12-byte Scan Response Service Data encoding | Section 2 |
+| `conformance/vectors/channel-digest.json` | 8-byte `channelDigest` and all 16 Manifest bucket hashes | Section 6 |
+| `conformance/vectors/bucket-index.json` | Which Manifest bucket (`0..15`) a Record UUID maps to | Section 6 |
+
+Every file is JSON with `spec`, `description`, and a `cases` array. All byte strings are lowercase hex, and UUID lists are intentionally unsorted so sorting behavior is verified too.
+
+## Running the conformance suite
+
+- **Android (`hawk-net`):** `ConformanceVectorsTest` runs every vector file automatically as part of:
+  ```bash
+  cd android
+  ./gradlew testDebugUnitTest
+  ```
+- **Regenerating and verifying vectors in CI:**
+  ```bash
+  python3 conformance/tools/generate_vectors.py
+  git diff --exit-code conformance/vectors
+  ```
+- **Other platforms:** Point your test suite directly at `conformance/vectors/` (or pin a release tag of `FRC2713/hawk-net`) rather than copying the JSON files by hand, so new cases are picked up automatically.
+
+## Planned vector coverage
+
+Future conformance additions will cover Channel key and `channelId` derivation, AES-256-GCM Envelope encryption with AAD and raw DEFLATE, binary `RECORD`/`MANIFEST`/`WANT`/`BUCKET_REQ`/`BUCKET_UUIDS` encoding, MTU framing with CRC32, and Channel Invite URI parsing.

@@ -1,0 +1,125 @@
+---
+interface BarItem {
+  label: string;
+  value: number;
+  displayValue: string;
+  detail?: string;
+  tone?: 'red' | 'teal';
+}
+
+interface Props {
+  title: string;
+  caption?: string;
+  max: number;
+  items: BarItem[];
+}
+
+const { title, caption, max, items } = Astro.props;
+---
+
+<div class="bench-chart">
+  <div class="bench-title">{title}</div>
+  {caption && <p class="bench-caption">{caption}</p>}
+  <div class="bench-rows">
+    {
+      items.map((item) => {
+        const pct = Math.max(4, Math.min(100, (item.value / max) * 100));
+        return (
+          <div class="bench-row">
+            <div class="bench-row-head">
+              <span class="bench-label">{item.label}</span>
+              <span class="bench-val hawk-figures">{item.displayValue}</span>
+            </div>
+            <div class="bench-track" aria-hidden="true">
+              <div
+                class={`bench-fill tone-${item.tone ?? 'red'}`}
+                style={`width: ${pct.toFixed(1)}%;`}
+              />
+            </div>
+            {item.detail && <div class="bench-detail">{item.detail}</div>}
+          </div>
+        );
+      })
+    }
+  </div>
+</div>
+
+<style>
+  .bench-chart {
+    margin: 1.5rem 0;
+    padding: 1.15rem 1.25rem;
+    border-radius: 10px;
+    background: var(--hawk-surface-card);
+    border: 1px solid var(--hawk-border-subtle);
+  }
+
+  .bench-title {
+    font-family: var(--hawk-font-heading);
+    font-weight: 700;
+    font-size: 1rem;
+    color: var(--sl-color-white);
+  }
+
+  .bench-caption {
+    margin: 0.25rem 0 1rem !important;
+    font-size: 0.85rem;
+    color: var(--hawk-ink-muted);
+  }
+
+  .bench-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .bench-row {
+    margin: 0 !important;
+  }
+
+  .bench-row-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin-bottom: 0.3rem;
+  }
+
+  .bench-label {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--sl-color-gray-1);
+  }
+
+  .bench-val {
+    font-weight: 700;
+    font-size: 0.92rem;
+    color: var(--sl-color-white);
+    white-space: nowrap;
+  }
+
+  .bench-track {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--hawk-border-subtle);
+    overflow: hidden;
+  }
+
+  .bench-fill {
+    height: 100%;
+    border-radius: 999px;
+  }
+
+  .bench-fill.tone-red {
+    background: var(--hawk-true-red);
+  }
+
+  .bench-fill.tone-teal {
+    background: var(--hawk-light-teal);
+  }
+
+  .bench-detail {
+    margin-top: 0.25rem;
+    font-size: 0.78rem;
+    color: var(--hawk-ink-muted);
+  }
+</style>
