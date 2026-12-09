@@ -41,8 +41,9 @@ import org.frc2713.hawknet.protocol.RecordPlaintext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.security.SecureRandom
 import java.util.Locale
-import java.util.UUID
+import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -57,6 +58,11 @@ internal class MeshEngine(
     private val onLog: (String) -> Unit = {},
     private val candidateScorer: SyncCandidateScorer = LinkQualityCandidateScorer(),
     private val powerStateProvider: DevicePowerStateProvider = StaticDevicePowerStateProvider(),
+    /**
+     * Source for Record UUIDs, Channel keys and AES-GCM IVs. Production always uses [SecureRandom]; only the
+     * deterministic simulator passes a seeded source. [MeshEngine] is internal, so no public API reaches this.
+     */
+    private val random: Random = SecureRandom(),
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val closed = AtomicBoolean(false)
@@ -258,8 +264,13 @@ internal class MeshEngine(
 
     internal fun isScopeActiveForTest(): Boolean = scope.isActive
 
+    internal fun randomSourceForTest(): Random = random
+
+    /** Generates a new random Record UUID from this engine's randomness source. */
+    fun newRecordUuid(): String = HawkNetCrypto.generateRecordUuid(random)
+
     suspend fun createChannel(name: String? = null): HawkNetChannel {
-        val keyBytes = HawkNetCrypto.generateChannelKey()
+        val keyBytes = HawkNetCrypto.generateChannelKey(random)
         return joinChannel(keyBytes, name)
     }
 
@@ -351,7 +362,7 @@ internal class MeshEngine(
         channelIdHex: String,
         recordType: String,
         jsonPayload: String,
-        uuid: String = UUID.randomUUID().toString(),
+        uuid: String = newRecordUuid(),
         ttlSec: Int = HawkNetProtocol.DEFAULT_TTL_SEC,
     ): HawkNetRecord {
         require(ttlSec >= 0) { "ttlSec must be non-negative" }
@@ -372,6 +383,7 @@ internal class MeshEngine(
             createdAtMs = now,
             ttlSec = ttlSec,
             plaintext = plaintext,
+            random = random,
         )
         val inserted = store.insertIgnore(envelope.toStored(receivedAtMs = now))
         if (!inserted) {

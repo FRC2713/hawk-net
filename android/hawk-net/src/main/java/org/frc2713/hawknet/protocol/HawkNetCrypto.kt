@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Random
 import java.util.zip.Deflater
 import java.util.zip.Inflater
 import javax.crypto.Cipher
@@ -39,13 +40,23 @@ internal object HawkNetCrypto {
     const val MAX_PLAINTEXT_BYTES = 1 + HawkNetProtocol.MAX_RECORD_TYPE_BYTES + 1 + 32 +
         HawkNetProtocol.MAX_RECORD_JSON_BYTES
 
-    private val secureRandom = SecureRandom()
+    /** Production randomness source; callers may pass a different [Random] only from internal code. */
+    private val secureRandom: Random = SecureRandom()
 
     private val deflaters = ThreadLocal.withInitial { Deflater(Deflater.BEST_COMPRESSION, true) }
     private val inflaters = ThreadLocal.withInitial { Inflater(true) }
 
-    fun generateChannelKey(): ByteArray {
-        return ByteArray(HawkNetProtocol.CHANNEL_KEY_BYTES).also { secureRandom.nextBytes(it) }
+    fun generateChannelKey(random: Random = secureRandom): ByteArray {
+        return ByteArray(HawkNetProtocol.CHANNEL_KEY_BYTES).also { random.nextBytes(it) }
+    }
+
+    /** Generates a version 4 (random) Record UUID string from [random], matching [java.util.UUID.randomUUID]'s layout. */
+    fun generateRecordUuid(random: Random = secureRandom): String {
+        val bytes = ByteArray(16).also { random.nextBytes(it) }
+        bytes[6] = ((bytes[6].toInt() and 0x0F) or 0x40).toByte()
+        bytes[8] = ((bytes[8].toInt() and 0x3F) or 0x80).toByte()
+        val buf = ByteBuffer.wrap(bytes)
+        return java.util.UUID(buf.long, buf.long).toString()
     }
 
     fun deriveKeyFromPassphrase(passphrase: String): ByteArray {
@@ -92,6 +103,7 @@ internal object HawkNetCrypto {
         maxHops: Int = HawkNetProtocol.DEFAULT_MAX_HOPS,
         flags: Int = HawkNetProtocol.DEFAULT_ENVELOPE_FLAGS,
         plaintext: RecordPlaintext,
+        random: Random = secureRandom,
     ): RecordEnvelope {
         require(keyBytes.size == HawkNetProtocol.CHANNEL_KEY_BYTES) {
             "Channel key must be ${HawkNetProtocol.CHANNEL_KEY_BYTES} bytes"
@@ -104,7 +116,7 @@ internal object HawkNetCrypto {
         } else {
             flags and HawkNetProtocol.ENVELOPE_FLAG_DEFLATE.inv()
         }
-        val iv = ByteArray(GCM_IV_BYTES).also { secureRandom.nextBytes(it) }
+        val iv = ByteArray(GCM_IV_BYTES).also { random.nextBytes(it) }
 
         val template = RecordEnvelope(
             protocolVersion = HawkNetProtocol.PROTOCOL_VERSION,
