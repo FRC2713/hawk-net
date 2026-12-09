@@ -101,7 +101,8 @@ Specifically:
 4. **Publish and observe Records.**
 
    ```kotlin
-   // Publish a match scouting report (UTF-8 JSON, max 32 KB)
+   // Publish a match scouting report (UTF-8 JSON, max 32 KB;
+   // throws DuplicateRecordException if uuid already exists)
    lifecycleScope.launch(Dispatchers.IO) {
        channel?.publish(
            recordType = RecordTypes.MATCH_REPORT,
@@ -109,10 +110,12 @@ Specifically:
        )
    }
 
-   // Observe match reports in Compose as they arrive over BLE
-   val matchReports by channel
-       .observeRecordsByType(RecordTypes.MATCH_REPORT)
-       .collectAsState(initial = emptyList())
+   // Observe match reports in Compose with lifecycle awareness as they arrive over BLE
+   val joinedChannels by mesh.joinedChannels.collectAsStateWithLifecycle()
+   val activeChannel = joinedChannels.firstOrNull()
+   val matchReports by remember(activeChannel) {
+       activeChannel?.observeRecordsByType(RecordTypes.MATCH_REPORT) ?: flowOf(emptyList())
+   }.collectAsStateWithLifecycle(initialValue = emptyList())
    ```
 
 </Steps>

@@ -64,7 +64,7 @@ Foreground-only scouting apps do not need a background service. For mentor pocke
 </Steps>
 
 <Aside type="caution" title="Always check HawkNetService.isRunning">
-Calling `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true` will shut down the BLE radio even though the foreground notification stays visible.
+Calling `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true` will shut down the BLE radio even though the foreground notification stays visible. `isRunning` flips to `true` synchronously when `start()` is called; observe `HawkNetService.state` or `HawkNetService.lastError` to detect Android 14+ foreground-start failures.
 </Aside>
 
 ## Pin a Lead Scout or pit tablet as `BACKBONE`
@@ -105,7 +105,7 @@ Pinning `BACKBONE` does two things automatically (unless you passed a custom `Re
 You can observe live radio state and willingness on `mesh.stats`:
 
 ```kotlin
-val stats by mesh.stats.collectAsState()
+val stats by mesh.stats.collectAsStateWithLifecycle()
 // stats.radioMode (ACTIVE, QUIET, IDLE)
 // stats.localRelayWillingness (MINIMAL, NORMAL, PREFERRED, BACKBONE)
 ```

@@ -9,24 +9,24 @@ All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `eng
 
 | Type | Key members and purpose |
 | --- | --- |
-| `HawkNetClient` | Process-wide entry point: `create(context, config)`, `start()`, `stop()`, `createChannel(name)`, `joinChannel(passphrase, name)`, `joinFromUri(uri)`, `getChannel(channelIdHex)`, `setRelayRole(role)`, `clearRelayBuffer()`, `observeRawEnvelopes()`, `peerIdHex`, `displayLabel`, `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions(context)`. |
-| `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish(recordType, jsonPayload, uuid, ttlSec, maxHops)`, `observeRecords()`, `observeRecordsByType(recordType)`, `observeRawEnvelopes()`, `getLatestByType(recordType)`, `clearLocalRecords()`, `toInviteUri()`, `leave()`. |
+| `HawkNetClient` | Process-wide entry point (`AutoCloseable`): `create(context, config)`, `start()` (returns `HawkNetStartResult`), `stop()`, `close()`, `awaitReady()`, `createChannel(name)`, `joinChannel(passphrase, name)`, `joinFromUri(uri)`, `getChannel(channelIdHex)`, `setRelayRole(role)`, `clearRelayBuffer()`, `observeRawEnvelopes()`, `peerIdHex`, `displayLabel`, `state` (`StateFlow<HawkNetState>`), `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS` (defensive copy), `hasRequiredPermissions(context)`. |
+| `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish(recordType, jsonPayload, uuid, ttlSec, maxHops)` (throws `DuplicateRecordException` on duplicate UUID), `observeRecords()`, `observeRecordsByType(recordType)`, `observeRawEnvelopes()`, `getLatestByType(recordType)`, `clearLocalRecords()`, `toInviteUri()`, `leave()`. |
+| `HawkNetChannelInvite` | Public Channel Invite validator (`parseMetadata`, `isValid`, `HawkNetChannelInviteMetadata`) without exposing raw symmetric key bytes; parse errors and `toString()` redact secrets. |
 | `HawkNetRecord` | Decrypted immutable Record: `uuid`, `channelIdHex`, `recordType`, `jsonPayload`, `originPeerId`, `hopCount`, `createdAtMs`, `receivedAtMs`. |
 | `HawkNetEnvelope` | Raw encrypted wire Envelope exposed for blind export without decryption (`protocolVersion`, `flags`, `channelIdHex`, `uuid`, `createdAtMs`, `ttlSec`, `maxHops`, `hopCount`, `payloadBytes`). |
 | `HawkNetPeer` | Live neighbor snapshot: `peerIdHex`, `address`, `rssi`, `digestHex`, `relayWillingness`, `isInSync`, `isSyncing`, `weInitiate`, `lastSeenMs`. |
-| `HawkNetStats` | Privacy-preserving live Mesh telemetry: `nearbyPeersTotal`, `nearbySameChannelPeers`, `subscribedRecordCount`, `relayBufferRecordCount`, `relayBufferBytes`, `recordsRelayedForOthers`, `radioMode`, `localRelayWillingness`. |
+| `HawkNetStats` | Privacy-preserving live Mesh telemetry: `nearbyPeersTotal`, `nearbySameChannelPeers`, `subscribedRecordCount`, `relayBufferRecordCount`, `relayBufferBytes`, `relayBufferMaxBytes`, `recordsRelayedForOthers`, `radioMode`, `localRelayWillingness`. |
 | `HawkNetConfig` | Configuration: `serviceUuid` (keep `DEFAULT_SERVICE_UUID` in production), `databaseName`, `relayBuffer`, `powerMode` (`ADAPTIVE`, `LOW_LATENCY`, `BATTERY_SAVER`), `relayRole` (`AUTO`, `BACKBONE`, `PREFERRED`, `NORMAL`, `MINIMAL`). |
 | `RelayBufferConfig` | Foreign Record caps: `maxTotalBytes` (`4 MB`, or `16 MB` on `BACKBONE`), `maxPerChannelBytes` (`512 KB`, or `1 MB` on `BACKBONE`), `foreignTtlSec` (`7200`), `maxHops` (`8`), `maxForeignPullPerSession` (`64`, or `16` on `MINIMAL`). |
 | `RecordTypes` | Standard Record Type tags: `MATCH_REPORT`, `SCHEDULE`, `ASSIGNMENT`, `HEARTBEAT`, `SUPER_SCOUT_NOTE`, `PIT_REPORT`. Any non-blank UTF-8 string up to 64 bytes is accepted. |
-| `HawkNetChannelInvite` | Core URI parser and metadata validator (`parseMetadata(uri)`). |
-| `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `updateNotification`, `setClientProvider`, `isRunning`). |
+| `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `attachClient`, `detachClient`, `updateNotification`, `setClientProvider`, `isRunning`, `state`, `lastError`). |
 | `HawkNetNotificationConfig` | Notification channel, title, text, icon, tap intent, and stop action label for `HawkNetService`. |
 
 ## `:hawk-net-ui` (`org.frc2713.hawknet.ui`)
 
 | Type | Key members and purpose |
 | --- | --- |
-| `HawkNetStatusBadge` | Compact status pill showing stopped, scanning, active, or syncing state and nearby Peer count. |
+| `HawkNetStatusBadge` | Compact status pill showing stopped, scanning, active, syncing, or error (`HawkNetBadgeStatus.ERROR` with reason-specific labels) and nearby Peer count. |
 | `HawkNetInspectorSheet` / `HawkNetInspectorContent` | Material 3 bottom sheet and embeddable body displaying `HawkNetStats`, Relay Buffer usage, subscribed Channels, and nearby Peers. |
 | `HawkNetPeerRow` / `HawkNetMetricTile` | Reusable Peer row and metric tile building blocks for custom diagnostics screens. |
 | `ChannelInviteQrDialog` / `ChannelInviteQrCard` / `ChannelInviteQrCode` | Vector QR code generator and shareable URI card for `hawknet://v1/channel?...` invites. |
@@ -38,8 +38,8 @@ All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `eng
 
 | Type | Key members and purpose |
 | --- | --- |
-| `HawkNetUplinkBridge` | Opportunistic HTTP POST uplink with per-endpoint UUID deduplication (`startDecryptedUplink`, `startBlindEnvelopeUplink`, `uploadRecords`, `uploadEnvelopes`). |
-| `HawkNetDownlinkBridge` | Opportunistic HTTP GET poller with `ETag` / `If-None-Match` caching and content deduplication (`pullOnce`, `startPolling`, `DownlinkConfig.forTba`). |
+| `HawkNetUplinkBridge` | Opportunistic HTTP POST uplink with per-endpoint UUID deduplication, exponential-backoff retries, and `onResult`/`onError` diagnostics (`startDecryptedUplink`, `startBlindEnvelopeUplink`, `uploadRecords`, `uploadEnvelopes`). |
+| `HawkNetDownlinkBridge` | Opportunistic HTTP GET poller with `ETag` / `If-None-Match` caching, automatic `<= 32 KB` JSON array chunking (`tbaMatchesParser`, `chunkedJsonArrayParser`), content deduplication, and `onResult`/`onError` callbacks (`pullOnce`, `startPolling`, `DownlinkConfig.forTba`). |
 | `BridgeHttpClient` / `UrlConnectionBridgeHttpClient` | Zero-dependency HTTP transport interface and JDK `HttpURLConnection` default (`https://` enforced, redirects disabled, 4 MB response cap). |
 | `UploadedRecordStore` / `SharedPreferencesUploadedRecordStore` | Local deduplication store preventing duplicate uploads across restarts. |
 
@@ -47,7 +47,7 @@ All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `eng
 
 1. **Keep `HawkNetConfig.DEFAULT_SERVICE_UUID` in production.** Never change `serviceUuid` per team.
 2. **Respect payload limits.** `jsonPayload` must be valid UTF-8 under `32 KB` (`32,768` bytes); `recordType` must be non-blank and at most `64` UTF-8 bytes.
-3. **Treat Records as immutable.** Publish a new Record with a new UUID for corrections and resolve latest-wins by `createdAtMs`.
+3. **Treat Records as immutable.** Publishing with a duplicate `uuid` throws `DuplicateRecordException`. Publish a new Record with a new UUID for corrections and resolve latest-wins by `createdAtMs`.
 4. **Never publish in tight loops or Compose recomposition.** Trigger `publish()` only on explicit user actions or throttled background jobs.
 5. **Never hardcode real Channel keys or passphrases in public git repos.** Generate keys at runtime via `createChannel()` and share via QR.
-6. **Keep `HawkNetClient` singleton-scoped.** Create one instance per process and pass it to `HawkNetService` if using screen-off relaying.
+6. **Keep `HawkNetClient` singleton-scoped.** Create one instance per process (in `Application` or a retained `ViewModel`) and pass it to `HawkNetService` if using screen-off relaying. `HawkNetClient.create(...)` rejects duplicate live clients for the same `serviceUuid`; call `close()` (`AutoCloseable`) if tearing down permanently. Observe `client.state` (`HawkNetState.Stopped` / `Running` / `Error`) or check the `HawkNetStartResult` returned by `start()`.
