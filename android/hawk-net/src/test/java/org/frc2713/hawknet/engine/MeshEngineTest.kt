@@ -561,7 +561,7 @@ class MeshEngineTest {
         val store = InMemoryMeshLocalStore()
         val id = PeerIdentity.fromHex("c1c2c3c4")
         val engine = MeshEngine(id, store, bus.registerPeer(id.peerIdHex, address = "SIM:C1"), config = fastTestConfig())
-        val channel = engine.joinChannel(passphrase = "cache-test", name = "Cache")
+        val channel = engine.joinChannel(passphrase = "cache-test-passphrase", name = "Cache")
         val uuid = "cccccccc-0000-0000-0000-000000000001"
 
         channel.publish(RecordTypes.MATCH_REPORT, """{"v":1}""", uuid = uuid)
@@ -569,7 +569,7 @@ class MeshEngineTest {
 
         // Same UUID, different ciphertext (fresh IV) -> cache must miss and decrypt the new Envelope.
         channel.clearLocalRecords()
-        val key = HawkNetCrypto.deriveKeyFromPassphrase("cache-test")
+        val key = HawkNetCrypto.deriveKeyFromPassphrase("cache-test-passphrase")
         val replacement = HawkNetCrypto.sealEnvelope(
             keyBytes = key,
             uuid = uuid,

@@ -1,8 +1,10 @@
 package org.frc2713.hawknet.engine
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -59,6 +61,14 @@ private class SyncSessionEndpoint(
     private val writeMutex = Mutex()
     private val reassembler = FrameReassembler()
     private var remoteManifest: List<ChannelManifest>? = null
+    private var manifestReceived = false
+    private var bucketReqReceived = false
+    private var wantReceived = false
+    private var awaitingBucketUuids = false
+    private var bucketUuidsReceived = false
+    private var wantSent = false
+    private var remoteDoneReceived = false
+    private val pendingWantedKeys = HashSet<RecordKey>()
 
     var recordsSent = 0
         private set
@@ -87,9 +97,16 @@ private class SyncSessionEndpoint(
         }
     }
 
-    /** Pumps inbound frames until the connection closes. Exceptions end the Sync Session. */
-    suspend fun receiveLoop() {
-        for (frame in connection.incomingFrames) {
+    /** Pumps inbound frames until the connection closes or an idle/session timeout fires. Exceptions end the Sync Session. */
+    suspend fun receiveLoop(idleFrameTimeoutMs: Long? = null) {
+        while (true) {
+            val result = if (idleFrameTimeoutMs != null) {
+                withTimeout(idleFrameTimeoutMs) { connection.incomingFrames.receiveCatching() }
+            } else {
+                connection.incomingFrames.receiveCatching()
+            }
+            if (result.isClosed) break
+            val frame = result.getOrNull() ?: break
             wireBytesReceived += frame.size
             val message = try {
                 reassembler.onFrame(frame)
@@ -107,6 +124,10 @@ private class SyncSessionEndpoint(
     private suspend fun handle(message: HawkNetMessage) {
         when (message) {
             is HawkNetMessage.Manifest -> {
+                if (manifestReceived) {
+                    throw IllegalStateException("Duplicate MANIFEST from $peerLabel")
+                }
+                manifestReceived = true
                 remoteManifest = message.channels
                 val local = snapshot()
                 callbacks.onRemoteManifest(message.channels)
@@ -119,12 +140,17 @@ private class SyncSessionEndpoint(
                 if (bucketReqs.isEmpty()) {
                     sendWant(message.channels, summary)
                 } else {
+                    awaitingBucketUuids = true
                     log("$summary -> bucketReq ${bucketReqs.size} channels")
                     send(HawkNetMessage.BucketReq(bucketReqs))
                 }
             }
 
             is HawkNetMessage.BucketReq -> {
+                if (!manifestReceived || bucketReqReceived || wantReceived) {
+                    throw IllegalStateException("Unexpected BUCKET_REQ from $peerLabel")
+                }
+                bucketReqReceived = true
                 val bucketUuids = snapshot().uuidsForBucketRequests(message.requests)
                 log(
                     "$peerLabel bucketReq (${message.requests.size} channels) -> " +
@@ -134,6 +160,11 @@ private class SyncSessionEndpoint(
             }
 
             is HawkNetMessage.BucketUuids -> {
+                if (!awaitingBucketUuids || bucketUuidsReceived) {
+                    throw IllegalStateException("Unexpected BUCKET_UUIDS from $peerLabel")
+                }
+                awaitingBucketUuids = false
+                bucketUuidsReceived = true
                 val resolvedRemote = ManifestReconciler.resolveRemoteManifest(
                     remoteManifest = remoteManifest.orEmpty(),
                     bucketUuids = message.channels,
@@ -142,9 +173,14 @@ private class SyncSessionEndpoint(
             }
 
             is HawkNetMessage.Want -> {
-                log("$peerLabel wants ${message.uuids.size} records")
-                if (message.uuids.isNotEmpty()) {
-                    val envelopes = callbacks.getForwardableEnvelopes(message.uuids, remoteManifest.orEmpty())
+                if (!manifestReceived || wantReceived) {
+                    throw IllegalStateException("Unexpected WANT from $peerLabel")
+                }
+                wantReceived = true
+                val uniqueUuids = MeshSyncSession.normalizeWantedUuids(message.uuids)
+                log("$peerLabel wants ${uniqueUuids.size} records (raw=${message.uuids.size})")
+                if (uniqueUuids.isNotEmpty()) {
+                    val envelopes = callbacks.getForwardableEnvelopes(uniqueUuids, remoteManifest.orEmpty())
                     for (env in envelopes) {
                         send(HawkNetMessage.Record(env.toRecordEnvelope()))
                         callbacks.onRecordSent(env)
@@ -156,12 +192,24 @@ private class SyncSessionEndpoint(
             }
 
             is HawkNetMessage.Record -> {
+                if (!wantSent || remoteDoneReceived) {
+                    throw IllegalStateException("Unexpected RECORD from $peerLabel")
+                }
+                val recordKey = RecordKey(message.envelope.channelIdHex, message.envelope.uuid)
+                if (!pendingWantedKeys.remove(recordKey)) {
+                    log("rejected unsolicited/duplicate record ${message.envelope.uuid.take(8)} from $peerLabel")
+                    return
+                }
                 if (callbacks.onRecordReceived(message.envelope)) {
                     recordsReceived++
                 }
             }
 
             HawkNetMessage.SyncDone -> {
+                if (!wantSent || remoteDoneReceived) {
+                    throw IllegalStateException("Unexpected SYNC_DONE from $peerLabel")
+                }
+                remoteDoneReceived = true
                 log("$peerLabel finished pushing")
                 remoteDone.complete(Unit)
             }
@@ -170,6 +218,16 @@ private class SyncSessionEndpoint(
 
     private suspend fun sendWant(remote: List<ChannelManifest>, summary: String) {
         val want = callbacks.computeWantedUuids(remote)
+        val wantSet = want.toHashSet()
+        pendingWantedKeys.clear()
+        for (ch in remote) {
+            for (uuid in ch.uuids) {
+                if (uuid in wantSet) {
+                    pendingWantedKeys.add(RecordKey(ch.channelIdHex, uuid))
+                }
+            }
+        }
+        wantSent = true
         log("$summary -> want ${want.size}")
         send(HawkNetMessage.Want(want))
     }
@@ -181,6 +239,14 @@ private class SyncSessionEndpoint(
 }
 
 internal object MeshSyncSession {
+    /** Hard cap on unique UUIDs serviced from a single remote `WANT` to prevent BLE amplification. */
+    const val MAX_WANT_UUIDS = 4_096
+    const val DEFAULT_SERVER_SESSION_TIMEOUT_MS = 90_000L
+    const val DEFAULT_IDLE_FRAME_TIMEOUT_MS = 20_000L
+
+    fun normalizeWantedUuids(uuids: List<String>): List<String> =
+        uuids.asSequence().distinct().take(MAX_WANT_UUIDS).toList()
+
     suspend fun runClient(
         scope: CoroutineScope,
         connection: MeshConnection,
@@ -252,6 +318,8 @@ internal object MeshSyncSession {
     suspend fun runServer(
         connection: MeshConnection,
         callbacks: MeshSyncCallbacks,
+        timeoutMs: Long = DEFAULT_SERVER_SESSION_TIMEOUT_MS,
+        idleFrameTimeoutMs: Long = DEFAULT_IDLE_FRAME_TIMEOUT_MS,
     ) {
         val session = SyncSessionEndpoint(
             connection = connection,
@@ -262,7 +330,13 @@ internal object MeshSyncSession {
             replyToManifest = true,
         )
         try {
-            session.receiveLoop()
+            withTimeout(timeoutMs) {
+                session.receiveLoop(idleFrameTimeoutMs = idleFrameTimeoutMs)
+            }
+        } catch (e: TimeoutCancellationException) {
+            session.log("session timed out for ${connection.remoteAddress} (${e.message})")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             session.log("session ended for ${connection.remoteAddress} (${e.message})")
         } finally {

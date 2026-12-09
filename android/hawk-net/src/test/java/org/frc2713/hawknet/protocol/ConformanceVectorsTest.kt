@@ -98,4 +98,14 @@ class ConformanceVectorsTest {
             }
         }
     }
+
+    @Test
+    fun passphraseKdf() {
+        for (case in cases("passphrase-kdf.json")) {
+            val passphrase = case.getString("passphrase")
+            val key = HawkNetCrypto.deriveKeyFromPassphrase(passphrase)
+            assertEquals(passphrase, case.getString("keyHex"), HawkNetProtocol.toHex(key))
+            assertEquals(passphrase, case.getString("channelIdHex"), HawkNetCrypto.deriveChannelIdHex(key))
+        }
+    }
 }

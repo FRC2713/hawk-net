@@ -18,6 +18,9 @@ DIGEST_BYTES = 7
 CHANNEL_DIGEST_BYTES = 8
 BUCKET_COUNT = 16
 BUCKET_HASH_BYTES = 4
+PBKDF2_SALT = b"hawknet-v1-channel-key-derivation"
+PBKDF2_ITERATIONS = 600_000
+CHANNEL_ID_DOMAIN = b"hawknet-v1-channel-id:"
 
 
 def sha256_over_sorted(uuids):
@@ -53,6 +56,12 @@ def initiator(a, b):
     lo, hi = sorted([a, b])
     h = hashlib.sha256(bytes.fromhex(lo) + bytes.fromhex(hi)).digest()
     return hi if h[0] & 0x01 else lo
+
+
+def derive_passphrase_key(passphrase):
+    key = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), PBKDF2_SALT, PBKDF2_ITERATIONS, dklen=32)
+    channel_id = hashlib.sha256(CHANNEL_ID_DOMAIN + key).digest()[:8]
+    return key.hex(), channel_id.hex()
 
 
 def uuid_n(n):
@@ -135,6 +144,21 @@ def main():
         "Two Peer IDs -> the Peer ID that opens the GATT connection (null when the IDs are equal). "
         "Check both orderings: each Peer must reach the same answer.",
         [{"peerA": a, "peerB": b, "initiator": initiator(a, b)} for a, b in pairs],
+    )
+
+    passphrases = [
+        "red-hawks-2713",
+        "team-2713-pit-scouts",
+    ]
+    kdf_cases = []
+    for p in passphrases:
+        key_hex, ch_id_hex = derive_passphrase_key(p)
+        kdf_cases.append({"passphrase": p, "keyHex": key_hex, "channelIdHex": ch_id_hex})
+    write(
+        "passphrase-kdf.json",
+        "§4 Channel keys and passphrase derivation",
+        "Passphrase -> 32-byte key (PBKDF2-HMAC-SHA256, 600,000 iterations) and 8-byte opaque channelId.",
+        kdf_cases,
     )
 
 

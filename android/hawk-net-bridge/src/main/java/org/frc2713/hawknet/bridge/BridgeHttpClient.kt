@@ -3,8 +3,12 @@ package org.frc2713.hawknet.bridge
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 
 data class BridgeHttpRequest(
@@ -67,21 +71,62 @@ interface BridgeHttpClient {
     suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse
 }
 
+internal fun validateHttpHeaders(headers: Map<String, String>) {
+    for ((key, value) in headers) {
+        require(key.isNotBlank()) { "HTTP header name must not be blank" }
+        require(key.none { it == '\r' || it == '\n' || it == '\u0000' || it == ':' }) {
+            "HTTP header name contains illegal characters: $key"
+        }
+        require(value.none { it == '\r' || it == '\n' || it == '\u0000' }) {
+            "HTTP header value for '$key' contains illegal control characters"
+        }
+    }
+}
+
 /**
  * Default [BridgeHttpClient] backed by JDK's [HttpURLConnection].
+ *
+ * Enforces `https://` by default (set [allowInsecureHttp] = `true` only for local development),
+ * disables automatic redirects to prevent cross-origin auth header leakage, and caps response
+ * body reads at [maxResponseBytes].
  */
 class UrlConnectionBridgeHttpClient(
     private val connectTimeoutMs: Int = 10_000,
     private val readTimeoutMs: Int = 15_000,
+    private val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
+    private val allowInsecureHttp: Boolean = false,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BridgeHttpClient {
 
+    init {
+        require(maxResponseBytes > 0) { "maxResponseBytes must be > 0" }
+    }
+
     override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse = withContext(dispatcher) {
-        val connection = (URL(request.url).openConnection() as HttpURLConnection).apply {
+        val uri = try {
+            URI(request.url)
+        } catch (e: URISyntaxException) {
+            throw IllegalArgumentException("Invalid URL: ${request.url}", e)
+        }
+        val scheme = uri.scheme?.lowercase()
+        when (scheme) {
+            "https" -> Unit
+            "http" -> require(allowInsecureHttp) {
+                "Cleartext http:// URLs are blocked by default; use https:// or opt in with allowInsecureHttp = true"
+            }
+            else -> throw IllegalArgumentException("Unsupported URL scheme: ${uri.scheme}")
+        }
+        validateHttpHeaders(request.headers)
+
+        val rawConnection = URL(request.url).openConnection()
+        val connection = (rawConnection as? HttpURLConnection)
+            ?: throw IllegalArgumentException("URL did not resolve to an HTTP connection: ${request.url}")
+        connection.apply {
             requestMethod = request.method
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             useCaches = false
+            instanceFollowRedirects = false
             for ((key, value) in request.headers) {
                 setRequestProperty(key, value)
             }
@@ -99,12 +144,16 @@ class UrlConnectionBridgeHttpClient(
             }
 
             val statusCode = connection.responseCode
+            val contentLength = connection.contentLengthLong
+            if (contentLength > maxResponseBytes.toLong()) {
+                throw IOException("HTTP response Content-Length ($contentLength) exceeds maxResponseBytes ($maxResponseBytes)")
+            }
             val stream = try {
                 if (statusCode in 200..399) connection.inputStream else connection.errorStream
             } catch (_: IOException) {
                 connection.errorStream
             }
-            val responseBytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val responseBytes = stream?.use { readBounded(it, maxResponseBytes) } ?: ByteArray(0)
             val responseHeaders = buildMap {
                 connection.headerFields.forEach { (key, values) ->
                     if (key != null && !values.isNullOrEmpty()) {
@@ -120,5 +169,25 @@ class UrlConnectionBridgeHttpClient(
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun readBounded(stream: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8_192)
+        var total = 0
+        while (true) {
+            val n = stream.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) {
+                throw IOException("HTTP response body exceeded maxResponseBytes ($maxBytes)")
+            }
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    companion object {
+        const val DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024 // 4 MB
     }
 }

@@ -24,6 +24,7 @@ data class UplinkConfig(
 ) {
     init {
         require(endpointUrl.isNotBlank()) { "endpointUrl must not be blank" }
+        validateHttpHeaders(headers)
     }
 }
 

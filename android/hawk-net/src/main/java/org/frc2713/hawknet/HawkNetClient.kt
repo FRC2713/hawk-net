@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import org.frc2713.hawknet.ble.AndroidBleTransport
 import org.frc2713.hawknet.ble.AndroidDevicePowerMonitor
+import org.frc2713.hawknet.data.AesGcmChannelKeyProtector
+import org.frc2713.hawknet.data.AndroidKeyStoreChannelKeyProvider
 import org.frc2713.hawknet.data.HawkNetDatabase
 import org.frc2713.hawknet.data.PeerIdentityStore
 import org.frc2713.hawknet.data.RoomMeshLocalStore
@@ -73,7 +75,13 @@ class HawkNetClient private constructor(
 
     /**
      * Joins an encrypted Channel whose 256-bit key is deterministically derived from [passphrase]
-     * using PBKDF2-HMAC-SHA256, and persists it locally.
+     * using PBKDF2-HMAC-SHA256 (600,000 iterations), and persists it locally.
+     *
+     * Prefer [createChannel] + [HawkNetChannel.toInviteUri] / [joinFromUri] (random 256-bit keys
+     * shared via QR Channel Invite) whenever possible, as passphrases are vulnerable to offline
+     * dictionary attacks against the broadcast opaque `channelId`.
+     *
+     * @throws IllegalArgumentException if [passphrase] is shorter than 12 characters or lacks character diversity.
      */
     suspend fun joinChannel(passphrase: String, name: String? = null): HawkNetChannel =
         engine.joinChannel(passphrase = passphrase, name = name)
@@ -130,7 +138,10 @@ class HawkNetClient private constructor(
             val appContext = context.applicationContext
             val db = HawkNetDatabase.getInstance(appContext, config.databaseName)
             val identityStore = PeerIdentityStore(appContext)
-            val localStore = RoomMeshLocalStore(db.recordDao(), db.channelDao())
+            val keyProtector = AesGcmChannelKeyProtector(
+                AndroidKeyStoreChannelKeyProvider.forDatabase(config.databaseName),
+            )
+            val localStore = RoomMeshLocalStore(db.recordDao(), db.channelDao(), keyProtector)
             val transport = AndroidBleTransport(
                 context = appContext,
                 serviceUuid = config.serviceUuid,

@@ -11,7 +11,10 @@ internal data class LocalManifestSnapshot(
     val uuidsByChannel: Map<String, List<String>>,
 ) {
     fun uuidsForBucketRequests(requests: List<ChannelBucketRequest>): List<ChannelBucketUuids> {
-        return requests.map { req ->
+        val seenChannels = HashSet<String>(requests.size)
+        val result = ArrayList<ChannelBucketUuids>(requests.size)
+        for (req in requests) {
+            if (!seenChannels.add(req.channelIdHex)) continue
             val channelUuids = uuidsByChannel[req.channelIdHex].orEmpty()
             val matching = if (req.bucketBitmask == HawkNetProtocol.ALL_BUCKETS_MASK) {
                 channelUuids
@@ -21,11 +24,14 @@ internal data class LocalManifestSnapshot(
                     ((req.bucketBitmask ushr bucket) and 1) != 0
                 }
             }
-            ChannelBucketUuids(
-                channelIdHex = req.channelIdHex,
-                uuids = matching,
+            result.add(
+                ChannelBucketUuids(
+                    channelIdHex = req.channelIdHex,
+                    uuids = matching,
+                ),
             )
         }
+        return result
     }
 }
 

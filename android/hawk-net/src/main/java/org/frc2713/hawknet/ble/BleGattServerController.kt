@@ -17,7 +17,62 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import org.frc2713.hawknet.engine.MeshConnection
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Bounded, thread-safe registry of active GATT server connections keyed by remote address.
+ * Extracted as pure-JVM logic so connection cap and cleanup behavior can be unit tested directly.
+ */
+internal class ServerConnectionRegistry<T>(
+    private val maxConnections: Int = DEFAULT_MAX_CONCURRENT_CONNECTIONS,
+) {
+    data class Acquisition<T>(val connection: T, val created: Boolean)
+
+    init {
+        require(maxConnections > 0) { "maxConnections must be > 0" }
+    }
+
+    private val lock = Any()
+    private val connections = HashMap<String, T>()
+
+    val size: Int
+        get() = synchronized(lock) { connections.size }
+
+    fun get(address: String): T? = synchronized(lock) { connections[address] }
+
+    /**
+     * Returns [Acquisition] or `null` if [address] is new and [maxConnections] is already reached.
+     */
+    fun getOrCreate(address: String, factory: () -> T): Acquisition<T>? = synchronized(lock) {
+        val existing = connections[address]
+        if (existing != null) return Acquisition(existing, created = false)
+        if (connections.size >= maxConnections) return null
+        val created = factory()
+        connections[address] = created
+        Acquisition(created, created = true)
+    }
+
+    fun remove(address: String): T? = synchronized(lock) { connections.remove(address) }
+
+    fun removeIfSame(address: String, expected: T): Boolean = synchronized(lock) {
+        if (connections[address] === expected) {
+            connections.remove(address)
+            true
+        } else {
+            false
+        }
+    }
+
+    fun clearAndDrain(): List<T> = synchronized(lock) {
+        val drained = connections.values.toList()
+        connections.clear()
+        drained
+    }
+
+    companion object {
+        const val DEFAULT_MAX_CONCURRENT_CONNECTIONS = 6
+    }
+}
 
 @SuppressLint("MissingPermission")
 internal class BleGattServerController(
@@ -29,7 +84,7 @@ internal class BleGattServerController(
     private var txChar: BluetoothGattCharacteristic? = null
     private var onIncomingConnection: ((MeshConnection) -> Unit)? = null
 
-    private val connectionsByAddress = ConcurrentHashMap<String, ServerMeshConnection>()
+    private val connections = ServerConnectionRegistry<ServerMeshConnection>(MAX_CONCURRENT_CONNECTIONS)
 
     /**
      * Pre-API-33 notifies go through the single shared [txChar]'s mutable `value`, so concurrent
@@ -81,20 +136,24 @@ internal class BleGattServerController(
     }
 
     fun stop() {
-        gattServer?.close()
+        val server = gattServer
         gattServer = null
         txChar = null
         onIncomingConnection = null
-        connectionsByAddress.values.forEach { it.close() }
-        connectionsByAddress.clear()
+        connections.clearAndDrain().forEach { it.close() }
+        server?.close()
     }
 
-    private fun getOrCreateConnection(device: BluetoothDevice): ServerMeshConnection {
-        var created = false
-        val conn = connectionsByAddress.computeIfAbsent(device.address) {
-            created = true
+    private fun getOrCreateConnection(device: BluetoothDevice): ServerMeshConnection? {
+        val entry = connections.getOrCreate(device.address) {
             ServerMeshConnection(device)
         }
+        if (entry == null) {
+            log("Server: connection cap ($MAX_CONCURRENT_CONNECTIONS) reached; rejecting ${device.address}")
+            runCatching { gattServer?.cancelConnection(device) }
+            return null
+        }
+        val (conn, created) = entry
         if (created) {
             onIncomingConnection?.invoke(conn)
         }
@@ -113,6 +172,7 @@ internal class BleGattServerController(
         override val incomingFrames: ReceiveChannel<ByteArray> = inbound
 
         private val sender = GattFrameSender("Server notify to ${device.address}")
+        private val closed = AtomicBoolean(false)
 
         fun onFrameReceived(bytes: ByteArray) {
             val result = inbound.trySend(bytes)
@@ -144,24 +204,29 @@ internal class BleGattServerController(
         }
 
         override fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            connections.removeIfSame(device.address, this)
             sender.cancel()
             inbound.close()
+            runCatching { gattServer?.cancelConnection(device) }
         }
     }
 
     private val callback = object : BluetoothGattServerCallback() {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                getOrCreateConnection(device)
-                log("Server: peer connected (${device.address})")
+                if (getOrCreateConnection(device) != null) {
+                    log("Server: peer connected (${device.address})")
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                connectionsByAddress.remove(device.address)?.close()
+                connections.remove(device.address)?.close()
                 log("Server: peer disconnected (${device.address})")
             }
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-            getOrCreateConnection(device).mtu = mtu
+            val conn = getOrCreateConnection(device) ?: return
+            conn.mtu = mtu
             log("Server: MTU=$mtu for ${device.address}")
         }
 
@@ -192,16 +257,19 @@ internal class BleGattServerController(
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
             }
             if (characteristic.uuid != HawkNetProtocol.RX_CHAR_UUID) return
-            getOrCreateConnection(device).onFrameReceived(value)
+            getOrCreateConnection(device)?.onFrameReceived(value)
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            connectionsByAddress[device.address]?.onNotificationSent(status)
+            connections.get(device.address)?.onNotificationSent(status)
         }
     }
 
     private companion object {
         /** Bounded per-connection inbound queue (~512 KB worst case at the max 512-byte ATT payload). */
         const val INBOUND_FRAME_CAPACITY = 1_024
+
+        /** Concurrent GATT server peer cap to stay within Android's peripheral connection slot budget. */
+        const val MAX_CONCURRENT_CONNECTIONS = ServerConnectionRegistry.DEFAULT_MAX_CONCURRENT_CONNECTIONS
     }
 }

@@ -1,0 +1,16 @@
+{
+  "spec": "PROTOCOL.md §4 Channel keys and passphrase derivation",
+  "description": "Passphrase -> 32-byte key (PBKDF2-HMAC-SHA256, 600,000 iterations) and 8-byte opaque channelId.",
+  "cases": [
+    {
+      "passphrase": "red-hawks-2713",
+      "keyHex": "0c81ca4a2849b3f53d17e0d319243e7091b46db9f4118254995d7a0b77bf461d",
+      "channelIdHex": "2fe305a8ba61eac0"
+    },
+    {
+      "passphrase": "team-2713-pit-scouts",
+      "keyHex": "682a9dae05d2363d27454180a3faa3d0567fafebd40cfe5c3583d3405094019e",
+      "channelIdHex": "0f3eabbf0f898a87"
+    }
+  ]
+}

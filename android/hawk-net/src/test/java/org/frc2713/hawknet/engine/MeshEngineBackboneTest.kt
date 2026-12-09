@@ -287,9 +287,9 @@ class MeshEngineBackboneTest {
 
         try {
             // Each Peer is on a separate foreign Channel
-            val ch1 = engineN1.joinChannel("team-1001", name = "1001")
-            val ch2 = engineN2.joinChannel("team-1002", name = "1002")
-            val ch3 = engineN3.joinChannel("team-1003", name = "1003")
+            val ch1 = engineN1.joinChannel("team-1001-passphrase", name = "1001")
+            val ch2 = engineN2.joinChannel("team-1002-passphrase", name = "1002")
+            val ch3 = engineN3.joinChannel("team-1003-passphrase", name = "1003")
             engineBackbone.joinChannel("team-2713-lead", name = "2713")
 
             val r1 = ch1.publish(RecordTypes.MATCH_REPORT, """{"team":1001}""", uuid = "10010000-0000-0000-0000-000000000001")
@@ -374,8 +374,8 @@ class MeshEngineBackboneTest {
         )
 
         try {
-            engineN1.joinChannel("team-2001", name = "2001")
-            val chN2 = engineN2.joinChannel("team-2002", name = "2002")
+            engineN1.joinChannel("team-2001-passphrase", name = "2001")
+            val chN2 = engineN2.joinChannel("team-2002-passphrase", name = "2002")
 
             engineBackbone.start()
             engineN1.start()
