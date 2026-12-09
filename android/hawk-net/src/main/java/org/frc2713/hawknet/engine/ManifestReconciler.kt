@@ -250,7 +250,8 @@ internal object ManifestReconciler {
      */
     fun computeWantedUuids(
         localSubscribedChannelIds: Set<String>,
-        localKnownUuids: Set<String>,
+        localKnownSubscribedKeys: Set<RecordKey>,
+        localKnownAllKeys: Set<RecordKey>,
         remoteManifest: List<ChannelManifest>,
         maxForeignPullPerSession: Int,
         foreignEncounterScores: Map<String, Int> = emptyMap(),
@@ -258,8 +259,8 @@ internal object ManifestReconciler {
         val wanted = ArrayList<String>()
         val seen = HashSet<String>()
 
-        fun addUnique(uuid: String) {
-            if (uuid !in localKnownUuids && seen.add(uuid)) {
+        fun addSubscribedUnique(channelIdHex: String, uuid: String) {
+            if (RecordKey(channelIdHex, uuid) !in localKnownSubscribedKeys && seen.add(uuid)) {
                 wanted.add(uuid)
             }
         }
@@ -267,14 +268,14 @@ internal object ManifestReconciler {
         // Tier 1: Mutually Subscribed Channels
         for (ch in remoteManifest) {
             if (ch.channelIdHex in localSubscribedChannelIds && ch.isSubscribed) {
-                for (uuid in ch.uuids) addUnique(uuid)
+                for (uuid in ch.uuids) addSubscribedUnique(ch.channelIdHex, uuid)
             }
         }
 
         // Tier 2: Locally Subscribed Channels relayed by remote Peer
         for (ch in remoteManifest) {
             if (ch.channelIdHex in localSubscribedChannelIds && !ch.isSubscribed) {
-                for (uuid in ch.uuids) addUnique(uuid)
+                for (uuid in ch.uuids) addSubscribedUnique(ch.channelIdHex, uuid)
             }
         }
 
@@ -285,7 +286,9 @@ internal object ManifestReconciler {
                 .asSequence()
                 .filter { it.channelIdHex !in localSubscribedChannelIds }
                 .mapNotNull { ch ->
-                    val queue = ArrayDeque(ch.uuids.filter { it !in localKnownUuids && it !in seen })
+                    val queue = ArrayDeque(
+                        ch.uuids.filter { RecordKey(ch.channelIdHex, it) !in localKnownAllKeys && it !in seen },
+                    )
                     if (queue.isEmpty()) {
                         null
                     } else {

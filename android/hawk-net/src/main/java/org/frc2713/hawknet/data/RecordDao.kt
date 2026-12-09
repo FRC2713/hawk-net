@@ -33,6 +33,12 @@ internal data class ChannelRecordCountRow(
     val recordCount: Int,
 )
 
+internal data class RecordKeyRow(
+    val channelIdHex: String,
+    val uuid: String,
+    val isRelayBuffer: Boolean,
+)
+
 @Dao
 internal interface RecordDao {
     @Query("SELECT * FROM records ORDER BY receivedAtMs DESC")
@@ -69,10 +75,13 @@ internal interface RecordDao {
     )
     suspend fun countNonRelayByChannel(): List<ChannelRecordCountRow>
 
-    @Query("SELECT EXISTS(SELECT 1 FROM records WHERE uuid = :uuid)")
-    suspend fun containsUuid(uuid: String): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM records WHERE channelIdHex = :channelIdHex AND uuid = :uuid)")
+    suspend fun contains(channelIdHex: String, uuid: String): Boolean
 
-    @Query("SELECT uuid FROM records ORDER BY uuid ASC")
+    @Query("SELECT channelIdHex, uuid, isRelayBuffer FROM records")
+    suspend fun getAllRecordKeys(): List<RecordKeyRow>
+
+    @Query("SELECT DISTINCT uuid FROM records ORDER BY uuid ASC")
     suspend fun getAllUuidsSorted(): List<String>
 
     @Query("SELECT * FROM records WHERE uuid IN (:uuids)")
@@ -81,8 +90,11 @@ internal interface RecordDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(record: RecordEntity): Long
 
-    @Query("DELETE FROM records WHERE uuid IN (:uuids)")
-    suspend fun deleteByUuids(uuids: List<String>)
+    @Query("DELETE FROM records WHERE channelIdHex = :channelIdHex AND uuid = :uuid AND isRelayBuffer = 1")
+    suspend fun deleteRelayEntry(channelIdHex: String, uuid: String)
+
+    @Query("DELETE FROM records WHERE channelIdHex = :channelIdHex AND uuid IN (:uuids)")
+    suspend fun deleteByChannelAndUuids(channelIdHex: String, uuids: List<String>)
 
     @Query("UPDATE records SET isRelayBuffer = 0 WHERE channelIdHex = :channelIdHex")
     suspend fun markChannelSubscribed(channelIdHex: String)

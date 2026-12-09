@@ -259,13 +259,13 @@ internal class MeshEngine(
     private suspend fun promoteBufferedEnvelopesForChannel(channelIdHex: String, keyBytes: ByteArray) {
         val buffered = store.getEnvelopesByChannel(channelIdHex).filter { it.isRelayBuffer }
         if (buffered.isEmpty()) return
-        val invalidUuids = buffered
+        val invalidKeys = buffered
             .filter { env ->
                 runCatching { HawkNetCrypto.openEnvelope(keyBytes, env.toRecordEnvelope()) }.isFailure
             }
-            .map { it.uuid }
-        if (invalidUuids.isNotEmpty()) {
-            store.deleteByUuids(invalidUuids)
+            .map { RecordKey(channelIdHex, it.uuid) }
+        if (invalidKeys.isNotEmpty()) {
+            store.deleteByKeys(invalidKeys)
         }
         store.markChannelSubscribed(channelIdHex)
     }
@@ -455,9 +455,20 @@ internal class MeshEngine(
 
     private suspend fun computeWantedUuids(remoteManifest: List<ChannelManifest>): List<String> {
         ensureChannelsLoaded()
+        val allRecordKeys = store.getAllRecordKeys()
+        val localKnownAllKeys = HashSet<RecordKey>(allRecordKeys.size)
+        val localKnownSubscribedKeys = HashSet<RecordKey>(allRecordKeys.size)
+        for (entry in allRecordKeys) {
+            val key = entry.key
+            localKnownAllKeys.add(key)
+            if (!entry.isRelayBuffer) {
+                localKnownSubscribedKeys.add(key)
+            }
+        }
         return ManifestReconciler.computeWantedUuids(
             localSubscribedChannelIds = channelsById.keys.toSet(),
-            localKnownUuids = store.getAllUuidsSorted().toSet(),
+            localKnownSubscribedKeys = localKnownSubscribedKeys,
+            localKnownAllKeys = localKnownAllKeys,
             remoteManifest = remoteManifest,
             maxForeignPullPerSession = effectiveRelayBufferConfig().maxForeignPullPerSession,
             foreignEncounterScores = encounterTable.scoresSnapshot(clock()),
@@ -471,15 +482,21 @@ internal class MeshEngine(
         if (uuids.isEmpty()) return emptyList()
         val now = clock()
         val effectiveConfig = effectiveRelayBufferConfig()
-        val byUuid = store.getByUuids(uuids).associateBy { it.uuid }
-        return uuids.mapNotNull { uuid ->
-            val env = byUuid[uuid] ?: return@mapNotNull null
-            if (ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig)) {
-                env
+        val byUuid = store.getByUuids(uuids).groupBy { it.uuid }
+        val result = ArrayList<StoredEnvelope>(uuids.size)
+        for (uuid in uuids.distinct()) {
+            val matches = byUuid[uuid] ?: continue
+            val forwardable = matches.filter { env ->
+                ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig)
+            }
+            if (forwardable.size <= 1) {
+                result.addAll(forwardable)
             } else {
-                null
+                // Deliver subscribed/verified envelopes before relay-buffer entries when UUIDs collide across channels.
+                result.addAll(forwardable.sortedBy { it.isRelayBuffer })
             }
         }
+        return result
     }
 
     private suspend fun handleReceivedRecord(
@@ -519,6 +536,7 @@ internal class MeshEngine(
                 hopCountOverride = nextHopCount,
                 isRelayBuffer = false,
             )
+            store.deleteRelayEntry(RecordKey(stored.channelIdHex, stored.uuid))
             store.insertIgnore(stored).also { inserted ->
                 if (inserted) cachePlaintext(stored.channelIdHex, stored.uuid, stored.payloadBytes, opened)
             }
