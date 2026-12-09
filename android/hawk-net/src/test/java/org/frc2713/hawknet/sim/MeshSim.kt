@@ -87,22 +87,52 @@ internal class MeshSim(
         val id = identity ?: seededIdentity(index)
         require(usedPeerIds.add(id.peerIdHex)) { "Duplicate Peer ID ${id.peerIdHex}" }
         val transport = SimTransport(this, "SIM:${id.peerIdHex}")
-        val dispatcher = StandardTestDispatcher(scheduler, name = "peer-$index")
-        val engine = MeshEngine(
-            identity = id,
-            store = store,
-            transport = transport,
-            config = config,
-            clock = { EPOCH_MS + scheduler.currentTime },
-            dispatcher = dispatcher,
-            powerStateProvider = powerStateProvider,
-            random = seeds.javaRandom(SimSeeds.peerRandom(index)),
-        )
-        val peer = SimPeer(this, index, id, store, transport, engine)
+        val engine = buildEngine(index, id, store, transport, config, powerStateProvider, SimSeeds.peerRandom(index))
+        val peer = SimPeer(this, index, id, store, transport, engine, config, powerStateProvider)
         transport.peer = peer
         _peers.add(peer)
         peersByAddress[transport.address] = peer
         return peer
+    }
+
+    private fun buildEngine(
+        index: Int,
+        id: PeerIdentity,
+        store: MeshLocalStore,
+        transport: SimTransport,
+        config: MeshEngineConfig,
+        powerStateProvider: DevicePowerStateProvider,
+        randomLabel: String,
+    ) = MeshEngine(
+        identity = id,
+        store = store,
+        transport = transport,
+        config = config,
+        clock = { EPOCH_MS + scheduler.currentTime },
+        dispatcher = StandardTestDispatcher(scheduler, name = "peer-$index"),
+        powerStateProvider = powerStateProvider,
+        random = seeds.javaRandom(randomLabel),
+    )
+
+    /**
+     * Cold-restarts [peer]: closes its engine, drops its open links and builds a new, stopped [MeshEngine]
+     * with the same identity and radio. [store] = the persisted store (default) or a fresh one (wipe).
+     * The new engine's randomness comes from `peer/<i>/random/restart/<n>`.
+     */
+    fun restartPeer(peer: SimPeer, store: MeshLocalStore = peer.store) {
+        peer.engine.close()
+        severLinks(peer)
+        peer.restarts++
+        peer.store = store
+        peer.engine = buildEngine(
+            peer.index, peer.identity, store, peer.transport, peer.config, peer.powerStateProvider,
+            "${SimSeeds.peerRandom(peer.index)}/restart/${peer.restarts}",
+        )
+    }
+
+    /** Drops every open link [peer] is an end of (radio off, out of range). */
+    fun severLinks(peer: SimPeer) {
+        openLinks.filter { it.client === peer || it.server === peer }.forEach { it.sever() }
     }
 
     private fun seededIdentity(index: Int): PeerIdentity {
@@ -288,10 +318,20 @@ internal class SimPeer(
     val sim: MeshSim,
     val index: Int,
     val identity: PeerIdentity,
-    val store: MeshLocalStore,
+    store: MeshLocalStore,
     val transport: SimTransport,
-    val engine: MeshEngine,
+    engine: MeshEngine,
+    val config: MeshEngineConfig = MeshEngineConfig(),
+    val powerStateProvider: DevicePowerStateProvider = StaticDevicePowerStateProvider(),
 ) {
+    /** Replaced by [MeshSim.restartPeer]. */
+    var store: MeshLocalStore = store
+        internal set
+    var engine: MeshEngine = engine
+        internal set
+    var restarts: Int = 0
+        internal set
+
     /** Scope on this Peer's dispatcher for scenario coroutines (publish, join, ...). */
     internal val scope = CoroutineScope(
         SupervisorJob() +
