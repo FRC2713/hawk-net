@@ -170,10 +170,25 @@ open class HawkNetService : Service() {
         )
 
         /**
-         * Emits `true` while [HawkNetService] is actively running in foreground mode.
+         * Emits `true` from the moment [start] is requested until [HawkNetService] stops or fails
+         * to enter foreground mode, so `if (!HawkNetService.isRunning.value) mesh.stop()` in
+         * `Activity.onStop()` is safe even before `onStartCommand()` runs.
          */
         val isRunning: StateFlow<Boolean>
             get() = controller.isRunning
+
+        /**
+         * Live lifecycle and error state of [HawkNetService].
+         */
+        val state: StateFlow<HawkNetServiceState>
+            get() = controller.state
+
+        /**
+         * Most recent foreground-start failure (e.g. Android 14+ `SecurityException`), or `null`
+         * when running cleanly.
+         */
+        val lastError: StateFlow<Throwable?>
+            get() = controller.lastError
 
         /**
          * Attaches an existing [HawkNetClient] instance for [HawkNetService] to start and stop.
@@ -233,7 +248,13 @@ open class HawkNetService : Service() {
             val appContext = context.applicationContext
             activeServiceContext = appContext
             controller.setNotificationConfig(notification)
-            appContext.startForegroundService(createStartIntent(appContext, serviceClass))
+            controller.markStartRequested()
+            try {
+                appContext.startForegroundService(createStartIntent(appContext, serviceClass))
+            } catch (t: Throwable) {
+                controller.onStartFailed("Failed to start foreground service", t)
+                throw t
+            }
         }
 
         /**
@@ -252,17 +273,23 @@ open class HawkNetService : Service() {
         }
 
         /**
-         * Stops [HawkNetService], stops its managed [HawkNetClient], and removes the foreground
-         * notification.
+         * Stops [HawkNetService], stops its managed [HawkNetClient], clears any statically
+         * attached client reference, and removes the foreground notification.
          */
         fun stop(
             context: Context,
             serviceClass: Class<out HawkNetService> = HawkNetService::class.java,
         ) {
             val appContext = context.applicationContext
-            if (controller.isRunning.value) {
-                appContext.startService(createStopIntent(appContext, serviceClass))
+            if (controller.state.value == HawkNetServiceState.Running) {
+                try {
+                    appContext.startService(createStopIntent(appContext, serviceClass))
+                } catch (_: IllegalStateException) {
+                    controller.cancelPendingStart()
+                    appContext.stopService(Intent(appContext, serviceClass))
+                }
             } else {
+                controller.cancelPendingStart()
                 appContext.stopService(Intent(appContext, serviceClass))
             }
         }

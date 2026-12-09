@@ -33,6 +33,9 @@ data class BridgeHttpRequest(
         result = 31 * result + (body?.contentHashCode() ?: 0)
         return result
     }
+
+    override fun toString(): String =
+        "BridgeHttpRequest(url=${redactUrlForLog(url)}, method=$method, headers=${redactHeadersForLog(headers)}, body=${body?.let { "${it.size} bytes" } ?: "null"})"
 }
 
 data class BridgeHttpResponse(
@@ -70,6 +73,14 @@ data class BridgeHttpResponse(
 interface BridgeHttpClient {
     suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse
 }
+
+internal fun redactUrlForLog(url: String): String {
+    val base = url.substringBefore('?').substringBefore('#')
+    return if ('?' in url) "$base?<redacted>" else base
+}
+
+internal fun redactHeadersForLog(headers: Map<String, String>): String =
+    headers.keys.joinToString(prefix = "{", postfix = "}") { "$it=<redacted>" }
 
 internal fun validateHttpHeaders(headers: Map<String, String>) {
     for ((key, value) in headers) {

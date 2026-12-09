@@ -133,16 +133,18 @@ class MeshEngineLinkQualityTest {
             nowMs.addAndGet(8_000L)
             awaitUntil { transportInit.initiatedPeerIds.count { it == idFlaky.peerIdHex } == 3 }
 
-            // Link is still failing, but flaky publishes a new record -> changed State Digest resets backoff immediately
+            // Link is still failing, but flaky publishes a new record -> changed State Digest allows a rate-limited probe
             chFlaky.publish(RecordTypes.MATCH_REPORT, """{"seq":2}""", uuid = "22222222-1111-0000-0000-000000000002")
             awaitUntil { transportInit.initiatedPeerIds.count { it == idFlaky.peerIdHex } == 4 }
 
-            // Because digest change cleared backoff, that 4th failure uses base 4s cooldown (NOT 30s!)
-            nowMs.addAndGet(3_999L)
+            // Security (#32): digest change does NOT reset consecutiveFailures to 0, so the 4th failure
+            // keeps exponential backoff (30s cap) instead of resetting back to 4s.
+            nowMs.addAndGet(29_999L)
             delay(50L)
             assertEquals(4, transportInit.initiatedPeerIds.count { it == idFlaky.peerIdHex })
 
-            // Now clear link failure before the 4s retry -> 5th attempt succeeds and syncs both records
+            // Now clear link failure before the 30s retry -> 5th attempt succeeds and syncs both records,
+            // which resets consecutiveFailures back to 0.
             bus.setLinkConnectFailure(transportInit.address, transportFlaky.address, fail = false)
             nowMs.addAndGet(1L)
             awaitUntil {

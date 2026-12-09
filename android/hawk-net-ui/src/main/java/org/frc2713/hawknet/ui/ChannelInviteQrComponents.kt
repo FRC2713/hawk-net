@@ -1,5 +1,10 @@
 package org.frc2713.hawknet.ui
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,8 +38,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,7 +122,7 @@ fun ChannelInviteQrCard(
     modifier: Modifier = Modifier,
     onCopyUri: ((String) -> Unit)? = null,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var copied by remember(inviteUri) { mutableStateOf(false) }
 
     Column(
@@ -153,7 +157,14 @@ fun ChannelInviteQrCard(
                 if (onCopyUri != null) {
                     onCopyUri(inviteUri)
                 } else {
-                    clipboard.setText(AnnotatedString(inviteUri))
+                    val clip = ClipData.newPlainText("HawkNet Channel Invite", inviteUri).apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            description.extras = PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        }
+                    }
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
                 }
                 copied = true
             },

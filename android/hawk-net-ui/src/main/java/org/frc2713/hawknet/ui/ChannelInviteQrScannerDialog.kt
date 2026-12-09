@@ -164,9 +164,22 @@ private fun CameraQrPreviewBox(
         val providerFuture = ProcessCameraProvider.getInstance(context)
         val mainExecutor = ContextCompat.getMainExecutor(context)
         var boundProvider: ProcessCameraProvider? = null
+        var boundPreview: Preview? = null
+        var boundAnalysis: ImageAnalysis? = null
+        var disposed = false
+
+        fun unbindOwned(provider: ProcessCameraProvider? = boundProvider) {
+            val owned = listOfNotNull(boundPreview, boundAnalysis)
+            if (owned.isNotEmpty()) {
+                provider?.unbind(*owned.toTypedArray())
+            }
+            boundPreview = null
+            boundAnalysis = null
+        }
 
         providerFuture.addListener(
             {
+                if (disposed) return@addListener
                 try {
                     val provider = providerFuture.get()
                     boundProvider = provider
@@ -208,7 +221,10 @@ private fun CameraQrPreviewBox(
                         }
                     }
 
-                    provider.unbindAll()
+                    // Only unbind use cases owned by this dialog so host-app CameraX use cases remain intact.
+                    unbindOwned(provider)
+                    boundPreview = preview
+                    boundAnalysis = analysis
                     provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
                 } catch (e: Exception) {
                     onError("Failed to start camera: ${e.message ?: "unknown error"}")
@@ -218,8 +234,9 @@ private fun CameraQrPreviewBox(
         )
 
         onDispose {
+            disposed = true
             try {
-                boundProvider?.unbindAll()
+                unbindOwned()
             } catch (_: Exception) {
             }
             analysisExecutor.shutdown()

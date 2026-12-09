@@ -264,6 +264,7 @@ internal interface MeshTransport {
     suspend fun updateAdvertisement(serviceData: ByteArray)
     fun updateRadioMode(radioMode: HawkNetRadioMode) {}
     fun updateScanMode(scanMode: MeshScanMode) {}
+    fun pruneDevices(activeAddresses: Set<String>) {}
     suspend fun openSession(peerAddress: String, peerIdHex: String): MeshConnection?
 }
 
@@ -285,4 +286,8 @@ internal data class MeshEngineConfig(
     val scanModeCooldownMs: Long = 15_000L,
     /** Max rate at which RSSI/lastSeen-only scan updates are pushed to the `peers` / `stats` flows. */
     val peerListPublishIntervalMs: Long = 1_000L,
+    /** Min interval between structural (new peer / digest change) `peers` flow publishes under scan floods. */
+    val structuralPeerListPublishIntervalMs: Long = 250L,
+    /** Min interval between digest-change cooldown resets for the same Peer. */
+    val digestResetCooldownMs: Long = PeerTracker.DEFAULT_DIGEST_RESET_COOLDOWN_MS,
 )

@@ -30,7 +30,7 @@ dependencies {
 }
 ```
 
-Android 12+ BLE permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`) are merged automatically from `:hawk-net`. `:hawk-net-bridge` merges `INTERNET`.
+Android 12+ BLE permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`) are merged automatically from `:hawk-net`. `:hawk-net-ui` merges `android.permission.CAMERA` for `ChannelInviteQrScannerDialog`; apps that only use `HawkNetStatusBadge` / `HawkNetInspectorSheet` can remove it in `AndroidManifest.xml` via `<uses-permission android:name="android.permission.CAMERA" tools:node="remove" />`. `:hawk-net-bridge` merges `INTERNET`.
 
 ## 2. Core setup: permissions, lifecycle, Channels, publish, observe
 
@@ -108,19 +108,22 @@ class ScoutingActivity : ComponentActivity() {
 }
 ```
 
-Observe Records in Jetpack Compose:
+Observe Records in Jetpack Compose (lifecycle-aware):
 
 ```kotlin
-val channel = mesh.joinedChannels.collectAsState().value.firstOrNull()
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+val joinedChannels by mesh.joinedChannels.collectAsStateWithLifecycle()
+val channel = joinedChannels.firstOrNull()
 val matchReports by remember(channel) {
     channel?.observeRecordsByType(RecordTypes.MATCH_REPORT) ?: flowOf(emptyList())
-}.collectAsState(initial = emptyList())
+}.collectAsStateWithLifecycle(initialValue = emptyList())
 ```
 
-Read the latest schedule or assignment from a coroutine:
+Read the latest schedule or assignment from a coroutine (call `mesh.awaitReady()` before `mesh.getChannel(id)` on cold start):
 
 ```kotlin
-val latestSchedule = channel.getLatestByType(RecordTypes.SCHEDULE)
+val latestSchedule = channel?.getLatestByType(RecordTypes.SCHEDULE)
 ```
 
 ## 3. Optional Compose UI (`:hawk-net-ui`)
@@ -210,7 +213,7 @@ HawkNetService.start(
 HawkNetService.stop(this)
 ```
 
-Do not call `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true`.
+Do not call `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true` (`isRunning` turns `true` synchronously when `start()` is called; observe `HawkNetService.state` or `HawkNetService.lastError` to detect Android 14+ foreground-start failures).
 
 ## 5. Optional Internet Bridge (`:hawk-net-bridge`)
 
@@ -224,7 +227,8 @@ val uplink = HawkNetUplinkBridge(
     uploadedStore = SharedPreferencesUploadedRecordStore(context),
 )
 
-// Mode A: Decrypted team Records to your team's backend
+// Mode A: Decrypted team Records to your team's backend (auto-retries failures with exponential backoff;
+// inspect UplinkResult.lastError / lastErrorStatusCode / lastErrorBody via onResult / onError)
 uplink.startDecryptedUplink(
     scope = appScope,
     channel = teamChannel,
@@ -233,6 +237,7 @@ uplink.startDecryptedUplink(
         headers = mapOf("Authorization" to "Bearer $token"),
         recordTypes = setOf(RecordTypes.MATCH_REPORT, RecordTypes.PIT_REPORT),
     ),
+    onError = { err -> Log.w("HawkNet", "Uplink failed: ${err.message}") },
 )
 
 // Mode B: Blind encrypted Envelopes (zero decryption, works for Relay Buffer too).
@@ -259,7 +264,7 @@ downlink.startPolling(
 
 1. **Keep `HawkNetConfig.DEFAULT_SERVICE_UUID` in production.** Never change `serviceUuid` per team. Every team uses `27130001-7268-7220-7363-6f7574696e67` so all Peers form one venue-wide Mesh while Channels stay encrypted. Only override `serviceUuid` in isolated tests.
 2. **Respect payload limits.** Each Record's `jsonPayload` must be valid UTF-8 under `32 KB` (`32,768` bytes). Each `recordType` must be non-blank and at most `64` UTF-8 bytes.
-3. **Records are immutable.** Never try to mutate or delete a Record across the Mesh. Publish a new Record with a new UUID for corrections (e.g., match re-scouts), and resolve latest-wins in app code using `createdAtMs`.
+3. **Records are immutable.** Never try to mutate or delete a Record across the Mesh. Publishing with a duplicate `uuid` throws `DuplicateRecordException`. Publish a new Record with a new UUID for corrections (e.g., match re-scouts), and resolve latest-wins in app code using `createdAtMs`.
 4. **Never publish inside a tight loop or Compose recomposition.** Trigger `channel.publish(...)` only from explicit user actions or throttled background jobs (such as `HawkNetDownlinkBridge`).
 5. **Never hardcode real Channel keys or passphrases in public git repos.** Generate keys at runtime via `createChannel()` and distribute via `ChannelInviteQrDialog` (`hawknet://v1/channel?...`), or prompt the lead scout for a passphrase.
 6. **Keep `HawkNetClient` singleton-scoped.** Create one `HawkNetClient` per process (in `Application` or a retained `ViewModel`) and pass it into `HawkNetService` if using screen-off relaying. `HawkNetClient.create(...)` rejects duplicate live clients for the same `serviceUuid`; call `close()` (`AutoCloseable`) if tearing down a client permanently. Observe `client.state` (`HawkNetState.Stopped` / `Running` / `Error`) or check the `HawkNetStartResult` returned by `start()`.

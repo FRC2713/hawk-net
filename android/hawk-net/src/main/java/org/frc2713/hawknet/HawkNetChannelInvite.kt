@@ -8,7 +8,10 @@ import org.frc2713.hawknet.protocol.ChannelInvite
 data class HawkNetChannelInviteMetadata(
     val uri: String,
     val channelName: String?,
-)
+) {
+    override fun toString(): String =
+        "HawkNetChannelInviteMetadata(uri=<redacted>, channelName=$channelName)"
+}
 
 /**
  * Public validation helper for `hawknet://v1/channel?...` Channel Invite URIs.

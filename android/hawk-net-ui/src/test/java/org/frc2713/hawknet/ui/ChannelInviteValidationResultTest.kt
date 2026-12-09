@@ -54,4 +54,15 @@ class ChannelInviteValidationResultTest {
             assertTrue("Expected Invalid for '$badUri', got $result", result is ChannelInviteValidationResult.Invalid)
         }
     }
+
+    @Test
+    fun `valid toString and malformed URI invalid reason redact symmetric key`() {
+        val valid = ChannelInviteValidationResult.of("hawknet://v1/channel?k=$validKeyBase64Url&name=Scouts")
+            as ChannelInviteValidationResult.Valid
+        assertTrue("Valid.toString() must not contain raw key", !valid.toString().contains(validKeyBase64Url))
+
+        val malformed = ChannelInviteValidationResult.of("hawknet://v1/channel?k=$validKeyBase64Url&name=has space")
+            as ChannelInviteValidationResult.Invalid
+        assertTrue("Invalid.reason must not contain raw key", !malformed.reason.contains(validKeyBase64Url))
+    }
 }

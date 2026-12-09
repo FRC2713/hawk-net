@@ -126,7 +126,17 @@ class HawkNetClient private constructor(
         engine.joinFromUri(uri = uri)
 
     /**
+     * Suspends until persisted Channels have finished loading from local storage on cold start.
+     *
+     * Call before [getChannel] if looking up a persisted Channel immediately after [create].
+     */
+    suspend fun awaitReady() = engine.awaitReady()
+
+    /**
      * Looks up a currently joined Channel handle by its 16-char lowercase hex Channel ID.
+     *
+     * On cold start, persisted Channels load asynchronously; call [awaitReady] first or collect
+     * [joinedChannels] if looking up a Channel immediately after [create].
      */
     fun getChannel(channelIdHex: String): HawkNetChannel? =
         engine.getChannel(channelIdHex)
@@ -174,11 +184,12 @@ class HawkNetClient private constructor(
             }
         }
 
-        val REQUIRED_PERMISSIONS: Array<String> = arrayOf(
-            Manifest.permission.BLUETOOTH_SCAN,
-            Manifest.permission.BLUETOOTH_ADVERTISE,
-            Manifest.permission.BLUETOOTH_CONNECT,
-        )
+        val REQUIRED_PERMISSIONS: Array<String>
+            get() = arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            )
 
         fun hasRequiredPermissions(context: Context): Boolean {
             return REQUIRED_PERMISSIONS.all { perm ->

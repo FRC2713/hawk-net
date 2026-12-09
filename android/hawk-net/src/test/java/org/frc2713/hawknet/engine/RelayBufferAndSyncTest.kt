@@ -1075,6 +1075,53 @@ class RelayBufferAndSyncTest {
         }
     }
 
+    @Test
+    fun relayBufferRejectsSpoofedFutureCreatedAtMsAndPreventsWantStarvation() = runBlocking {
+        val nowMs = 10_000_000L
+        val store = InMemoryMeshLocalStore()
+        val config = RelayBufferConfig()
+        val manager = RelayBufferManager(store, config)
+
+        fun foreignEnv(uuid: String, createdAtMs: Long) = StoredEnvelope(
+            uuid = uuid,
+            channelIdHex = "1122334455667788",
+            protocolVersion = HawkNetProtocol.PROTOCOL_VERSION,
+            flags = 0,
+            createdAtMs = createdAtMs,
+            ttlSec = config.foreignTtlSec,
+            hopCount = 1,
+            maxHops = config.maxHops,
+            payloadBytes = ByteArray(32) { 1 },
+            receivedAtMs = nowMs,
+            isRelayBuffer = true,
+        )
+
+        val spoofed = foreignEnv("00000000-0000-0000-0000-000000000001", Long.MAX_VALUE)
+        val tooFarFuture = foreignEnv("00000000-0000-0000-0000-000000000002", nowMs + RelayBufferManager.MAX_FUTURE_CLOCK_SKEW_MS + 1L)
+        val withinSkew = foreignEnv("00000000-0000-0000-0000-000000000003", nowMs + RelayBufferManager.MAX_FUTURE_CLOCK_SKEW_MS)
+        val legitimate = foreignEnv("00000000-0000-0000-0000-000000000004", nowMs - 1_000L)
+
+        assertFalse("Long.MAX_VALUE createdAtMs must be rejected", manager.storeForeignEnvelope(spoofed, nowMs))
+        assertFalse("createdAtMs beyond max future skew must be rejected", manager.storeForeignEnvelope(tooFarFuture, nowMs))
+        assertTrue("createdAtMs within max future skew must be accepted", manager.storeForeignEnvelope(withinSkew, nowMs))
+        assertTrue("Normal foreign record must be accepted", manager.storeForeignEnvelope(legitimate, nowMs))
+
+        // Even if a future-timestamped foreign envelope was already present in storage,
+        // ManifestReconciler must clamp its sort timestamp so it does not sort ahead of newer valid records.
+        val legacyFuture = foreignEnv("00000000-0000-0000-0000-000000000099", Long.MAX_VALUE).copy(receivedAtMs = nowMs - 60_000L)
+        val freshLegit = foreignEnv("00000000-0000-0000-0000-000000000098", nowMs + RelayBufferManager.MAX_FUTURE_CLOCK_SKEW_MS).copy(receivedAtMs = nowMs)
+        val snapshot = ManifestReconciler.buildLocalManifestSnapshot(
+            subscribedChannelIds = emptySet(),
+            envelopes = listOf(legacyFuture, freshLegit),
+            nowMs = nowMs,
+            config = config,
+        )
+        assertEquals(
+            listOf(freshLegit.uuid, legacyFuture.uuid),
+            snapshot.uuidsByChannel["1122334455667788"],
+        )
+    }
+
     private fun fastTestConfig(relayBuffer: RelayBufferConfig = RelayBufferConfig()) = MeshEngineConfig(
         schedulerIntervalMs = 15L,
         stalePeerTimeoutMs = 5_000L,

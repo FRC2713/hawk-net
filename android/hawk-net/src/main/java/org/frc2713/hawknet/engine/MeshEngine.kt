@@ -11,12 +11,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.frc2713.hawknet.DuplicateRecordException
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetEnvelope
 import org.frc2713.hawknet.HawkNetErrorReason
@@ -62,7 +65,10 @@ internal class MeshEngine(
     @Volatile
     private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
     private val encounterTable = EncounterTable()
-    private val peerTracker = PeerTracker(identity.peerIdHex)
+    private val peerTracker = PeerTracker(
+        localPeerIdHex = identity.peerIdHex,
+        digestResetCooldownMs = config.digestResetCooldownMs,
+    )
     private val trickle = TrickleController(
         config = config,
         transport = transport,
@@ -91,6 +97,7 @@ internal class MeshEngine(
         HawkNetStats(
             radioMode = trickle.radioMode,
             localRelayWillingness = currentLocalWillingness,
+            relayBufferMaxBytes = effectiveRelayBufferConfig().maxTotalBytes,
         ),
     )
     val stats: StateFlow<HawkNetStats> = _stats.asStateFlow()
@@ -109,6 +116,7 @@ internal class MeshEngine(
     private val channelsById = ConcurrentHashMap<String, ChannelEntry>()
 
     private val peerListPublishPending = AtomicBoolean(false)
+    private val lastPeerListPublishMs = AtomicLong(0L)
 
     /**
      * Decrypted Record plaintext cache. Stored Envelopes are immutable, so a plaintext is reusable as long as
@@ -154,6 +162,10 @@ internal class MeshEngine(
 
     private suspend fun ensureChannelsLoaded() {
         loadChannelsJob.join()
+    }
+
+    suspend fun awaitReady() {
+        ensureChannelsLoaded()
     }
 
     private val transportCallbacks = object : MeshTransportCallbacks {
@@ -356,9 +368,10 @@ internal class MeshEngine(
             plaintext = plaintext,
         )
         val inserted = store.insertIgnore(envelope.toStored(receivedAtMs = now))
-        if (inserted) {
-            cachePlaintext(channelIdHex, uuid, envelope.payloadBytes, plaintext)
+        if (!inserted) {
+            throw DuplicateRecordException(channelIdHex = channelIdHex, uuid = uuid)
         }
+        cachePlaintext(channelIdHex, uuid, envelope.payloadBytes, plaintext)
         refreshStorageStats()
         if (_isRunning.value) {
             recordTrickleActivity("publish")
@@ -379,8 +392,11 @@ internal class MeshEngine(
     }
 
     fun observeRecords(channelIdHex: String): Flow<List<HawkNetRecord>> {
-        return store.observeEnvelopesByChannel(channelIdHex).map { envelopes ->
-            val keyBytes = channelsById[channelIdHex]?.stored?.keyBytes ?: return@map emptyList()
+        return combine(
+            store.observeEnvelopesByChannel(channelIdHex).onStart { ensureChannelsLoaded() },
+            _joinedChannels,
+        ) { envelopes, _ ->
+            val keyBytes = channelsById[channelIdHex]?.stored?.keyBytes ?: return@combine emptyList()
             envelopes.mapNotNull { env -> decryptStoredEnvelope(keyBytes, env) }
         }
     }
@@ -737,23 +753,29 @@ internal class MeshEngine(
         )
         if (update.isNew) {
             appendLog("Discovered peer $peerIdHex (digest=${digestHex.take(8)}, rssi=$rssi, willingness=$willingness)")
-            if (update.isMismatched) recordTrickleActivity("mismatched peer $peerIdHex")
+            if (update.shouldWakeTrickle) recordTrickleActivity("mismatched peer $peerIdHex")
         } else if (update.digestChanged) {
             appendLog("Peer $peerIdHex digest -> ${digestHex.take(8)}")
-            if (update.isMismatched) recordTrickleActivity("peer $peerIdHex digest mismatch")
+            if (update.shouldWakeTrickle) recordTrickleActivity("peer $peerIdHex digest mismatch")
         }
         if (update.structuralChange) {
-            publishPeerList()
+            val nowMs = clock()
+            val lastMs = lastPeerListPublishMs.get()
+            if (lastMs == 0L || (nowMs - lastMs) >= config.structuralPeerListPublishIntervalMs) {
+                publishPeerList()
+            } else {
+                schedulePeerListPublish(config.structuralPeerListPublishIntervalMs)
+            }
         } else {
             // RSSI / lastSeen-only refresh: coalesce scan bursts (100+ Hz in dense venues) into one UI emission.
-            schedulePeerListPublish()
+            schedulePeerListPublish(config.peerListPublishIntervalMs)
         }
     }
 
-    private fun schedulePeerListPublish() {
+    private fun schedulePeerListPublish(delayMs: Long = config.peerListPublishIntervalMs) {
         if (!peerListPublishPending.compareAndSet(false, true)) return
         scope.launch {
-            delay(config.peerListPublishIntervalMs)
+            delay(delayMs)
             if (peerListPublishPending.get()) {
                 publishPeerList()
             }
@@ -779,6 +801,7 @@ internal class MeshEngine(
                 }
                 val staleCutoff = now - effectiveStaleTimeoutMs
                 if (peerTracker.pruneStale(staleCutoff)) {
+                    transport.pruneDevices(peerTracker.activeAddresses())
                     publishPeerList()
                 }
 
@@ -846,6 +869,7 @@ internal class MeshEngine(
 
     private fun publishPeerList() {
         peerListPublishPending.set(false)
+        lastPeerListPublishMs.set(clock())
         val list = peerTracker.toPeerList(_localDigestHex.value)
         _peers.value = list
         publishStats()
@@ -903,6 +927,7 @@ internal class MeshEngine(
             recordsRelayedForOthers = recordsRelayedForOthers.get(),
             radioMode = trickle.radioMode,
             localRelayWillingness = currentLocalWillingness,
+            relayBufferMaxBytes = effectiveRelayBufferConfig().maxTotalBytes,
         )
     }
 

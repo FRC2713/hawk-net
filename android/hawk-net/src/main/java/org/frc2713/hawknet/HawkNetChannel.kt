@@ -6,6 +6,14 @@ import org.frc2713.hawknet.protocol.ChannelInvite
 import java.util.UUID
 
 /**
+ * Thrown by [HawkNetChannel.publish] when a Record with the same [uuid] already exists in [channelIdHex].
+ */
+class DuplicateRecordException(
+    val channelIdHex: String,
+    val uuid: String,
+) : IllegalStateException("Record with uuid '$uuid' already exists in channel '$channelIdHex'")
+
+/**
  * Channel-scoped handle for publishing and observing end-to-end encrypted [HawkNetRecord]s.
  *
  * Obtained from [HawkNetClient.createChannel], [HawkNetClient.joinChannel],
@@ -24,6 +32,7 @@ class HawkNetChannel internal constructor(
      * @param jsonPayload UTF-8 JSON string, up to 32 KB.
      * @param uuid Optional UUID string; defaults to a newly generated random UUID.
      * @return The decrypted [HawkNetRecord] stored locally.
+     * @throws DuplicateRecordException if a Record with [uuid] already exists in this Channel.
      */
     suspend fun publish(
         recordType: String,

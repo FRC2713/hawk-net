@@ -1,9 +1,12 @@
 package org.frc2713.hawknet.bridge
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,12 +29,18 @@ data class UplinkConfig(
         require(endpointUrl.isNotBlank()) { "endpointUrl must not be blank" }
         validateHttpHeaders(headers)
     }
+
+    override fun toString(): String =
+        "UplinkConfig(endpointUrl=${redactUrlForLog(endpointUrl)}, headers=${redactHeadersForLog(headers)}, recordTypes=$recordTypes, endpointKey=$endpointKey)"
 }
 
 data class UplinkResult(
     val uploadedCount: Int,
     val skippedDuplicateCount: Int,
     val failedCount: Int,
+    val lastError: Throwable? = null,
+    val lastErrorStatusCode: Int? = null,
+    val lastErrorBody: String? = null,
 )
 
 /**
@@ -58,17 +67,37 @@ class HawkNetUplinkBridge(
         scope: CoroutineScope,
         channel: HawkNetChannel,
         config: UplinkConfig,
-    ): Job = startDecryptedUplink(scope, channel.observeRecords(), config)
+        initialRetryDelayMs: Long = DEFAULT_INITIAL_RETRY_DELAY_MS,
+        maxRetryDelayMs: Long = DEFAULT_MAX_RETRY_DELAY_MS,
+        onResult: (UplinkResult) -> Unit = {},
+        onError: (Throwable) -> Unit = {},
+    ): Job = startDecryptedUplink(
+        scope = scope,
+        records = channel.observeRecords(),
+        config = config,
+        initialRetryDelayMs = initialRetryDelayMs,
+        maxRetryDelayMs = maxRetryDelayMs,
+        onResult = onResult,
+        onError = onError,
+    )
 
     fun startDecryptedUplink(
         scope: CoroutineScope,
         records: Flow<List<HawkNetRecord>>,
         config: UplinkConfig,
-    ): Job = scope.launch {
-        records.collect { snapshot ->
-            uploadRecords(snapshot, config)
-        }
-    }
+        initialRetryDelayMs: Long = DEFAULT_INITIAL_RETRY_DELAY_MS,
+        maxRetryDelayMs: Long = DEFAULT_MAX_RETRY_DELAY_MS,
+        onResult: (UplinkResult) -> Unit = {},
+        onError: (Throwable) -> Unit = {},
+    ): Job = launchUplinkLoop(
+        scope = scope,
+        source = records,
+        initialRetryDelayMs = initialRetryDelayMs,
+        maxRetryDelayMs = maxRetryDelayMs,
+        onResult = onResult,
+        onError = onError,
+        upload = { snapshot -> uploadRecords(snapshot, config) },
+    )
 
     /**
      * Uploads raw encrypted [HawkNetEnvelope]s without decrypting payloads, skipping any UUID
@@ -94,6 +123,9 @@ class HawkNetUplinkBridge(
     ): UplinkResult = uploadMutex.withLock {
         var skipped = 0
         var failed = 0
+        var lastError: Throwable? = null
+        var lastErrorStatusCode: Int? = null
+        var lastErrorBody: String? = null
         val uploadedUuids = ArrayList<String>()
         val headers = buildJsonHeaders(config.headers)
 
@@ -110,11 +142,21 @@ class HawkNetUplinkBridge(
                     headers = headers,
                     body = encodeBody(item).toByteArray(Charsets.UTF_8),
                 )
-                val ok = runCatching { httpClient.execute(request).isSuccessful }.getOrDefault(false)
-                if (ok) {
+                val response = try {
+                    httpClient.execute(request)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    failed++
+                    lastError = t
+                    continue
+                }
+                if (response.isSuccessful) {
                     uploadedUuids.add(uuid)
                 } else {
                     failed++
+                    lastErrorStatusCode = response.statusCode
+                    lastErrorBody = response.bodyAsString().take(MAX_ERROR_BODY_CHARS)
                 }
             }
         } finally {
@@ -127,6 +169,9 @@ class HawkNetUplinkBridge(
             uploadedCount = uploaded,
             skippedDuplicateCount = skipped,
             failedCount = failed,
+            lastError = lastError,
+            lastErrorStatusCode = lastErrorStatusCode,
+            lastErrorBody = lastErrorBody,
         )
     }
 
@@ -135,28 +180,86 @@ class HawkNetUplinkBridge(
         client: HawkNetClient,
         config: UplinkConfig,
         channelIdHex: String? = null,
+        initialRetryDelayMs: Long = DEFAULT_INITIAL_RETRY_DELAY_MS,
+        maxRetryDelayMs: Long = DEFAULT_MAX_RETRY_DELAY_MS,
+        onResult: (UplinkResult) -> Unit = {},
+        onError: (Throwable) -> Unit = {},
     ): Job {
         val flow = if (channelIdHex == null) {
             client.observeRawEnvelopes()
         } else {
             client.observeRawEnvelopes(channelIdHex)
         }
-        return startBlindEnvelopeUplink(scope, flow, config)
+        return startBlindEnvelopeUplink(
+            scope = scope,
+            envelopes = flow,
+            config = config,
+            initialRetryDelayMs = initialRetryDelayMs,
+            maxRetryDelayMs = maxRetryDelayMs,
+            onResult = onResult,
+            onError = onError,
+        )
     }
 
     fun startBlindEnvelopeUplink(
         scope: CoroutineScope,
         channel: HawkNetChannel,
         config: UplinkConfig,
-    ): Job = startBlindEnvelopeUplink(scope, channel.observeRawEnvelopes(), config)
+        initialRetryDelayMs: Long = DEFAULT_INITIAL_RETRY_DELAY_MS,
+        maxRetryDelayMs: Long = DEFAULT_MAX_RETRY_DELAY_MS,
+        onResult: (UplinkResult) -> Unit = {},
+        onError: (Throwable) -> Unit = {},
+    ): Job = startBlindEnvelopeUplink(
+        scope = scope,
+        envelopes = channel.observeRawEnvelopes(),
+        config = config,
+        initialRetryDelayMs = initialRetryDelayMs,
+        maxRetryDelayMs = maxRetryDelayMs,
+        onResult = onResult,
+        onError = onError,
+    )
 
     fun startBlindEnvelopeUplink(
         scope: CoroutineScope,
         envelopes: Flow<List<HawkNetEnvelope>>,
         config: UplinkConfig,
-    ): Job = scope.launch {
-        envelopes.collect { snapshot ->
-            uploadEnvelopes(snapshot, config)
+        initialRetryDelayMs: Long = DEFAULT_INITIAL_RETRY_DELAY_MS,
+        maxRetryDelayMs: Long = DEFAULT_MAX_RETRY_DELAY_MS,
+        onResult: (UplinkResult) -> Unit = {},
+        onError: (Throwable) -> Unit = {},
+    ): Job = launchUplinkLoop(
+        scope = scope,
+        source = envelopes,
+        initialRetryDelayMs = initialRetryDelayMs,
+        maxRetryDelayMs = maxRetryDelayMs,
+        onResult = onResult,
+        onError = onError,
+        upload = { snapshot -> uploadEnvelopes(snapshot, config) },
+    )
+
+    private fun <T> launchUplinkLoop(
+        scope: CoroutineScope,
+        source: Flow<List<T>>,
+        initialRetryDelayMs: Long,
+        maxRetryDelayMs: Long,
+        onResult: (UplinkResult) -> Unit,
+        onError: (Throwable) -> Unit,
+        upload: suspend (List<T>) -> UplinkResult,
+    ): Job {
+        require(initialRetryDelayMs > 0L) { "initialRetryDelayMs must be > 0" }
+        require(maxRetryDelayMs >= initialRetryDelayMs) { "maxRetryDelayMs must be >= initialRetryDelayMs" }
+        return scope.launch {
+            source.collectLatest { snapshot ->
+                var retryDelayMs = initialRetryDelayMs
+                while (true) {
+                    val result = upload(snapshot)
+                    onResult(result)
+                    result.lastError?.let(onError)
+                    if (result.failedCount == 0) break
+                    delay(retryDelayMs)
+                    retryDelayMs = (retryDelayMs * 2L).coerceAtMost(maxRetryDelayMs)
+                }
+            }
         }
     }
 
@@ -198,6 +301,9 @@ class HawkNetUplinkBridge(
     }
 
     companion object {
+        const val DEFAULT_INITIAL_RETRY_DELAY_MS = 2_000L
+        const val DEFAULT_MAX_RETRY_DELAY_MS = 60_000L
+        private const val MAX_ERROR_BODY_CHARS = 1_024
         private const val JSON_CONTENT_TYPE = "application/json; charset=utf-8"
     }
 }

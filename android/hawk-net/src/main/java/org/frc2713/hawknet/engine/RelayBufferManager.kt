@@ -37,6 +37,9 @@ internal class RelayBufferManager(
         if (ManifestReconciler.isHopLimitReached(envelope.hopCount, envelope.maxHops, config)) {
             return false
         }
+        if (envelope.createdAtMs > nowMs + MAX_FUTURE_CLOCK_SKEW_MS) {
+            return false
+        }
         if (ManifestReconciler.isForeignExpired(
                 createdAtMs = envelope.createdAtMs,
                 receivedAtMs = envelope.receivedAtMs,
@@ -171,4 +174,9 @@ internal class RelayBufferManager(
     }
 
     suspend fun snapshot(): RelayBufferSnapshot = store.getRelayBufferTotals()
+
+    companion object {
+        /** Maximum allowed future clock skew for foreign Relay Buffer Envelopes (5 minutes). */
+        const val MAX_FUTURE_CLOCK_SKEW_MS = 5 * 60_000L
+    }
 }

@@ -327,6 +327,47 @@ class HawkNetServiceTest {
         assertEquals(1, host.stopSelfCount)
         assertEquals(1, errors.size)
         assertTrue(errors.single() is SecurityException)
+        assertTrue(controller.state.value is HawkNetServiceState.Error)
+        assertTrue(controller.lastError.value is SecurityException)
+    }
+
+    @Test
+    fun markStartRequestedSetsRunningAndStartingStateBeforeOnStartCommand() {
+        val client = FakeClient("attached")
+        val host = FakeServiceHost()
+        val controller = HawkNetServiceController<FakeClient>(
+            startClient = { it.start() },
+            stopClient = { it.stop() },
+            createDefaultClient = { FakeClient("fallback") },
+        )
+        controller.attachClient(client)
+
+        controller.markStartRequested()
+        assertTrue("isRunning must be true synchronously on start request", controller.isRunning.value)
+        assertEquals(HawkNetServiceState.Starting, controller.state.value)
+
+        controller.onStartCommand(HawkNetService.ACTION_START, host)
+        assertTrue(controller.isRunning.value)
+        assertEquals(HawkNetServiceState.Running, controller.state.value)
+        assertNull(controller.lastError.value)
+    }
+
+    @Test
+    fun explicitStopClearsStaticallyAttachedClientReference() {
+        val client = FakeClient("attached")
+        val host = FakeServiceHost()
+        val controller = HawkNetServiceController<FakeClient>(
+            startClient = { it.start() },
+            stopClient = { it.stop() },
+            createDefaultClient = { FakeClient("fallback") },
+        )
+        controller.attachClient(client)
+        controller.onStartCommand(HawkNetService.ACTION_START, host)
+
+        controller.onStartCommand(HawkNetService.ACTION_STOP, host)
+
+        assertNull("Explicit stop must release attachedClient", controller.currentClient())
+        assertEquals(HawkNetServiceState.Stopped, controller.state.value)
     }
 
     @Test
