@@ -173,6 +173,18 @@ internal class RelayBufferManager(
         expiredKeys.size
     }
 
+    /**
+     * Deletes every foreign Record from the Relay Buffer and returns how many were removed.
+     * Subscribed Channel Records are never touched.
+     */
+    suspend fun clear(): Int = mutex.withLock {
+        val keys = store.getRelayBufferEntries().map { it.key }
+        if (keys.isNotEmpty()) {
+            store.deleteByKeys(keys)
+        }
+        keys.size
+    }
+
     suspend fun snapshot(): RelayBufferSnapshot = store.getRelayBufferTotals()
 
     companion object {

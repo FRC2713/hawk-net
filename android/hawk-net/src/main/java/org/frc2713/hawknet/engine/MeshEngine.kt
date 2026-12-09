@@ -26,6 +26,7 @@ import org.frc2713.hawknet.HawkNetErrorReason
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetRecord
+import org.frc2713.hawknet.HawkNetRelayRole
 import org.frc2713.hawknet.HawkNetStartResult
 import org.frc2713.hawknet.HawkNetState
 import org.frc2713.hawknet.HawkNetStats
@@ -62,6 +63,8 @@ internal class MeshEngine(
     private val advMutex = Mutex()
     private val channelMutex = Mutex()
     private val statsMutex = Mutex()
+    @Volatile
+    private var currentRelayRole: HawkNetRelayRole = config.relayRole
     @Volatile
     private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
     private val encounterTable = EncounterTable()
@@ -349,7 +352,9 @@ internal class MeshEngine(
         recordType: String,
         jsonPayload: String,
         uuid: String = UUID.randomUUID().toString(),
+        ttlSec: Int = HawkNetProtocol.DEFAULT_TTL_SEC,
     ): HawkNetRecord {
+        require(ttlSec >= 0) { "ttlSec must be non-negative" }
         ensureChannelsLoaded()
         val entry = channelsById[channelIdHex]
             ?: throw IllegalStateException("Channel $channelIdHex is not joined")
@@ -365,6 +370,7 @@ internal class MeshEngine(
             uuid = uuid,
             channelId = HawkNetProtocol.fromHex(channelIdHex),
             createdAtMs = now,
+            ttlSec = ttlSec,
             plaintext = plaintext,
         )
         val inserted = store.insertIgnore(envelope.toStored(receivedAtMs = now))
@@ -437,6 +443,20 @@ internal class MeshEngine(
         onLocalRecordsChanged()
     }
 
+    fun setRelayRole(role: HawkNetRelayRole) {
+        if (currentRelayRole == role) return
+        currentRelayRole = role
+        handlePowerStateChanged(powerStateProvider.currentState())
+    }
+
+    suspend fun clearRelayBuffer() {
+        val cleared = relayBuffer.clear()
+        if (cleared == 0) return
+        refreshStorageStats()
+        onLocalRecordsChanged()
+        appendLog("Cleared Relay Buffer ($cleared Records)")
+    }
+
     fun onLocalRecordsChanged() {
         scope.launch {
             refreshDigestAndAdvertising()
@@ -476,7 +496,7 @@ internal class MeshEngine(
 
     private fun resolveLocalWillingness(powerState: DevicePowerState): RelayWillingness =
         RelayWillingnessResolver.resolve(
-            role = config.relayRole,
+            role = currentRelayRole,
             powerMode = config.powerMode,
             powerState = powerState,
         )

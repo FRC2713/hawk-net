@@ -3,6 +3,7 @@ package org.frc2713.hawknet
 import kotlinx.coroutines.flow.Flow
 import org.frc2713.hawknet.engine.MeshEngine
 import org.frc2713.hawknet.protocol.ChannelInvite
+import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.UUID
 
 /**
@@ -31,6 +32,7 @@ class HawkNetChannel internal constructor(
      * @param recordType Short non-blank type tag (e.g. [RecordTypes.MATCH_REPORT]), up to 64 UTF-8 bytes.
      * @param jsonPayload UTF-8 JSON string, up to 32 KB.
      * @param uuid Optional UUID string; defaults to a newly generated random UUID.
+     * @param ttlSec Envelope lifetime in seconds for foreign Relay Buffers; defaults to 7,200 s (2 hours).
      * @return The decrypted [HawkNetRecord] stored locally.
      * @throws DuplicateRecordException if a Record with [uuid] already exists in this Channel.
      */
@@ -38,11 +40,13 @@ class HawkNetChannel internal constructor(
         recordType: String,
         jsonPayload: String,
         uuid: String = UUID.randomUUID().toString(),
+        ttlSec: Int = HawkNetProtocol.DEFAULT_TTL_SEC,
     ): HawkNetRecord = engine.publish(
         channelIdHex = channelIdHex,
         recordType = recordType,
         jsonPayload = jsonPayload,
         uuid = uuid,
+        ttlSec = ttlSec,
     )
 
     fun observeRecords(): Flow<List<HawkNetRecord>> = engine.observeRecords(channelIdHex)

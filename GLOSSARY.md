@@ -14,6 +14,10 @@ _Avoid_: Bluetooth SIG Mesh, swarm, cluster
 Any device running an app built on HawkNet that participates in the Mesh over BLE.
 _Avoid_: Node, device, neighbor, client
 
+**Relay Peer**:
+A Peer subscribed to no Channels that participates in the Mesh solely to hold and forward opaque Records in its Relay Buffer.
+_Avoid_: Repeater, relay node, dumb node, bridge
+
 **Peer ID**:
 A persistent random 4-byte identifier generated on first launch to distinguish Peers without relying on randomized Bluetooth MAC addresses.
 _Avoid_: Device ID, MAC address

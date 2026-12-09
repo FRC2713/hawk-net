@@ -4,8 +4,10 @@ import org.frc2713.hawknet.incompressiblePad
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.frc2713.hawknet.HawkNetRelayRole
 import org.frc2713.hawknet.RecordTypes
 import org.frc2713.hawknet.RelayBufferConfig
+import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.protocol.RecordPlaintext
@@ -859,6 +861,106 @@ class MeshEngineTest {
         } finally {
             engineVictim.stop()
             engineTeammate.stop()
+        }
+    }
+
+    @Test
+    fun publishCustomTtlSecIsStoredAndHonoredByRelayPeer() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val now = AtomicLong(1_700_000_000_000L)
+        val idPub = PeerIdentity.fromHex("10000001")
+        val idRelay = PeerIdentity.fromHex("10000002")
+        val storePub = InMemoryMeshLocalStore()
+        val storeRelay = InMemoryMeshLocalStore()
+        val enginePub = MeshEngine(
+            identity = idPub,
+            store = storePub,
+            transport = bus.registerPeer(idPub.peerIdHex, "SIM:PUB"),
+            config = fastTestConfig(),
+            clock = now::get,
+        )
+        val engineRelay = MeshEngine(
+            identity = idRelay,
+            store = storeRelay,
+            transport = bus.registerPeer(idRelay.peerIdHex, "SIM:RLY"),
+            config = fastTestConfig().copy(
+                relayBuffer = RelayBufferConfig(foreignTtlSec = 86_400),
+            ),
+            clock = now::get,
+        )
+
+        try {
+            val channel = enginePub.createChannel(name = "2713")
+            channel.publish(
+                recordType = RecordTypes.MATCH_REPORT,
+                jsonPayload = """{"match":42}""",
+                uuid = "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                ttlSec = 43_200,
+            )
+
+            enginePub.start()
+            engineRelay.start()
+
+            awaitUntil { storeRelay.getRelayBufferEnvelopes().size == 1 }
+            val relayed = storeRelay.getRelayBufferEnvelopes().single()
+            assertEquals(43_200, relayed.ttlSec)
+
+            // Advance 3 hours (past default 2h TTL, well inside 12h custom TTL): still retained!
+            now.addAndGet(3L * 3_600_000L)
+            delay(50)
+            assertEquals(1, storeRelay.getRelayBufferEnvelopes().size)
+        } finally {
+            enginePub.stop()
+            engineRelay.stop()
+        }
+    }
+
+    @Test
+    fun setRelayRoleUpdatesWillingnessLiveAndClearRelayBufferKeepsSubscribed() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val idA = PeerIdentity.fromHex("20000001")
+        val idB = PeerIdentity.fromHex("20000002")
+        val storeA = InMemoryMeshLocalStore()
+        val storeB = InMemoryMeshLocalStore()
+        val engineA = MeshEngine(
+            identity = idA,
+            store = storeA,
+            transport = bus.registerPeer(idA.peerIdHex, "SIM:A2"),
+            config = fastTestConfig().copy(relayRole = HawkNetRelayRole.PREFERRED),
+        )
+        val engineB = MeshEngine(
+            identity = idB,
+            store = storeB,
+            transport = bus.registerPeer(idB.peerIdHex, "SIM:B2"),
+            config = fastTestConfig(),
+        )
+
+        try {
+            val chA = engineA.createChannel(name = "A")
+            val chB = engineB.createChannel(name = "B")
+            chA.publish(RecordTypes.HEARTBEAT, """{"peer":"A"}""", uuid = "aaaa0000-0000-0000-0000-000000000001")
+            chB.publish(RecordTypes.HEARTBEAT, """{"peer":"B"}""", uuid = "bbbb0000-0000-0000-0000-000000000001")
+
+            engineA.start()
+            engineB.start()
+
+            assertEquals(RelayWillingness.PREFERRED, engineA.stats.value.localRelayWillingness)
+            awaitUntil { engineA.stats.value.relayBufferRecordCount == 1 }
+
+            // Live role switch without stopping Mesh
+            engineA.setRelayRole(HawkNetRelayRole.BACKBONE)
+            assertEquals(RelayWillingness.BACKBONE, engineA.stats.value.localRelayWillingness)
+            awaitUntil { engineB.peers.value.any { it.peerIdHex == idA.peerIdHex && it.relayWillingness == RelayWillingness.BACKBONE } }
+
+            // Clear Relay Buffer removes foreign Record while keeping subscribed Record intact
+            engineB.stop()
+            engineA.clearRelayBuffer()
+            awaitUntil { engineA.stats.value.relayBufferRecordCount == 0 }
+            assertEquals(1, engineA.stats.value.subscribedRecordCount)
+            assertEquals(1, chA.observeRecords().first().size)
+        } finally {
+            engineA.stop()
+            engineB.stop()
         }
     }
 
