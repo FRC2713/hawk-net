@@ -28,7 +28,6 @@ import org.frc2713.hawknet.engine.MeshTransportCallbacks
 import org.frc2713.hawknet.engine.MeshTransportStartResult
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 @SuppressLint("MissingPermission")
 internal class AndroidBleTransport(
@@ -36,7 +35,11 @@ internal class AndroidBleTransport(
     private val serviceUuid: UUID,
 ) : MeshTransport {
     private val serviceParcelUuid = ParcelUuid(serviceUuid)
-    private val devicesByAddress = ConcurrentHashMap<String, BluetoothDevice>()
+    private val devicesLock = Any()
+    private val devicesByAddress = object : LinkedHashMap<String, BluetoothDevice>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BluetoothDevice>?): Boolean =
+            size > MAX_CACHED_DEVICES
+    }
     private val advStateLock = Any()
 
     private var callbacks: MeshTransportCallbacks? = null
@@ -143,7 +146,9 @@ internal class AndroidBleTransport(
             serverController.stop()
         } catch (_: SecurityException) {
         }
-        devicesByAddress.clear()
+        synchronized(devicesLock) {
+            devicesByAddress.clear()
+        }
         callbacks = null
     }
 
@@ -245,12 +250,18 @@ internal class AndroidBleTransport(
         }
     }
 
+    override fun pruneDevices(activeAddresses: Set<String>) {
+        synchronized(devicesLock) {
+            devicesByAddress.keys.removeIf { it !in activeAddresses }
+        }
+    }
+
     override suspend fun openSession(peerAddress: String, peerIdHex: String): MeshConnection? {
         if (!HawkNetClient.hasRequiredPermissions(context)) {
             callbacks?.onTransportLog("Cannot open Sync Session: missing Bluetooth permissions")
             return null
         }
-        val device = devicesByAddress[peerAddress] ?: return null
+        val device = synchronized(devicesLock) { devicesByAddress[peerAddress] } ?: return null
         val client = BleGattClientSession(
             context = context,
             serviceUuid = serviceUuid,
@@ -590,7 +601,9 @@ internal class AndroidBleTransport(
             val scanRecord = result.scanRecord ?: return
             val serviceData = scanRecord.getServiceData(serviceParcelUuid) ?: return
             val device = result.device ?: return
-            devicesByAddress[device.address] = device
+            synchronized(devicesLock) {
+                devicesByAddress[device.address] = device
+            }
             callbacks?.onAdvertisementReceived(
                 address = device.address,
                 rssi = result.rssi,
@@ -602,5 +615,9 @@ internal class AndroidBleTransport(
             isScanning = false
             callbacks?.onTransportLog("Scan failed code=$errorCode")
         }
+    }
+
+    private companion object {
+        const val MAX_CACHED_DEVICES = 512
     }
 }

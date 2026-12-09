@@ -33,6 +33,9 @@ data class DownlinkConfig(
         validateHttpHeaders(headers)
     }
 
+    override fun toString(): String =
+        "DownlinkConfig(endpointUrl=${redactUrlForLog(endpointUrl)}, headers=${redactHeadersForLog(headers)}, defaultRecordType=$defaultRecordType, deduplicateUnchanged=$deduplicateUnchanged)"
+
     companion object {
         const val TBA_BASE_URL = "https://www.thebluealliance.com/api/v3"
         private val TBA_EVENT_KEY_REGEX = Regex("^[a-zA-Z0-9_-]+$")
@@ -74,6 +77,8 @@ data class DownlinkResult(
     val publishedCount: Int,
     val skippedCount: Int,
     val statusCode: Int,
+    val lastError: Throwable? = null,
+    val errorBody: String? = null,
 )
 
 /**
@@ -122,7 +127,7 @@ class HawkNetDownlinkBridge(
             }
         }
 
-        val response = runCatching {
+        val response = try {
             httpClient.execute(
                 BridgeHttpRequest(
                     url = config.endpointUrl,
@@ -130,12 +135,15 @@ class HawkNetDownlinkBridge(
                     headers = requestHeaders,
                 ),
             )
-        }.getOrElse {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
             return@withLock DownlinkResult(
                 fetchedCount = 0,
                 publishedCount = 0,
                 skippedCount = 0,
                 statusCode = -1,
+                lastError = t,
             )
         }
 
@@ -154,6 +162,7 @@ class HawkNetDownlinkBridge(
                 publishedCount = 0,
                 skippedCount = 0,
                 statusCode = response.statusCode,
+                errorBody = response.bodyAsString().take(MAX_ERROR_BODY_CHARS),
             )
         }
 
@@ -202,6 +211,7 @@ class HawkNetDownlinkBridge(
         config: DownlinkConfig,
         intervalMs: Long = 60_000L,
         parser: (String) -> List<DownlinkRecord> = defaultParser(config.defaultRecordType),
+        onResult: (DownlinkResult) -> Unit = {},
         onError: (Throwable) -> Unit = {},
     ): Job = startPolling(
         scope = scope,
@@ -211,6 +221,7 @@ class HawkNetDownlinkBridge(
             channel.publish(recordType = recordType, jsonPayload = jsonPayload, uuid = uuid)
         },
         parser = parser,
+        onResult = onResult,
         onError = onError,
     )
 
@@ -220,13 +231,16 @@ class HawkNetDownlinkBridge(
         intervalMs: Long = 60_000L,
         publish: suspend (recordType: String, jsonPayload: String, uuid: String) -> Unit,
         parser: (String) -> List<DownlinkRecord> = defaultParser(config.defaultRecordType),
+        onResult: (DownlinkResult) -> Unit = {},
         onError: (Throwable) -> Unit = {},
     ): Job {
         require(intervalMs > 0L) { "intervalMs must be > 0" }
         return scope.launch {
             while (isActive) {
                 try {
-                    pullOnce(config = config, publish = publish, parser = parser)
+                    val result = pullOnce(config = config, publish = publish, parser = parser)
+                    onResult(result)
+                    result.lastError?.let(onError)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -255,6 +269,7 @@ class HawkNetDownlinkBridge(
     companion object {
         const val DEFAULT_MAX_FINGERPRINTS_PER_ENDPOINT = 4_096
         const val DEFAULT_MAX_RECORD_JSON_BYTES = 32_768
+        private const val MAX_ERROR_BODY_CHARS = 1_024
         private const val MAX_ETAG_LENGTH = 256
         private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 

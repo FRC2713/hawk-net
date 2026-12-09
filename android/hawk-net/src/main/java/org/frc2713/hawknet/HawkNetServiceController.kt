@@ -5,6 +5,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Observable lifecycle state of [HawkNetService].
+ */
+sealed class HawkNetServiceState {
+    data object Stopped : HawkNetServiceState()
+    data object Starting : HawkNetServiceState()
+    data object Running : HawkNetServiceState()
+    data class Error(
+        val message: String,
+        val cause: Throwable? = null,
+    ) : HawkNetServiceState()
+}
+
 internal interface HawkNetServiceHost {
     fun enterForeground(config: HawkNetNotificationConfig)
     fun updateForegroundNotification(config: HawkNetNotificationConfig)
@@ -28,6 +41,42 @@ internal class HawkNetServiceController<C : Any>(
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    private val _state = MutableStateFlow<HawkNetServiceState>(HawkNetServiceState.Stopped)
+    val state: StateFlow<HawkNetServiceState> = _state.asStateFlow()
+
+    private val _lastError = MutableStateFlow<Throwable?>(null)
+    val lastError: StateFlow<Throwable?> = _lastError.asStateFlow()
+
+    fun markStartRequested() {
+        synchronized(lock) {
+            _lastError.value = null
+            if (!_isRunning.value) {
+                _state.value = HawkNetServiceState.Starting
+            }
+            _isRunning.value = true
+        }
+    }
+
+    fun onStartFailed(message: String, error: Throwable) {
+        onError(message, error)
+        synchronized(lock) {
+            _isRunning.value = false
+            _lastError.value = error
+            _state.value = HawkNetServiceState.Error(message, error)
+        }
+    }
+
+    fun cancelPendingStart() {
+        synchronized(lock) {
+            if (_state.value != HawkNetServiceState.Running) {
+                activeClient = null
+                attachedClient = null
+                _isRunning.value = false
+                _state.value = HawkNetServiceState.Stopped
+            }
+        }
+    }
 
     @Volatile
     private var attachedClient: C? = null
@@ -101,6 +150,9 @@ internal class HawkNetServiceController<C : Any>(
             val previous = activeClient
             activeClient = null
             _isRunning.value = false
+            if (_state.value !is HawkNetServiceState.Error) {
+                _state.value = HawkNetServiceState.Stopped
+            }
             previous
         }
         if (clientToStop != null) {
@@ -113,10 +165,7 @@ internal class HawkNetServiceController<C : Any>(
         try {
             host.enterForeground(config)
         } catch (t: Throwable) {
-            onError("Failed to enter foreground service mode", t)
-            synchronized(lock) {
-                _isRunning.value = false
-            }
+            onStartFailed("Failed to enter foreground service mode", t)
             host.stopSelf()
             return Service.START_NOT_STICKY
         }
@@ -137,7 +186,9 @@ internal class HawkNetServiceController<C : Any>(
             }
             activeClient = candidate
             resolvedClient = candidate
+            _lastError.value = null
             _isRunning.value = true
+            _state.value = HawkNetServiceState.Running
         }
 
         if (previousClientToStop != null) {
@@ -151,7 +202,9 @@ internal class HawkNetServiceController<C : Any>(
         val clientToStop: C? = synchronized(lock) {
             val previous = activeClient
             activeClient = null
+            attachedClient = null
             _isRunning.value = false
+            _state.value = HawkNetServiceState.Stopped
             previous
         }
         if (clientToStop != null) {

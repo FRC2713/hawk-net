@@ -31,7 +31,6 @@ import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetStats
-import org.frc2713.hawknet.RelayBufferConfig
 
 /**
  * Drop-in Material 3 bottom sheet inspecting live [HawkNetStats] telemetry, subscribed Channels,
@@ -43,7 +42,7 @@ fun HawkNetInspectorSheet(
     client: HawkNetClient,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    maxRelayBufferBytes: Long = RelayBufferConfig.DEFAULT_MAX_TOTAL_BYTES,
+    maxRelayBufferBytes: Long? = null,
     onShareChannel: ((HawkNetChannel) -> Unit)? = null,
     onJoinChannelClick: (() -> Unit)? = null,
 ) {
@@ -64,7 +63,7 @@ fun HawkNetInspectorSheet(
             stats = stats,
             peers = peers,
             channels = channels,
-            maxRelayBufferBytes = maxRelayBufferBytes,
+            maxRelayBufferBytes = maxRelayBufferBytes ?: stats.relayBufferMaxBytes,
             onShareChannel = onShareChannel,
             onJoinChannelClick = onJoinChannelClick,
         )
@@ -83,7 +82,7 @@ fun HawkNetInspectorContent(
     peers: List<HawkNetPeer>,
     channels: List<HawkNetChannel>,
     modifier: Modifier = Modifier,
-    maxRelayBufferBytes: Long = RelayBufferConfig.DEFAULT_MAX_TOTAL_BYTES,
+    maxRelayBufferBytes: Long = stats.relayBufferMaxBytes,
     onShareChannel: ((HawkNetChannel) -> Unit)? = null,
     onJoinChannelClick: (() -> Unit)? = null,
 ) {

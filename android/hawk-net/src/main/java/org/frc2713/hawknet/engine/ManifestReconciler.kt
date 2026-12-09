@@ -111,7 +111,13 @@ internal object ManifestReconciler {
             grouped.getOrPut(env.channelIdHex) { ArrayList() }.add(env)
         }
 
+        val maxForeignCreatedAtMs = nowMs + RelayBufferManager.MAX_FUTURE_CLOCK_SKEW_MS
         val newestFirst = compareByDescending<StoredEnvelope> { it.createdAtMs }
+            .thenByDescending { it.receivedAtMs }
+            .thenBy { it.uuid }
+        val foreignNewestFirst = compareByDescending<StoredEnvelope> {
+            minOf(it.createdAtMs, maxForeignCreatedAtMs)
+        }
             .thenByDescending { it.receivedAtMs }
             .thenBy { it.uuid }
 
@@ -143,7 +149,7 @@ internal object ManifestReconciler {
         val relayingManifests = foreignChannelIds
             .sorted()
             .mapNotNull { channelId ->
-                val uuids = grouped[channelId]?.sortedWith(newestFirst)?.map { it.uuid }.orEmpty()
+                val uuids = grouped[channelId]?.sortedWith(foreignNewestFirst)?.map { it.uuid }.orEmpty()
                 val gradient = foreignGradients[channelId]
                 val hasEncounterEntry = gradient != null &&
                     gradient.encounterScore >= EncounterTable.MANIFEST_INCLUSION_THRESHOLD

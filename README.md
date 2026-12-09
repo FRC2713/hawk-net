@@ -64,13 +64,19 @@ sequenceDiagram
     participant A as Peer A (Pairwise-Hash initiator)
     participant B as Peer B (Server)
 
-    A->>B: BLE Adv (Service UUID) + ScanResp (v1, peerIdA, digestA)
-    B->>A: BLE Adv (Service UUID) + ScanResp (v1, peerIdB, digestB)
+    A->>B: BLE Adv (Service UUID) + ScanResp (v1, flags, peerIdA, digestA)
+    B->>A: BLE Adv (Service UUID) + ScanResp (v1, flags, peerIdB, digestB)
     Note over A,B: digestA != digestB and Pairwise-Hash selects A
 
     A->>B: GATT connect (4s timeout, HIGH priority, MTU 517)
-    A->>B: MANIFEST (per-Channel subscribed/relaying UUIDs)
-    B->>A: MANIFEST (per-Channel subscribed/relaying UUIDs)
+    A->>B: MANIFEST (inline UUIDs or 16-bucket Merkle hashes per Channel)
+    B->>A: MANIFEST (inline UUIDs or 16-bucket Merkle hashes per Channel)
+    opt Any bucketed Channel digest differs
+        B->>A: BUCKET_REQ (mismatched bucket bitmask per Channel)
+        A->>B: BUCKET_REQ (mismatched bucket bitmask per Channel)
+        A->>B: BUCKET_UUIDS (UUIDs in requested buckets)
+        B->>A: BUCKET_UUIDS (UUIDs in requested buckets)
+    end
     B->>A: WANT (subscribed first, then capped foreign)
     A->>B: WANT (subscribed first, then capped foreign)
     B->>A: RECORD frames (DEFLATE-then-encrypt Envelopes + CRC32)
@@ -121,7 +127,7 @@ dependencies {
 }
 ```
 
-Required Android 12+ Bluetooth permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, and `BLUETOOTH_CONNECT`) are declared in `:hawk-net` and merged automatically. `:hawk-net-bridge` declares `INTERNET`.
+Required Android 12+ Bluetooth permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, and `BLUETOOTH_CONNECT`) are declared in `:hawk-net` and merged automatically. `:hawk-net-ui` merges `android.permission.CAMERA` for the built-in `ChannelInviteQrScannerDialog`; if your app only uses `HawkNetStatusBadge` / `HawkNetInspectorSheet` and does not need the camera scanner, opt out in your app's `AndroidManifest.xml` with `<uses-permission android:name="android.permission.CAMERA" tools:node="remove" />`. `:hawk-net-bridge` declares `INTERNET`.
 
 For local co-development alongside your scouting app, add `includeBuild("../hawk-net/android")` to your app's `settings.gradle.kts`.
 
@@ -183,22 +189,25 @@ class MainActivity : ComponentActivity() {
 ### 2. Publish and observe Records in a Channel
 
 ```kotlin
-// Publish a match scouting report (max 32 KB UTF-8 JSON)
+// Publish a match scouting report (max 32 KB UTF-8 JSON; throws DuplicateRecordException on duplicate UUID)
 lifecycleScope.launch(Dispatchers.IO) {
-    channel.publish(
+    val activeChannel = channel ?: return@launch
+    activeChannel.publish(
         recordType = RecordTypes.MATCH_REPORT,
         jsonPayload = reportJson,
         uuid = reportUuid, // optional; defaults to a random UUID
     )
 }
 
-// Observe all match reports in Compose as they arrive over BLE
-val matchReports by channel
-    .observeRecordsByType(RecordTypes.MATCH_REPORT)
-    .collectAsState(initial = emptyList())
+// Observe all match reports in Compose with lifecycle awareness as they arrive over BLE
+val joinedChannels by mesh.joinedChannels.collectAsStateWithLifecycle()
+val activeChannel = joinedChannels.firstOrNull()
+val matchReports by remember(activeChannel) {
+    activeChannel?.observeRecordsByType(RecordTypes.MATCH_REPORT) ?: flowOf(emptyList())
+}.collectAsStateWithLifecycle(initialValue = emptyList())
 
 // Read the most recent match schedule pushed by a lead tablet
-val latestSchedule: HawkNetRecord? = channel.getLatestByType(RecordTypes.SCHEDULE)
+val latestSchedule: HawkNetRecord? = activeChannel?.getLatestByType(RecordTypes.SCHEDULE)
 ```
 
 ### 3. Drop-in Compose UI (`:hawk-net-ui`)
@@ -306,16 +315,17 @@ Everything under `ble`, `data`, `engine`, and `protocol` is `internal`.
 
 | Type | Purpose |
 | --- | --- |
-| `HawkNetClient` | Entry point (`AutoCloseable`): `create`, `start` (returns `HawkNetStartResult`), `stop`, `close`, `createChannel`, `joinChannel`, `joinFromUri`, `getChannel`, `observeRawEnvelopes`, `peerIdHex`, `displayLabel`, `state` (`StateFlow<HawkNetState>`), `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions`. |
-| `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish`, `observeRecords`, `observeRecordsByType`, `observeRawEnvelopes`, `getLatestByType`, `clearLocalRecords`, `toInviteUri`, `leave`. |
+| `HawkNetClient` | Entry point (`AutoCloseable`): `create`, `start` (returns `HawkNetStartResult`), `stop`, `close`, `awaitReady`, `createChannel`, `joinChannel`, `joinFromUri`, `getChannel`, `observeRawEnvelopes`, `peerIdHex`, `displayLabel`, `state` (`StateFlow<HawkNetState>`), `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions`. |
+| `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish` (throws `DuplicateRecordException` on duplicate UUID), `observeRecords`, `observeRecordsByType`, `observeRawEnvelopes`, `getLatestByType`, `clearLocalRecords`, `toInviteUri`, `leave`. |
+| `HawkNetChannelInvite` | Public Channel Invite validator (`parseMetadata`, `isValid`, `HawkNetChannelInviteMetadata`) without exposing raw symmetric key bytes. |
 | `HawkNetRecord` | Decrypted immutable Record: `uuid`, `channelIdHex`, `recordType`, `jsonPayload`, `originPeerId`, `hopCount`, `createdAtMs`, `receivedAtMs`. |
 | `HawkNetEnvelope` | Raw encrypted wire Envelope exposed for blind export without decryption. |
-| `HawkNetPeer` | Live neighbor snapshot: `peerIdHex`, `address`, `rssi`, `digestHex`, `isInSync`, `isSyncing`, `weInitiate`, `lastSeenMs`. |
-| `HawkNetStats` | Privacy-preserving live Mesh telemetry: `nearbyPeersTotal`, `nearbySameChannelPeers`, `subscribedRecordCount`, `relayBufferRecordCount`, `relayBufferBytes`, `recordsRelayedForOthers`. |
-| `HawkNetConfig` | Optional `serviceUuid` (keep default in production), `databaseName`, and `relayBuffer` settings. |
-| `RelayBufferConfig` | Guardrails for foreign Records: `maxTotalBytes` (4 MB), `maxPerChannelBytes` (512 KB), `foreignTtlSec` (2 h), `maxHops` (8), `maxForeignPullPerSession` (64). |
+| `HawkNetPeer` | Live neighbor snapshot: `peerIdHex`, `address`, `rssi`, `digestHex`, `isInSync`, `isSyncing`, `weInitiate`, `lastSeenMs`, `relayWillingness`. |
+| `HawkNetStats` | Privacy-preserving live Mesh telemetry: `nearbyPeersTotal`, `nearbySameChannelPeers`, `subscribedRecordCount`, `relayBufferRecordCount`, `relayBufferBytes`, `relayBufferMaxBytes`, `recordsRelayedForOthers`, `radioMode`, `localRelayWillingness`. |
+| `HawkNetConfig` | Optional `serviceUuid` (keep default in production), `databaseName`, `relayBuffer`, `powerMode` (`HawkNetPowerMode`), and `relayRole` (`HawkNetRelayRole`). |
+| `RelayBufferConfig` | Guardrails for foreign Records: `maxTotalBytes` (4 MB default / 16 MB `BACKBONE`), `maxPerChannelBytes` (512 KB / 1 MB `BACKBONE`), `foreignTtlSec` (2 h), `maxHops` (8), `maxForeignPullPerSession` (64 / 16 `MINIMAL`). |
 | `RecordTypes` | Standard tags (`match_report`, `schedule`, `assignment`, `heartbeat`, `super_scout_note`, `pit_report`). Any non-blank string up to 64 UTF-8 bytes is accepted. |
-| `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `updateNotification`, `setClientProvider`, `isRunning`). |
+| `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `attachClient`, `detachClient`, `updateNotification`, `setClientProvider`, `isRunning`, `state`, `lastError`). |
 | `HawkNetNotificationConfig` | Notification channel, title, text, icon, tap intent, and stop action label for `HawkNetService`. |
 
 ### `:hawk-net-ui` (`org.frc2713.hawknet.ui`)

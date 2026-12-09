@@ -189,6 +189,7 @@ data class HawkNetStats(
     val recordsRelayedForOthers: Long = 0L,
     val radioMode: HawkNetRadioMode = HawkNetRadioMode.ACTIVE,
     val localRelayWillingness: RelayWillingness = RelayWillingness.NORMAL,
+    val relayBufferMaxBytes: Long = RelayBufferConfig.DEFAULT_MAX_TOTAL_BYTES,
 )
 
 /**

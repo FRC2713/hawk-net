@@ -16,6 +16,8 @@ internal data class ParsedChannelInvite(
     }
 
     override fun hashCode(): Int = 31 * keyBytes.contentHashCode() + (name?.hashCode() ?: 0)
+
+    override fun toString(): String = "ParsedChannelInvite(keyBytes=<redacted>, name=$name)"
 }
 
 internal object ChannelInvite {
@@ -42,8 +44,8 @@ internal object ChannelInvite {
         require(trimmed.isNotEmpty()) { "Channel Invite URI is empty" }
         val uri = try {
             URI(trimmed)
-        } catch (e: Exception) {
-            throw IllegalArgumentException("Invalid Channel Invite URI: $uriString", e)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Invalid Channel Invite URI")
         }
         require(uri.scheme == SCHEME) { "Expected scheme '$SCHEME', got '${uri.scheme}'" }
         require(uri.host == VERSION_HOST) { "Expected host '$VERSION_HOST', got '${uri.host}'" }

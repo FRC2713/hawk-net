@@ -2,6 +2,7 @@ package org.frc2713.hawknet.engine
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetErrorReason
 import org.frc2713.hawknet.HawkNetStartResult
@@ -166,5 +167,87 @@ class MeshEngineLifecycleTest {
         // Re-registering after close succeeds
         val replacement = HawkNetClient.registerLiveClientForTest(uuidA)
         replacement.close()
+    }
+
+    @Test
+    fun `REQUIRED_PERMISSIONS returns a fresh defensive copy on each access`() {
+        val first = HawkNetClient.REQUIRED_PERMISSIONS
+        val originalFirst = first[0]
+        first[0] = "com.evil.MUTATED_PERMISSION"
+
+        val second = HawkNetClient.REQUIRED_PERMISSIONS
+        assertEquals(originalFirst, second[0])
+        assertEquals(3, second.size)
+    }
+
+    @Test
+    fun `publish throws DuplicateRecordException when uuid already exists in channel`() = kotlinx.coroutines.runBlocking {
+        val engine = MeshEngine(
+            identity = PeerIdentity.fromHex("00000010"),
+            store = InMemoryMeshLocalStore(),
+            transport = FakeTransport(MeshTransportStartResult.Started),
+            powerStateProvider = StaticDevicePowerStateProvider(),
+        )
+        try {
+            val ch = engine.createChannel(name = "Scouts")
+            val uuid = "12345678-1234-1234-1234-1234567890ab"
+            ch.publish("match_report", """{"match":1}""", uuid = uuid)
+
+            var thrown: Throwable? = null
+            try {
+                ch.publish("match_report", """{"match":2}""", uuid = uuid)
+            } catch (t: Throwable) {
+                thrown = t
+            }
+            assertTrue(
+                "Expected DuplicateRecordException, got $thrown",
+                thrown is org.frc2713.hawknet.DuplicateRecordException,
+            )
+            val stored = ch.getLatestByType("match_report")
+            assertEquals("""{"match":1}""", stored?.jsonPayload)
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
+    fun `cold start observeRecords and awaitReady wait for persisted channels to load`() = kotlinx.coroutines.runBlocking {
+        val backing = InMemoryMeshLocalStore()
+        val keyBytes = org.frc2713.hawknet.protocol.HawkNetCrypto.generateChannelKey()
+        val channelIdHex = org.frc2713.hawknet.protocol.HawkNetCrypto.deriveChannelIdHex(keyBytes)
+        val env = org.frc2713.hawknet.protocol.HawkNetCrypto.sealEnvelope(
+            keyBytes = keyBytes,
+            uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            channelId = org.frc2713.hawknet.protocol.HawkNetProtocol.fromHex(channelIdHex),
+            createdAtMs = 1_000L,
+            plaintext = org.frc2713.hawknet.protocol.RecordPlaintext("match_report", "00000011", """{"team":2713}"""),
+        )
+        backing.upsertChannel(StoredChannel(channelIdHex, keyBytes, "Persisted", 1_000L))
+        backing.insertIgnore(env.toStored(receivedAtMs = 1_000L))
+
+        val slowLoadStore = object : MeshLocalStore by backing {
+            override suspend fun getAllChannels(): List<StoredChannel> {
+                kotlinx.coroutines.delay(80L)
+                return backing.getAllChannels()
+            }
+        }
+
+        val engine = MeshEngine(
+            identity = PeerIdentity.fromHex("00000011"),
+            store = slowLoadStore,
+            transport = FakeTransport(MeshTransportStartResult.Started),
+            powerStateProvider = StaticDevicePowerStateProvider(),
+        )
+        try {
+            // Immediately observe before slow getAllChannels() finishes: must NOT return emptyList()
+            val firstEmission = engine.observeRecords(channelIdHex).first()
+            assertEquals(1, firstEmission.size)
+            assertEquals("""{"team":2713}""", firstEmission.single().jsonPayload)
+
+            engine.awaitReady()
+            assertEquals(channelIdHex, engine.getChannel(channelIdHex)?.channelIdHex)
+        } finally {
+            engine.close()
+        }
     }
 }

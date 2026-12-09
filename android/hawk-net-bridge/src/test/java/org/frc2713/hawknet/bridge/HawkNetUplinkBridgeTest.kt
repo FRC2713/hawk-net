@@ -227,6 +227,75 @@ class HawkNetUplinkBridgeTest {
         assertEquals(25, bridge.uploadRecords(records, config).skippedDuplicateCount)
     }
 
+    @Test
+    fun uplinkRethrowsCancellationExposesDiagnosticsAndRetriesWithBackoff() = runBlocking {
+        // 1. CancellationException is rethrown, not swallowed
+        val cancellingHttp = object : BridgeHttpClient {
+            override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse {
+                throw kotlinx.coroutines.CancellationException("cancelled")
+            }
+        }
+        val cancelBridge = HawkNetUplinkBridge(httpClient = cancellingHttp)
+        val record = HawkNetRecord(
+            uuid = "cancel-1",
+            channelIdHex = "0123456789abcdef",
+            recordType = RecordTypes.MATCH_REPORT,
+            jsonPayload = """{"ok":1}""",
+            originPeerId = "aabbccdd",
+            hopCount = 0,
+            createdAtMs = 1L,
+            receivedAtMs = 1L,
+        )
+        var caughtCancel = false
+        try {
+            cancelBridge.uploadRecords(listOf(record), UplinkConfig(endpointUrl = "https://example.org/ingest"))
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtCancel = true
+        }
+        assertTrue("CancellationException must be rethrown", caughtCancel)
+
+        // 2. HTTP error diagnostics & exception diagnostics + automatic backoff retry in startDecryptedUplink
+        var attempt = 0
+        val flakyHttp = object : BridgeHttpClient {
+            override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse {
+                attempt++
+                return when (attempt) {
+                    1 -> throw java.io.IOException("network offline")
+                    2 -> BridgeHttpResponse(statusCode = 502, body = "bad gateway".toByteArray())
+                    else -> BridgeHttpResponse(statusCode = 200, body = "ok".toByteArray())
+                }
+            }
+        }
+        val results = CopyOnWriteArrayList<UplinkResult>()
+        val errors = CopyOnWriteArrayList<Throwable>()
+        val retryBridge = HawkNetUplinkBridge(httpClient = flakyHttp)
+        val flow = MutableStateFlow(listOf(record))
+        val job = retryBridge.startDecryptedUplink(
+            scope = this,
+            records = flow,
+            config = UplinkConfig(endpointUrl = "https://example.org/ingest"),
+            initialRetryDelayMs = 20L,
+            maxRetryDelayMs = 80L,
+            onResult = { results += it },
+            onError = { errors += it },
+        )
+        try {
+            awaitUntil { results.size >= 3 }
+            assertEquals(1, results[0].failedCount)
+            assertTrue(results[0].lastError is java.io.IOException)
+            assertEquals(1, errors.size)
+
+            assertEquals(1, results[1].failedCount)
+            assertEquals(502, results[1].lastErrorStatusCode)
+            assertEquals("bad gateway", results[1].lastErrorBody)
+
+            assertEquals(1, results[2].uploadedCount)
+            assertEquals(0, results[2].failedCount)
+        } finally {
+            job.cancel()
+        }
+    }
+
     private suspend fun awaitUntil(timeoutMs: Long = 3_000L, condition: suspend () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {

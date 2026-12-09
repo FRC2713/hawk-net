@@ -215,4 +215,32 @@ class BridgeSecurityTest {
         assertFalse("CRLF ETag must not be replayed in If-None-Match", sentHeaders[1].containsKey("If-None-Match"))
         assertFalse("Oversized ETag must not be replayed in If-None-Match", sentHeaders[2].containsKey("If-None-Match"))
     }
+
+    @Test
+    fun bridgeConfigsAndRequestToStringRedactHeadersAndQuerySecrets() {
+        val secretToken = "super-secret-bearer-token-999"
+        val secretQuery = "api_key=very-secret-query-param"
+
+        val uplink = UplinkConfig(
+            endpointUrl = "https://example.com/ingest?$secretQuery",
+            headers = mapOf("Authorization" to "Bearer $secretToken"),
+        )
+        assertFalse(uplink.toString().contains(secretToken))
+        assertFalse(uplink.toString().contains(secretQuery))
+        assertTrue(uplink.toString().contains("Authorization=<redacted>"))
+
+        val downlink = DownlinkConfig.forTba(eventKey = "2026mawor", apiKey = secretToken)
+        assertFalse(downlink.toString().contains(secretToken))
+        assertTrue(downlink.toString().contains("X-TBA-Auth-Key=<redacted>"))
+
+        val request = BridgeHttpRequest(
+            url = "https://example.com/data?$secretQuery",
+            method = "POST",
+            headers = mapOf("X-TBA-Auth-Key" to secretToken),
+            body = """{"secret":"payload"}""".toByteArray(),
+        )
+        assertFalse(request.toString().contains(secretToken))
+        assertFalse(request.toString().contains(secretQuery))
+        assertTrue(request.toString().contains("X-TBA-Auth-Key=<redacted>"))
+    }
 }

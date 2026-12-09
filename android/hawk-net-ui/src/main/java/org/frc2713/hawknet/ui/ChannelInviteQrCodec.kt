@@ -21,7 +21,10 @@ sealed interface ChannelInviteValidationResult {
     data class Valid(
         val uri: String,
         val channelName: String?,
-    ) : ChannelInviteValidationResult
+    ) : ChannelInviteValidationResult {
+        override fun toString(): String =
+            "Valid(uri=<redacted>, channelName=$channelName)"
+    }
 
     data class Invalid(
         val reason: String,

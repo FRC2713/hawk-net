@@ -23,6 +23,7 @@ internal class TrackedPeer(
     @Volatile var linkHealth: PeerLinkHealth = PeerLinkHealth(),
     @Volatile var relayWillingness: RelayWillingness = RelayWillingness.NORMAL,
     @Volatile var mismatchSinceMs: Long? = null,
+    @Volatile var lastDigestResetMs: Long = 0L,
 )
 
 /** What changed when an advertisement was folded into [PeerTracker]. */
@@ -34,6 +35,8 @@ internal data class PeerAdvertisementUpdate(
     val structuralChange: Boolean,
     /** The Peer's State Digest differs from ours, so there is Mesh activity to react to. */
     val isMismatched: Boolean,
+    /** Whether this advertisement is eligible to wake Trickle to ACTIVE mode (rate-limited for flapping peers). */
+    val shouldWakeTrickle: Boolean = (isNew || digestChanged) && isMismatched,
 )
 
 /**
@@ -41,8 +44,13 @@ internal data class PeerAdvertisementUpdate(
  * Session bookkeeping, plus which Channels each one subscribes to (learned from Manifests).
  * Holds no coroutines or flows; [MeshEngine] decides when to publish.
  */
-internal class PeerTracker(private val localPeerIdHex: String) {
+internal class PeerTracker(
+    private val localPeerIdHex: String,
+    private val maxPeers: Int = DEFAULT_MAX_PEERS,
+    private val digestResetCooldownMs: Long = DEFAULT_DIGEST_RESET_COOLDOWN_MS,
+) {
     private val peers = ConcurrentHashMap<String, TrackedPeer>()
+    private val capacityLock = Any()
 
     // Subscriptions arrive in Manifests keyed by connection address, possibly before an advertisement names the Peer.
     private val remoteSubscribedByAddress = ConcurrentHashMap<String, Set<String>>()
@@ -50,6 +58,8 @@ internal class PeerTracker(private val localPeerIdHex: String) {
     operator fun get(peerIdHex: String): TrackedPeer? = peers[peerIdHex]
 
     fun snapshot(): List<TrackedPeer> = peers.values.toList()
+
+    fun activeAddresses(): Set<String> = peers.values.mapTo(HashSet()) { it.address }
 
     fun clear() {
         peers.clear()
@@ -77,23 +87,51 @@ internal class PeerTracker(private val localPeerIdHex: String) {
                 relayWillingness = willingness,
                 mismatchSinceMs = if (mismatched) nowMs else null,
             )
-            val raced = peers.putIfAbsent(peerIdHex, created)
-                ?: return PeerAdvertisementUpdate(
-                    peer = created,
-                    isNew = true,
-                    digestChanged = false,
-                    structuralChange = true,
-                    isMismatched = mismatched,
-                )
-            raced
+            val insertedOrExisting = synchronized(capacityLock) {
+                val already = peers[peerIdHex]
+                if (already != null) {
+                    already
+                } else {
+                    if (peers.size >= maxPeers) {
+                        val victim = peers.values
+                            .asSequence()
+                            .filter { !it.isSyncing }
+                            .minByOrNull { it.lastSeenMs }
+                        if (victim != null) {
+                            peers.remove(victim.peerIdHex, victim)
+                        } else {
+                            return PeerAdvertisementUpdate(
+                                peer = created,
+                                isNew = false,
+                                digestChanged = false,
+                                structuralChange = false,
+                                isMismatched = false,
+                                shouldWakeTrickle = false,
+                            )
+                        }
+                    }
+                    peers.putIfAbsent(peerIdHex, created)
+                }
+            }
+            insertedOrExisting ?: return PeerAdvertisementUpdate(
+                peer = created,
+                isNew = true,
+                digestChanged = false,
+                structuralChange = true,
+                isMismatched = mismatched,
+                shouldWakeTrickle = mismatched,
+            )
         }
 
         synchronized(existing) {
             val digestChanged = existing.digestHex != digestHex
+            val addressChanged = !existing.isSyncing && existing.address != address
             val structuralChange = digestChanged ||
-                existing.address != address ||
+                addressChanged ||
                 existing.relayWillingness != willingness
-            existing.address = address
+            if (!existing.isSyncing) {
+                existing.address = address
+            }
             existing.rssi = rssi
             existing.digestHex = digestHex
             existing.lastSeenMs = nowMs
@@ -103,9 +141,13 @@ internal class PeerTracker(private val localPeerIdHex: String) {
             } else if (digestChanged && existing.mismatchSinceMs == null) {
                 existing.mismatchSinceMs = nowMs
             }
-            if (digestChanged) {
+            val canResetDigest = digestChanged && (
+                existing.lastDigestResetMs == 0L ||
+                    (nowMs - existing.lastDigestResetMs) >= digestResetCooldownMs
+                )
+            if (canResetDigest) {
+                existing.lastDigestResetMs = nowMs
                 existing.lastSyncAttemptMs = 0L
-                existing.linkHealth = existing.linkHealth.resetBackoff()
             }
             return PeerAdvertisementUpdate(
                 peer = existing,
@@ -113,6 +155,7 @@ internal class PeerTracker(private val localPeerIdHex: String) {
                 digestChanged = digestChanged,
                 structuralChange = structuralChange,
                 isMismatched = mismatched,
+                shouldWakeTrickle = canResetDigest && mismatched,
             )
         }
     }
@@ -162,7 +205,13 @@ internal class PeerTracker(private val localPeerIdHex: String) {
     }
 
     fun recordRemoteSubscriptions(peerIdHex: String?, remoteAddress: String, subscribedChannelIds: Set<String>) {
-        remoteSubscribedByAddress[remoteAddress] = subscribedChannelIds
+        if (remoteSubscribedByAddress.size >= maxPeers * 2 && !remoteSubscribedByAddress.containsKey(remoteAddress)) {
+            val active = activeAddresses()
+            remoteSubscribedByAddress.keys.removeIf { it !in active }
+        }
+        if (remoteSubscribedByAddress.size < maxPeers * 2 || remoteSubscribedByAddress.containsKey(remoteAddress)) {
+            remoteSubscribedByAddress[remoteAddress] = subscribedChannelIds
+        }
         val peer = if (peerIdHex != null) peers[peerIdHex] else peers.values.firstOrNull { it.address == remoteAddress }
         peer?.remoteSubscribedChannelIds = subscribedChannelIds
     }
@@ -242,4 +291,9 @@ internal class PeerTracker(private val localPeerIdHex: String) {
 
     private fun RelayWillingness.isLow(): Boolean =
         this == RelayWillingness.MINIMAL || this == RelayWillingness.NORMAL
+
+    companion object {
+        const val DEFAULT_MAX_PEERS = 256
+        const val DEFAULT_DIGEST_RESET_COOLDOWN_MS = 10_000L
+    }
 }

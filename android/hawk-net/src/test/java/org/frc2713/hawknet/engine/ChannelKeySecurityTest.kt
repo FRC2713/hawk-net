@@ -114,4 +114,24 @@ class ChannelKeySecurityTest {
             storedRef.keyBytes.all { it == 0.toByte() },
         )
     }
+
+    @Test
+    fun channelInviteErrorsAndMetadataToStringRedactSymmetricKey() {
+        val secretKey = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { (it + 7).toByte() })
+        val malformedUriWithKey = "hawknet://v1/channel?k=$secretKey&name=bad space"
+
+        try {
+            org.frc2713.hawknet.HawkNetChannelInvite.parseMetadata(malformedUriWithKey)
+            fail("Expected malformed URI to throw IllegalArgumentException")
+        } catch (e: IllegalArgumentException) {
+            assertFalse("Exception message must not contain symmetric key", e.message.orEmpty().contains(secretKey))
+            assertFalse("Exception cause must not leak symmetric key", e.cause?.message.orEmpty().contains(secretKey))
+        }
+
+        val validUri = "hawknet://v1/channel?k=$secretKey&name=Pit%20Scouts"
+        val metadata = org.frc2713.hawknet.HawkNetChannelInvite.parseMetadata(validUri)
+        val rendered = metadata.toString()
+        assertFalse("HawkNetChannelInviteMetadata.toString() must redact symmetric key", rendered.contains(secretKey))
+        assertTrue("HawkNetChannelInviteMetadata.toString() should retain channelName", rendered.contains("Pit Scouts"))
+    }
 }

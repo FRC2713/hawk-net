@@ -28,6 +28,17 @@ class HawkNetStatsTest {
         )
 
         assertEquals(HawkNetStats(), engineA.stats.value)
+        assertEquals(RelayBufferConfig.DEFAULT_MAX_TOTAL_BYTES, engineA.stats.value.relayBufferMaxBytes)
+
+        val backboneEngine = MeshEngine(
+            identity = PeerIdentity.fromHex("0000000b"),
+            store = InMemoryMeshLocalStore(),
+            transport = bus.registerPeer("0000000b", address = "SIM:BB"),
+            config = fastTestConfig().copy(relayRole = org.frc2713.hawknet.HawkNetRelayRole.BACKBONE),
+            clock = nowMs::get,
+        )
+        assertEquals(RelayBufferConfig.BACKBONE_MAX_TOTAL_BYTES, backboneEngine.stats.value.relayBufferMaxBytes)
+        backboneEngine.close()
 
         val chA = engineA.joinChannel("team-2713-stats", name = "2713")
         assertEquals(0, engineA.stats.value.subscribedRecordCount)

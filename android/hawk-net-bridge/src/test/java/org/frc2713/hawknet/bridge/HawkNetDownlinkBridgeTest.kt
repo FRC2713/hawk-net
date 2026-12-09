@@ -314,4 +314,43 @@ class HawkNetDownlinkBridgeTest {
         assertTrue(errors[0] is IllegalArgumentException)
         assertTrue("Expected polling to continue and publish after error", published.any { it.contains("\"seq\":2") })
     }
+
+    @Test
+    fun downlinkRethrowsCancellationAndExposesErrorDiagnostics() = runBlocking {
+        val cancellingHttp = object : BridgeHttpClient {
+            override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse {
+                throw kotlinx.coroutines.CancellationException("cancelled")
+            }
+        }
+        val cancelBridge = HawkNetDownlinkBridge(httpClient = cancellingHttp)
+        var caughtCancel = false
+        try {
+            cancelBridge.pullOnce(
+                config = DownlinkConfig(endpointUrl = "https://example.org/schedule"),
+                publish = { _, _, _ -> },
+            )
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtCancel = true
+        }
+        assertTrue("CancellationException must be rethrown", caughtCancel)
+
+        var step = 0
+        val errorHttp = object : BridgeHttpClient {
+            override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse {
+                step++
+                if (step == 1) throw java.io.IOException("timeout")
+                return BridgeHttpResponse(statusCode = 403, body = "invalid api key".toByteArray())
+            }
+        }
+        val bridge = HawkNetDownlinkBridge(httpClient = errorHttp)
+        val config = DownlinkConfig(endpointUrl = "https://example.org/schedule")
+
+        val r1 = bridge.pullOnce(config = config, publish = { _, _, _ -> })
+        assertEquals(-1, r1.statusCode)
+        assertTrue(r1.lastError is java.io.IOException)
+
+        val r2 = bridge.pullOnce(config = config, publish = { _, _, _ -> })
+        assertEquals(403, r2.statusCode)
+        assertEquals("invalid api key", r2.errorBody)
+    }
 }
