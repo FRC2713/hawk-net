@@ -28,7 +28,7 @@ internal object SimInvariants {
      * a churn fault). Anything else, for example a `deleteByKeys` from Relay Buffer eviction, fails.
      */
     class NoSubscribedEviction : SimInvariant("no-subscribed-eviction"), SimStoreListener {
-        private lateinit var sim: MeshSim
+        private var sim: MeshSim? = null
 
         override fun attach(sim: MeshSim) {
             this.sim = sim
@@ -38,7 +38,7 @@ internal object SimInvariants {
             if (envelope.isRelayBuffer) return
             if (cause == SimRemovalCause.CHANNEL_CLEARED || cause == SimRemovalCause.WIPED) return
             violate(
-                sim.nowMs,
+                sim?.nowMs ?: 0L,
                 peerIndex,
                 "subscribed Record ${envelope.uuid} in Channel ${envelope.channelIdHex} removed by $cause",
             )
@@ -97,8 +97,9 @@ internal object SimInvariants {
 
     /**
      * The Mesh converges (the workload's [SimWorkloadPlan.isConverged], sampled every sample interval)
-     * within [boundMs] of virtual time after faults stop at [faultsEndMs]. A run that ends before
-     * converging fails too, so scenarios must run at least `faultsEndMs + boundMs`.
+     * within [boundMs] of virtual time after things go quiet: the later of [faultsEndMs] and the
+     * workload's [SimWorkloadPlan.quietAfterMs] (its last publish). A run that ends before converging
+     * fails too, so scenarios must run at least that long plus [boundMs].
      */
     class BoundedConvergence(
         private val faultsEndMs: Long = 0L,
@@ -106,20 +107,23 @@ internal object SimInvariants {
     ) : SimInvariant("bounded-convergence") {
         private var convergedAtMs: Long? = null
 
+        private fun quietAt(plan: SimWorkloadPlan) = maxOf(faultsEndMs, plan.quietAfterMs)
+
         override fun onSample(sim: MeshSim, plan: SimWorkloadPlan) {
-            if (convergedAtMs == null && sim.nowMs >= faultsEndMs && plan.isConverged(sim)) convergedAtMs = sim.nowMs
+            if (convergedAtMs == null && sim.nowMs >= quietAt(plan) && plan.isConverged(sim)) convergedAtMs = sim.nowMs
         }
 
         override fun finish(sim: MeshSim, plan: SimWorkloadPlan) {
-            val deadline = faultsEndMs + boundMs
+            val quiet = quietAt(plan)
+            val deadline = quiet + boundMs
             val at = convergedAtMs
             when {
                 at == null -> violate(
                     sim.nowMs,
                     null,
-                    "not converged by end of run at ${sim.nowMs}ms (faults ended ${faultsEndMs}ms, bound ${boundMs}ms)",
+                    "not converged by end of run at ${sim.nowMs}ms (quiet from ${quiet}ms, bound ${boundMs}ms)",
                 )
-                at > deadline -> violate(at, null, "converged at ${at}ms, after the ${deadline}ms deadline (faults ended ${faultsEndMs}ms)")
+                at > deadline -> violate(at, null, "converged at ${at}ms, after the ${deadline}ms deadline (quiet from ${quiet}ms)")
             }
         }
     }

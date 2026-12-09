@@ -43,8 +43,9 @@ Scenarios are registered by name in `SimScenarios` (`SimScenarios.kt`). A `SimSc
 | Name | What it does |
 |---|---|
 | `fully-connected` | Full mesh on the ideal channel. Every Peer joins one Channel, and 10% of Peers (at least 1, at most 20) each publish 2 Records in the first 10 s. Checks every standard invariant. Default: 50 Peers, 3 virtual minutes. |
+| `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing` | The venue scenarios in `VenueScenarios.kt`, registered as `SimScenarios.venue(...)`. Each checks the standard invariants, with bounded convergence measured from its last publish. `dense-crowd-routing` leaves out bounded convergence, because whether focus routing converges there is what it measures. Default sizes are the small-N unit-test sizes, so pass `-Ppeers` for large-N runs. |
 
-To add a scenario, add a `register(...)` line in `SimScenarios.init`.
+To add a scenario, add a `register(...)` line in `SimScenarios.init`. `SimScenarioSetup` accepts a `MeshSimScenario`, a `VenueScenario` with its `VenueScenarioParams`, or any `runWith(probes)` function that runs the scenario with those probes attached and returns the trace hash.
 
 ## Invariants
 
@@ -52,7 +53,7 @@ Invariants live in `SimInvariants` (`SimInvariants.kt`). Each one is a reusable 
 
 | Name | Fails when | Observed through |
 |---|---|---|
-| `bounded-convergence` | The workload's convergence check (`SimWorkloadPlan.isConverged`, sampled every sample interval) does not hold within `boundMs` (default 120 s) after `faultsEndMs` (default 0), or the run ends first. | Sampled `MeshEngine.localDigestHex` via the workload plan |
+| `bounded-convergence` | The workload's convergence check (`SimWorkloadPlan.isConverged`, sampled every sample interval) does not hold within `boundMs` (default 120 s) after the later of `faultsEndMs` (default 0) and the workload's last publish (`SimWorkloadPlan.quietAfterMs`), or the run ends first. | Sampled `MeshEngine.localDigestHex` via the workload plan |
 | `no-subscribed-eviction` | A subscribed (non-Relay-Buffer) Record leaves a store for any reason other than leaving or clearing its Channel (`deleteByChannel`) or a full wipe (`deleteAll`). | Store tap |
 | `hop-and-ttl-limits` | A Record is sent with `hopCount >= min(Envelope maxHops, relay maxHops)`, or a Peer that is not a Channel member sends a foreign Record after `min(ttlSec, foreignTtlSec)` from creation. The Relay Buffer `receivedAt` hold limit is not visible on the wire, so this check does not cover it. | Wire frames (`SimEvent.FrameSent`), reassembled |
 | `no-reconnect-loop` | The same pair of Peers opens `maxSessions` (default 8) Sync Sessions within `windowMs` (default 60 s) while neither State Digest changes between them. Production backoff allows at most 5 attempts in 60 s on a failing link, so this check catches sessions that bypass the backoff or the "already synced this digest" latch, not ordinary retries. | `SimEvent.Connected` and `MeshEngine.localDigestHex` |

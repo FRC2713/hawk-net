@@ -75,9 +75,8 @@ internal object SimRunner {
         val replay = replayCommand(spec.name, params)
         val wallStart = System.nanoTime()
         val setup = spec.build(params)
-        val metrics = SimMetrics(relayConfig = setup.scenario.engineConfig.relayBuffer)
-        val scenario = setup.scenario.copy(probes = setup.scenario.probes + metrics + setup.invariants)
-        val outcome = runCatching { scenario.run() }
+        val metrics = SimMetrics(relayConfig = setup.relayConfig)
+        val outcome = runCatching { setup.runWith(listOf(metrics) + setup.invariants) }
         val wallMs = (System.nanoTime() - wallStart) / 1_000_000L
         val commit = gitCommit
         val violations = setup.invariants.flatMap { it.violations }
@@ -107,7 +106,7 @@ internal object SimRunner {
             violations = violations,
             crash = crash,
             metricsJson = metricsJson,
-            traceHash = outcome.getOrNull()?.traceHash,
+            traceHash = outcome.getOrNull(),
             wallMs = wallMs,
             replayCommand = replay,
             commit = commit,

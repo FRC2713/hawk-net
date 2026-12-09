@@ -111,4 +111,7 @@ internal interface SimWorkload {
 internal interface SimWorkloadPlan {
     fun isConverged(sim: MeshSim): Boolean
     fun subscribedRecordCount(sim: MeshSim, peer: SimPeer): Int
+
+    /** Virtual ms after which the workload stops changing the Mesh (its last publish). Convergence bounds start here. */
+    val quietAfterMs: Long get() = 0L
 }

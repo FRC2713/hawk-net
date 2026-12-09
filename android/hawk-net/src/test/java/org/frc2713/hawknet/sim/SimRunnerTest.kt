@@ -30,9 +30,11 @@ class SimRunnerTest {
         defaultPeers = 4,
         defaultDurationMs = 60_000L,
     ) { p ->
-        val base = SimScenarios["fully-connected"].build(p)
         SimScenarioSetup(
-            scenario = base.scenario.copy(
+            scenario = MeshSimScenario(
+                seed = p.seed,
+                peerCount = p.peers,
+                durationMs = p.durationMs,
                 configure = { sim ->
                     sim.frameInterceptor = SimFrameInterceptor { _, _, _, frame ->
                         if (frame[1] == HawkNetProtocol.FRAME_RECORD) SimFrameFate.Drop else SimFrameFate.Deliver
@@ -85,5 +87,25 @@ class SimRunnerTest {
 
         assertTrue(error is IllegalArgumentException)
         assertTrue(error!!.message!!.contains("fully-connected"))
+    }
+
+    @Test
+    fun venueScenariosAreRegisteredByName() {
+        assertTrue(
+            SimScenarios.names.containsAll(
+                listOf("static-stand", "many-publishers", "relay-buffer-pressure", "late-joiner", "sparse-bridge", "dense-crowd-routing"),
+            ),
+        )
+    }
+
+    @Test
+    fun aVenueScenarioRunsThroughTheRunnerWithMetricsAndInvariants() {
+        val report = SimRunner.run(SimRunRequest(scenario = "static-stand", peers = 30, seed = 68L))
+
+        assertTrue(report.summary(), report.passed)
+        val json = JSONObject(report.metricsJson)
+        assertEquals(5, json.getJSONObject("run").getJSONObject("violations").length())
+        assertEquals(1.0, json.getJSONObject("delivery").getDouble("deliveryRatio"), 1e-9)
+        assertFalse(json.getJSONObject("convergence").isNull("convergedAtMs"))
     }
 }

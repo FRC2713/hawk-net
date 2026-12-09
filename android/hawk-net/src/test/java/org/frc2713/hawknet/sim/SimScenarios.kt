@@ -1,5 +1,7 @@
 package org.frc2713.hawknet.sim
 
+import org.frc2713.hawknet.RelayBufferConfig
+
 /** Inputs every registered scenario is built from. */
 internal data class SimRunParams(
     val seed: Long,
@@ -7,11 +9,29 @@ internal data class SimRunParams(
     val durationMs: Long,
 )
 
-/** A built scenario plus the invariants its runs must hold. */
+/**
+ * A built scenario plus the invariants its runs must hold. [runWith] runs it once with the given probes
+ * (metrics and invariants) attached and returns the run's trace hash.
+ */
 internal class SimScenarioSetup(
-    val scenario: MeshSimScenario,
     val invariants: List<SimInvariant>,
-)
+    /** Relay Buffer config the Peers run with (tells Relay Buffer evictions from TTL expiries in metrics). */
+    val relayConfig: RelayBufferConfig = RelayBufferConfig(),
+    val runWith: (probes: List<SimProbe>) -> String,
+) {
+    /** A [MeshSimScenario]; probes are appended to its own. */
+    constructor(scenario: MeshSimScenario, invariants: List<SimInvariant>) : this(
+        invariants = invariants,
+        relayConfig = scenario.engineConfig.relayBuffer,
+        runWith = { probes -> scenario.copy(probes = scenario.probes + probes).run().traceHash },
+    )
+
+    /** A #68 venue scenario. */
+    constructor(scenario: VenueScenario, params: VenueScenarioParams, invariants: List<SimInvariant>) : this(
+        invariants = invariants,
+        runWith = { probes -> scenario.run(params.copy(probes = params.probes + probes)).traceHash },
+    )
+}
 
 /**
  * A named scenario the runner can look up. [build] must derive everything from [SimRunParams]
@@ -48,9 +68,43 @@ internal object SimScenarios {
     operator fun get(name: String): SimScenarioSpec =
         specs[name] ?: throw IllegalArgumentException("Unknown scenario '$name'. Known: ${names.joinToString()}")
 
-    init {
-        register(fullyConnected())
+    /** Registry name of a venue scenario: `STATIC_STAND` -> `static-stand`. */
+    fun nameOf(scenario: VenueScenario) = scenario.name.lowercase().replace('_', '-')
+
+    /**
+     * A #68 venue scenario with the standard invariants, bounded convergence measured from its last
+     * publish. Dense-crowd routing drops bounded convergence: whether focus routing converges there is
+     * what the scenario measures, not an invariant. Default sizes are small enough for a sweep.
+     */
+    fun venue(scenario: VenueScenario) = SimScenarioSpec(
+        name = nameOf(scenario),
+        description = "${scenario.stresses}. Scenario checks: ${scenario.invariants.joinToString("; ")}.",
+        defaultPeers = VENUE_DEFAULT_PEERS.getValue(scenario),
+        defaultDurationMs = VENUE_DEFAULT_DURATION_MS.getValue(scenario),
+    ) { p ->
+        val invariants = SimInvariants.standard().let { all ->
+            if (scenario == VenueScenario.DENSE_CROWD_ROUTING) all.filterNot { it is SimInvariants.BoundedConvergence } else all
+        }
+        SimScenarioSetup(scenario, VenueScenarioParams(seed = p.seed, peerCount = p.peers, durationMs = p.durationMs), invariants)
     }
+
+    private val VENUE_DEFAULT_PEERS = mapOf(
+        VenueScenario.STATIC_STAND to 30,
+        VenueScenario.MANY_PUBLISHERS to 12,
+        VenueScenario.RELAY_BUFFER_PRESSURE to 10,
+        VenueScenario.LATE_JOINER to 6,
+        VenueScenario.SPARSE_BRIDGE to 11,
+        VenueScenario.DENSE_CROWD_ROUTING to 24,
+    )
+
+    private val VENUE_DEFAULT_DURATION_MS = mapOf(
+        VenueScenario.STATIC_STAND to 30 * 60_000L,
+        VenueScenario.MANY_PUBLISHERS to 30 * 60_000L,
+        VenueScenario.RELAY_BUFFER_PRESSURE to 10 * 60_000L,
+        VenueScenario.LATE_JOINER to 25 * 60_000L,
+        VenueScenario.SPARSE_BRIDGE to 10 * 60_000L,
+        VenueScenario.DENSE_CROWD_ROUTING to 15 * 60_000L,
+    )
 
     /**
      * The simulator's baseline: every Peer hears every other on an ideal channel and joins one Channel;
@@ -73,5 +127,11 @@ internal object SimScenarios {
             ),
             invariants = SimInvariants.standard(),
         )
+    }
+
+    // Last, so the default maps above are initialised before scenarios register.
+    init {
+        register(fullyConnected())
+        VenueScenario.entries.forEach { register(venue(it)) }
     }
 }

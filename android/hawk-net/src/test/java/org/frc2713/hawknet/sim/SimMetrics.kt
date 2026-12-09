@@ -2,6 +2,7 @@ package org.frc2713.hawknet.sim
 
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.engine.ManifestReconciler
+import org.frc2713.hawknet.engine.MeshLocalStore
 import org.frc2713.hawknet.engine.RecordKey
 import org.frc2713.hawknet.engine.StoredEnvelope
 import org.frc2713.hawknet.protocol.HawkNetProtocol
@@ -17,7 +18,6 @@ internal class SimMetrics(
     private val relayConfig: RelayBufferConfig = RelayBufferConfig(),
 ) : SimProbe, SimObserver, SimStoreListener {
     private lateinit var sim: MeshSim
-    private var peerCount = 0
 
     // Records
     private val origins = HashMap<RecordKey, Int>()
@@ -40,13 +40,28 @@ internal class SimMetrics(
         val syncDoneFrom = HashSet<Int>(2)
     }
 
+    /** Per-Peer counter that grows with the Peer index (Peers may be added after [attach]). */
+    private class PerPeer {
+        var values = IntArray(0)
+            private set
+
+        operator fun get(i: Int) = if (i < values.size) values[i] else 0
+        fun inc(i: Int) {
+            if (i >= values.size) values = values.copyOf(maxOf(i + 1, values.size * 2))
+            values[i]++
+        }
+
+        fun sum() = values.sum()
+        fun toArray(size: Int) = IntArray(size) { get(it) }
+    }
+
     private val openSessions = HashMap<Long, OpenSession>()
-    private lateinit var attempts: IntArray
-    private lateinit var connectFailures: IntArray
-    private lateinit var initiated: IntArray
-    private lateinit var accepted: IntArray
-    private lateinit var completed: IntArray
-    private lateinit var incomplete: IntArray
+    private val attempts = PerPeer()
+    private val connectFailures = PerPeer()
+    private val initiated = PerPeer()
+    private val accepted = PerPeer()
+    private val completed = PerPeer()
+    private val incomplete = PerPeer()
     private val sessionDurationsMs = ArrayList<Long>()
 
     // Wire
@@ -58,14 +73,16 @@ internal class SimMetrics(
 
     override fun attach(sim: MeshSim) {
         this.sim = sim
-        peerCount = sim.peers.size
-        attempts = IntArray(peerCount)
-        connectFailures = IntArray(peerCount)
-        initiated = IntArray(peerCount)
-        accepted = IntArray(peerCount)
-        completed = IntArray(peerCount)
-        incomplete = IntArray(peerCount)
         sim.addObserver(this)
+    }
+
+    /** Store callbacks can arrive while a scenario sets up, before [attach]. */
+    private fun epochNowMs() = if (::sim.isInitialized) sim.epochNowMs else MeshSim.EPOCH_MS
+
+    /** A new store for [peerIndex] (first start, or a wipe replacing it): it holds nothing yet. */
+    override fun wrapStore(peerIndex: Int, store: MeshLocalStore): MeshLocalStore {
+        held.remove(peerIndex)
+        return store
     }
 
     // ---- store tap ----
@@ -81,7 +98,7 @@ internal class SimMetrics(
             origins.putIfAbsent(key, peerIndex)
             return
         }
-        val arrivedAt = if (promoted) sim.epochNowMs else envelope.receivedAtMs
+        val arrivedAt = if (promoted) epochNowMs() else envelope.receivedAtMs
         latenciesMs.add(arrivedAt - envelope.createdAtMs)
         hops.add(envelope.hopCount)
     }
@@ -96,7 +113,7 @@ internal class SimMetrics(
             createdAtMs = envelope.createdAtMs,
             receivedAtMs = envelope.receivedAtMs,
             ttlSec = envelope.ttlSec,
-            nowMs = sim.epochNowMs,
+            nowMs = epochNowMs(),
             config = relayConfig,
         )
         if (expired) relayExpirations++ else relayEvictions++
@@ -106,11 +123,11 @@ internal class SimMetrics(
 
     override fun onEvent(event: SimEvent) {
         when (event) {
-            is SimEvent.ConnectAttempt -> attempts[event.client]++
-            is SimEvent.ConnectFailed -> connectFailures[event.client]++
+            is SimEvent.ConnectAttempt -> attempts.inc(event.client)
+            is SimEvent.ConnectFailed -> connectFailures.inc(event.client)
             is SimEvent.Connected -> {
-                initiated[event.client]++
-                accepted[event.server]++
+                initiated.inc(event.client)
+                accepted.inc(event.server)
                 openSessions[event.connectionId] = OpenSession(event.client, event.server, event.atMs)
             }
             is SimEvent.FrameSent -> {
@@ -126,8 +143,8 @@ internal class SimMetrics(
                 val session = openSessions.remove(event.connectionId) ?: return
                 sessionDurationsMs.add(event.atMs - session.openedAtMs)
                 val counts = if (session.syncDoneFrom.size == 2) completed else incomplete
-                counts[session.client]++
-                counts[session.server]++
+                counts.inc(session.client)
+                counts.inc(session.server)
             }
             is SimEvent.AdvertisementDelivered -> advertisementsDelivered++
             is SimEvent.AdvertisementLost -> advertisementsLost++
@@ -181,6 +198,7 @@ internal class SimMetrics(
         val totalDelivered = channels.sumOf { it.delivered }
         val totalExpected = channels.sumOf { it.expected }
         val totalBytes = bytesByType.values.sum()
+        val peerCount = sim.peers.size
         val sessionsPerPeer = IntArray(peerCount) { initiated[it] + accepted[it] }
         val failuresPerPeer = IntArray(peerCount) { connectFailures[it] + incomplete[it] }
         return linkedMapOf(
@@ -224,11 +242,11 @@ internal class SimMetrics(
                 "sessionsPerPeer" to percentiles(sessionsPerPeer.map { it.toDouble() }),
                 "failuresPerPeer" to percentiles(failuresPerPeer.map { it.toDouble() }),
                 "perPeer" to linkedMapOf(
-                    "initiated" to initiated,
-                    "accepted" to accepted,
-                    "completed" to completed,
-                    "connectFailures" to connectFailures,
-                    "incomplete" to incomplete,
+                    "initiated" to initiated.toArray(peerCount),
+                    "accepted" to accepted.toArray(peerCount),
+                    "completed" to completed.toArray(peerCount),
+                    "connectFailures" to connectFailures.toArray(peerCount),
+                    "incomplete" to incomplete.toArray(peerCount),
                 ),
             ),
             "wire" to linkedMapOf(

@@ -22,6 +22,8 @@ internal data class VenueScenarioParams(
     val faults: SimFaultSchedule = SimFaultSchedule.NONE,
     /** How often (virtual ms) the run samples delivery for [VenueScenarioResult.convergedAtMs]. */
     val sampleIntervalMs: Long = 5_000L,
+    /** Metrics and invariant probes (#69), attached once the scenario has added its Peers. */
+    val probes: List<SimProbe> = emptyList(),
 )
 
 internal data class VenueScenarioResult(
@@ -341,12 +343,16 @@ private fun VenueScenarioParams.execute(
         venue.peers.forEach { if (it !in setup.deferredStarts) it.engine.start() }
         setup.deferredStarts.forEach { (peer, at) -> venue.startAt(peer, at) }
         val lastPublish = venue.channels.flatMap { it.publishedAtMs.values }.maxOrNull() ?: 0L
+        val plan = VenuePlan(venue, lastPublish)
+        probes.forEach { it.attach(venue.sim) }
         var convergedAtMs: Long? = null
         while (venue.sim.nowMs < duration) {
             venue.sim.runFor(minOf(sampleIntervalMs, duration - venue.sim.nowMs))
             setup.sample()
-            if (convergedAtMs == null && venue.sim.nowMs > lastPublish && venue.allDelivered()) convergedAtMs = venue.sim.nowMs
+            if (convergedAtMs == null && plan.isConverged(venue.sim)) convergedAtMs = venue.sim.nowMs
+            probes.forEach { it.onSample(venue.sim, plan) }
         }
+        probes.forEach { it.finish(venue.sim, plan) }
         val pairs = venue.channels.sumOf { it.members.size * it.expectedUuids.size }
         val delivered = venue.channels.sumOf { ch ->
             val expected = ch.expectedUuids.toSet()
@@ -370,6 +376,23 @@ private fun VenueScenarioParams.execute(
     }
 }
 
+/** Venue convergence for probes: after the last publish, every member holds every Record (cached per instant). */
+private class VenuePlan(private val venue: SimVenue, override val quietAfterMs: Long) : SimWorkloadPlan {
+    private var cachedAtMs = -1L
+    private var cached = false
+
+    override fun isConverged(sim: MeshSim): Boolean {
+        if (sim.nowMs != cachedAtMs) {
+            cachedAtMs = sim.nowMs
+            cached = sim.nowMs > quietAfterMs && venue.allDelivered()
+        }
+        return cached
+    }
+
+    override fun subscribedRecordCount(sim: MeshSim, peer: SimPeer): Int =
+        venue.channels.filter { peer in it.members }.sumOf { venue.recordUuids(peer, it).size }
+}
+
 /**
  * Lets a scenario pick its topology before the [SimVenue] (and its [MeshSim]) exists; the venue is built
  * on first use. Delegates the venue API scenarios use.
@@ -379,7 +402,7 @@ internal class ScenarioVenue(private val params: VenueScenarioParams, private va
     private var built: SimVenue? = null
 
     val venue: SimVenue
-        get() = built ?: SimVenue(params.seed, topology, params.channelModel(), params.faults).also { built = it }
+        get() = built ?: SimVenue(params.seed, topology, params.channelModel(), params.faults, params.probes).also { built = it }
 
     fun useTopology(topology: SimTopology) {
         check(built == null) { "Pick the topology before adding Peers" }

@@ -24,6 +24,8 @@ internal class SimVenue(
     topology: SimTopology = SimTopology.FullMesh(),
     channelModel: SimChannelModel = IdealChannelModel(),
     faults: SimFaultSchedule = SimFaultSchedule.NONE,
+    /** Metrics and invariant probes (#69): every Peer's store, including wiped replacements, is wrapped for them. */
+    private val probes: List<SimProbe> = emptyList(),
 ) : AutoCloseable {
     val faultRuntime = SimFaultRuntime(faults, topology, channelModel)
     val sim = MeshSim(seed, faultRuntime.topology, faultRuntime.channelModel)
@@ -45,7 +47,7 @@ internal class SimVenue(
 
     fun addPeers(count: Int, config: MeshEngineConfig = MeshEngineConfig()): List<SimPeer> = List(count) {
         val power = SimPowerState()
-        sim.addPeer(config = config, store = watchedStore(), powerStateProvider = power).also { powerStates[it.index] = power }
+        sim.addPeer(config = config, store = watchedStore(sim.peers.size), powerStateProvider = power).also { powerStates[it.index] = power }
     }
 
     fun powerState(peer: SimPeer): SimPowerState = powerStates.getValue(peer.index)
@@ -88,7 +90,7 @@ internal class SimVenue(
         faultsInstalled = true
         faultRuntime.install(sim, object : SimFaultHooks {
             override fun eligible(peer: SimPeer) = eligible(peer)
-            override fun freshStore(peer: SimPeer) = watchedStore()
+            override fun freshStore(peer: SimPeer) = watchedStore(peer.index)
             override fun powerState(peer: SimPeer) = powerStates[peer.index]
             override fun onWiped(peer: SimPeer) {
                 val rejoin = channelsOf(peer).toList()
@@ -132,8 +134,8 @@ internal class SimVenue(
 
     override fun close() = sim.close()
 
-    private fun watchedStore(): MeshLocalStore = SubscribedRemovalWatchingStore(
-        InMemoryMeshLocalStore(),
+    private fun watchedStore(peerIndex: Int): MeshLocalStore = SubscribedRemovalWatchingStore(
+        if (probes.isEmpty()) InMemoryMeshLocalStore() else SimProbe.wrapStore(probes, peerIndex),
         onRelayRemoved = { relayRecordRemovals += it },
         onSubscribedRemoved = { subscribedRecordRemovals += it },
     )
