@@ -1,6 +1,6 @@
 # HawkNet Relay (`FRC2713/hawk-net-relay`)
 
-Dedicated Android **Relay Peer** app for the HawkNet v1 offline BLE Mesh (`minSdk 31`, `targetSdk 35`), built by Red Hawk Robotics (FRC Team 2713) for community installation via Google Play and GitHub Releases.
+Dedicated Android **Relay Peer** app for the HawkNet v1 offline BLE Mesh (`minSdk 31`, `targetSdk 36`), built by Red Hawk Robotics (FRC Team 2713) for community installation via Google Play and GitHub Releases.
 
 ## Repo rules
 
