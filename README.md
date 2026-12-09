@@ -6,7 +6,7 @@ FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the sta
 
 In `v1.0.0-alpha.1`, every team running a HawkNet-powered app shares one venue-wide BLE Mesh so neighboring teams' tablets relay traffic across the stands, while every team's Records stay end-to-end encrypted inside AES-256-GCM Channels.
 
-New to Bluetooth or mesh networks? Start with [HawkNet, explained](docs/explainer.md), a plain-language walkthrough with animations.
+**Documentation:** [frc2713.github.io/hawk-net](https://frc2713.github.io/hawk-net/) (tutorials, explainers, integration recipes, API reference, and wire spec). New to Bluetooth or mesh networks? Start with [How HawkNet works](https://frc2713.github.io/hawk-net/explainers/how-hawknet-works/) (or [docs/explainer.md](docs/explainer.md) in the repo).
 
 ![A scouting report hopping tablet to tablet in the stands, then carried to the pits by a scout who walks over](docs/images/explainer/3-reports-hop-across-venue.gif)
 
@@ -362,6 +362,7 @@ hawk-net/
 │   ├── hawk-net-bridge/    # Optional opportunistic HTTP/TBA uplink & downlink bridge
 │   └── app/                # Thin Compose demo and physical-tablet test harness
 ├── docs/                   # Plain-language explainer and its diagrams
+├── site/                   # Astro Starlight documentation site (GitHub Pages)
 ├── llms.txt                # AI coding assistant integration guide and guardrails
 └── LICENSE                 # MIT License
 ```
@@ -410,6 +411,7 @@ adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 
 ## Further reading
 
+- [Documentation site](https://frc2713.github.io/hawk-net/): tutorials, explainers, interactive Pairwise-Hash demo, integration recipes, and API reference.
 - [PROTOCOL.md](PROTOCOL.md): platform-neutral v1 wire-protocol specification for iOS, Flutter, desktop, and Raspberry Pi implementers.
 - [conformance/](conformance/README.md): byte-exact test vectors to check any implementation against the spec.
 - [llms.txt](llms.txt): concise integration recipes and guardrails for AI coding assistants.
