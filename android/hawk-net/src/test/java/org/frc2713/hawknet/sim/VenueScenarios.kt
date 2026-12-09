@@ -54,7 +54,7 @@ internal data class VenueScenarioResult(
  */
 internal enum class VenueScenario(val stresses: String, val invariants: List<String>) {
     /**
-     * A stand seating grid (each Peer hears Peers up to 3 seats away). One team sits in a contiguous block
+     * A stand seating grid (each Peer hears Peers up to 3 seats away). One team (10% of Peers) sits in a near-square block
      * and two of its scouts publish a match Record every match (7 min cadence). Everyone else is a Relay Peer.
      * Metrics: `teamSize`, `records`.
      */
@@ -66,9 +66,17 @@ internal enum class VenueScenario(val stresses: String, val invariants: List<Str
             val grid = SimSeatingGrid.forPeerCount(params.peerCount, rangeSeats = 3)
             venue.useTopology(grid)
             val peers = venue.addPeers(params.peerCount)
+            // The team sits together in a near-square block of seats at a seeded spot in the stand.
             val teamSize = max(3, params.peerCount / 10)
-            val start = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/team").nextInt(params.peerCount - teamSize + 1)
-            val team = peers.subList(start, start + teamSize)
+            val blockWidth = minOf(grid.columns, ceil(sqrt(teamSize.toDouble())).toInt())
+            val blockRows = minOf(grid.rows, ceil(teamSize.toDouble() / blockWidth).toInt())
+            val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/team")
+            val left = random.nextInt(grid.columns - blockWidth + 1)
+            val top = random.nextInt(grid.rows - blockRows + 1)
+            val team = (0 until blockRows).flatMap { r -> (0 until blockWidth).map { c -> grid.indexOf(left + c, top + r) } }
+                .filter { it < peers.size }
+                .take(teamSize)
+                .map { peers[it] }
             val channel = venue.channel("team")
             team.forEach { venue.join(it, channel) }
             val scouts = team.take(2)
