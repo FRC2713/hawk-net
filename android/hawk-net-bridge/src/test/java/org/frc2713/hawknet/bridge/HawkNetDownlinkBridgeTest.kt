@@ -1,12 +1,17 @@
 package org.frc2713.hawknet.bridge
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.frc2713.hawknet.RecordTypes
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 class HawkNetDownlinkBridgeTest {
 
@@ -174,5 +179,139 @@ class HawkNetDownlinkBridgeTest {
         assertEquals(1, pull("""{"v":"a"}""").skippedCount)
         assertEquals(1, pull("""{"v":"b"}""").publishedCount) // forgotten -> republished
         assertEquals(listOf("""{"v":"a"}""", """{"v":"b"}""", """{"v":"c"}""", """{"v":"b"}"""), published)
+    }
+
+    @Test
+    fun defaultParserChunksLargeTbaMatchArrayUnder32KbLimit() = runBlocking {
+        // Build a realistic 100-match TBA /matches/simple payload (~55 KB > 32,768 B)
+        val matches = JSONArray()
+        for (i in 1..100) {
+            matches.put(
+                JSONObject().apply {
+                    put("key", "2026mawor_qm$i")
+                    put("comp_level", "qm")
+                    put("match_number", i)
+                    put("set_number", 1)
+                    put("time", 1774000000L + i * 420L)
+                    put("predicted_time", 1774000060L + i * 420L)
+                    put("actual_time", 1774000120L + i * 420L)
+                    put("winning_alliance", if (i % 2 == 0) "red" else "blue")
+                    put(
+                        "alliances",
+                        JSONObject().apply {
+                            put(
+                                "red",
+                                JSONObject().apply {
+                                    put("score", 80 + (i % 50))
+                                    put("team_keys", JSONArray(listOf("frc2713", "frc125", "frc195")))
+                                    put("dq_team_keys", JSONArray())
+                                    put("surrogate_team_keys", JSONArray())
+                                },
+                            )
+                            put(
+                                "blue",
+                                JSONObject().apply {
+                                    put("score", 75 + (i % 45))
+                                    put("team_keys", JSONArray(listOf("frc254", "frc1678", "frc2056")))
+                                    put("dq_team_keys", JSONArray())
+                                    put("surrogate_team_keys", JSONArray())
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
+        val rawBody = matches.toString()
+        assertTrue("Expected test TBA payload > 32 KB, was ${rawBody.toByteArray().size}", rawBody.toByteArray().size > 32_768)
+
+        val http = object : BridgeHttpClient {
+            override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse =
+                BridgeHttpResponse(statusCode = 200, body = rawBody.toByteArray(Charsets.UTF_8))
+        }
+        val bridge = HawkNetDownlinkBridge(httpClient = http)
+        val published = mutableListOf<PublishedItem>()
+        val config = DownlinkConfig.forTba(eventKey = "2026mawor", apiKey = "tba-test-key")
+
+        // Call pullOnce with NO custom parser (the documented TBA recipe)
+        val first = bridge.pullOnce(
+            config = config,
+            publish = { type, payload, uuid -> published += PublishedItem(type, payload, uuid) },
+        )
+
+        assertEquals(200, first.statusCode)
+        assertTrue("Expected multiple chunks, got ${published.size}", published.size >= 2)
+        assertEquals(published.size, first.publishedCount)
+        assertEquals(0, first.skippedCount)
+
+        val reassembledKeys = mutableListOf<String>()
+        for (item in published) {
+            assertEquals(RecordTypes.SCHEDULE, item.recordType)
+            val bytes = item.jsonPayload.toByteArray(Charsets.UTF_8).size
+            assertTrue("Chunk exceeded 32,768 bytes: $bytes", bytes <= HawkNetDownlinkBridge.DEFAULT_MAX_RECORD_JSON_BYTES)
+            val chunkArr = JSONArray(item.jsonPayload)
+            assertTrue(chunkArr.length() > 0)
+            for (j in 0 until chunkArr.length()) {
+                reassembledKeys += chunkArr.getJSONObject(j).getString("key")
+            }
+        }
+        assertEquals((1..100).map { "2026mawor_qm$it" }, reassembledKeys)
+
+        // Second pull with identical payload skips all chunks via deduplication
+        val second = bridge.pullOnce(
+            config = config,
+            publish = { type, payload, uuid -> published += PublishedItem(type, payload, uuid) },
+        )
+        assertEquals(0, second.publishedCount)
+        assertEquals(first.publishedCount, second.skippedCount)
+    }
+
+    @Test
+    fun tbaMatchesParserRejectsSingleElementExceedingLimit() {
+        val oversizedElement = JSONObject().put("blob", "x".repeat(120)).toString()
+        val parser = HawkNetDownlinkBridge.tbaMatchesParser(maxPayloadBytes = 64)
+        assertThrows(IllegalArgumentException::class.java) {
+            parser("[$oversizedElement]")
+        }
+    }
+
+    @Test
+    fun startPollingCatchesNonCancellationExceptionsAndContinues() = runBlocking {
+        val attempt = AtomicInteger(0)
+        val http = object : BridgeHttpClient {
+            override suspend fun execute(request: BridgeHttpRequest): BridgeHttpResponse =
+                BridgeHttpResponse(
+                    statusCode = 200,
+                    body = """{"seq":${attempt.incrementAndGet()}}""".toByteArray(),
+                )
+        }
+        val bridge = HawkNetDownlinkBridge(httpClient = http)
+        val published = CopyOnWriteArrayList<String>()
+        val errors = CopyOnWriteArrayList<Throwable>()
+        val config = DownlinkConfig(endpointUrl = "https://example.org/schedule")
+
+        val job = bridge.startPolling(
+            scope = this,
+            config = config,
+            intervalMs = 20L,
+            publish = { _, payload, _ ->
+                if (payload.contains("\"seq\":1")) {
+                    throw IllegalArgumentException("jsonPayload exceeds 32768 bytes")
+                }
+                published += payload
+            },
+            onError = { err -> errors += err },
+        )
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (published.isEmpty() && System.currentTimeMillis() < deadline) {
+            delay(10L)
+        }
+        job.cancel()
+        job.join()
+
+        assertEquals(1, errors.size)
+        assertTrue(errors[0] is IllegalArgumentException)
+        assertTrue("Expected polling to continue and publish after error", published.any { it.contains("\"seq\":2") })
     }
 }

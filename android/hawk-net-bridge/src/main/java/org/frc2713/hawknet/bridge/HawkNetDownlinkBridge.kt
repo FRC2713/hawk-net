@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.bridge
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -9,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.RecordTypes
+import org.json.JSONArray
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -200,6 +202,7 @@ class HawkNetDownlinkBridge(
         config: DownlinkConfig,
         intervalMs: Long = 60_000L,
         parser: (String) -> List<DownlinkRecord> = defaultParser(config.defaultRecordType),
+        onError: (Throwable) -> Unit = {},
     ): Job = startPolling(
         scope = scope,
         config = config,
@@ -208,6 +211,7 @@ class HawkNetDownlinkBridge(
             channel.publish(recordType = recordType, jsonPayload = jsonPayload, uuid = uuid)
         },
         parser = parser,
+        onError = onError,
     )
 
     fun startPolling(
@@ -216,11 +220,18 @@ class HawkNetDownlinkBridge(
         intervalMs: Long = 60_000L,
         publish: suspend (recordType: String, jsonPayload: String, uuid: String) -> Unit,
         parser: (String) -> List<DownlinkRecord> = defaultParser(config.defaultRecordType),
+        onError: (Throwable) -> Unit = {},
     ): Job {
         require(intervalMs > 0L) { "intervalMs must be > 0" }
         return scope.launch {
             while (isActive) {
-                pullOnce(config = config, publish = publish, parser = parser)
+                try {
+                    pullOnce(config = config, publish = publish, parser = parser)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    onError(t)
+                }
                 delay(intervalMs)
             }
         }
@@ -243,6 +254,7 @@ class HawkNetDownlinkBridge(
 
     companion object {
         const val DEFAULT_MAX_FINGERPRINTS_PER_ENDPOINT = 4_096
+        const val DEFAULT_MAX_RECORD_JSON_BYTES = 32_768
         private const val MAX_ETAG_LENGTH = 256
         private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
@@ -253,13 +265,106 @@ class HawkNetDownlinkBridge(
             return trimmed
         }
 
-        fun defaultParser(recordType: String): (String) -> List<DownlinkRecord> = { body ->
-            val trimmed = body.trim()
-            if (trimmed.isEmpty()) {
-                emptyList()
-            } else {
-                listOf(DownlinkRecord(recordType = recordType, jsonPayload = trimmed))
+        /**
+         * Default downlink parser: emits the full body as a single [DownlinkRecord] when it fits
+         * within [maxPayloadBytes] (32 KB), and automatically splits larger top-level JSON arrays
+         * (such as TBA `/event/{event_key}/matches/simple`) into size-bounded JSON array chunks.
+         */
+        fun defaultParser(
+            recordType: String,
+            maxPayloadBytes: Int = DEFAULT_MAX_RECORD_JSON_BYTES,
+        ): (String) -> List<DownlinkRecord> {
+            require(maxPayloadBytes >= 2) { "maxPayloadBytes must be >= 2" }
+            return { body ->
+                val trimmed = body.trim()
+                if (trimmed.isEmpty()) {
+                    emptyList()
+                } else if (trimmed.toByteArray(Charsets.UTF_8).size <= maxPayloadBytes) {
+                    listOf(DownlinkRecord(recordType = recordType, jsonPayload = trimmed))
+                } else if (trimmed.startsWith("[")) {
+                    chunkJsonArray(trimmed, recordType, maxPayloadBytes)
+                } else {
+                    listOf(DownlinkRecord(recordType = recordType, jsonPayload = trimmed))
+                }
             }
+        }
+
+        /**
+         * Splits a top-level JSON array response into one or more JSON array [DownlinkRecord]s,
+         * each guaranteed to be at most [maxPayloadBytes] UTF-8 bytes.
+         */
+        fun chunkedJsonArrayParser(
+            recordType: String,
+            maxPayloadBytes: Int = DEFAULT_MAX_RECORD_JSON_BYTES,
+        ): (String) -> List<DownlinkRecord> {
+            require(maxPayloadBytes >= 2) { "maxPayloadBytes must be >= 2" }
+            return { body ->
+                val trimmed = body.trim()
+                if (trimmed.isEmpty()) {
+                    emptyList()
+                } else {
+                    chunkJsonArray(trimmed, recordType, maxPayloadBytes)
+                }
+            }
+        }
+
+        /**
+         * Built-in size-aware parser for The Blue Alliance `/event/{event_key}/matches/simple`
+         * (or any JSON array schedule) that keeps every published Record under [maxPayloadBytes].
+         */
+        fun tbaMatchesParser(
+            recordType: String = RecordTypes.SCHEDULE,
+            maxPayloadBytes: Int = DEFAULT_MAX_RECORD_JSON_BYTES,
+        ): (String) -> List<DownlinkRecord> = chunkedJsonArrayParser(
+            recordType = recordType,
+            maxPayloadBytes = maxPayloadBytes,
+        )
+
+        private fun chunkJsonArray(
+            body: String,
+            recordType: String,
+            maxPayloadBytes: Int,
+        ): List<DownlinkRecord> {
+            val array = JSONArray(body)
+            if (array.length() == 0) return emptyList()
+
+            val records = mutableListOf<DownlinkRecord>()
+            val chunkBuilder = StringBuilder("[")
+            var chunkBytes = 2 // '[' + ']'
+            var chunkCount = 0
+
+            for (i in 0 until array.length()) {
+                val wrapped = JSONArray().put(array.get(i)).toString()
+                val elementJson = wrapped.substring(1, wrapped.length - 1)
+                val elementBytes = elementJson.toByteArray(Charsets.UTF_8).size
+                require(elementBytes + 2 <= maxPayloadBytes) {
+                    "JSON array element at index $i ($elementBytes bytes) exceeds maxPayloadBytes ($maxPayloadBytes)"
+                }
+
+                val addedBytes = if (chunkCount == 0) elementBytes else 1 + elementBytes
+                if (chunkCount > 0 && chunkBytes + addedBytes > maxPayloadBytes) {
+                    chunkBuilder.append(']')
+                    records += DownlinkRecord(recordType = recordType, jsonPayload = chunkBuilder.toString())
+                    chunkBuilder.setLength(0)
+                    chunkBuilder.append('[')
+                    chunkBytes = 2
+                    chunkCount = 0
+                }
+
+                if (chunkCount > 0) {
+                    chunkBuilder.append(',')
+                    chunkBytes += 1
+                }
+                chunkBuilder.append(elementJson)
+                chunkBytes += elementBytes
+                chunkCount++
+            }
+
+            if (chunkCount > 0) {
+                chunkBuilder.append(']')
+                records += DownlinkRecord(recordType = recordType, jsonPayload = chunkBuilder.toString())
+            }
+            return records
         }
     }
 }

@@ -252,11 +252,11 @@ internal class SimulatedMeshTransport(
     @Volatile
     private var callbacks: MeshTransportCallbacks? = null
 
-    override fun start(callbacks: MeshTransportCallbacks): Boolean {
+    override fun start(callbacks: MeshTransportCallbacks): MeshTransportStartResult {
         this.callbacks = callbacks
         this.isStarted = true
         bus.onPeerStarted(this)
-        return true
+        return MeshTransportStartResult.Started
     }
 
     override fun stop() {

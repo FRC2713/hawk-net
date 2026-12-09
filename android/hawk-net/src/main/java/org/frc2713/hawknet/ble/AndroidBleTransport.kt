@@ -18,11 +18,14 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.ParcelUuid
 import kotlinx.coroutines.delay
+import org.frc2713.hawknet.HawkNetClient
+import org.frc2713.hawknet.HawkNetErrorReason
 import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.engine.MeshConnection
 import org.frc2713.hawknet.engine.MeshScanMode
 import org.frc2713.hawknet.engine.MeshTransport
 import org.frc2713.hawknet.engine.MeshTransportCallbacks
+import org.frc2713.hawknet.engine.MeshTransportStartResult
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -66,39 +69,80 @@ internal class AndroidBleTransport(
         log = { callbacks?.onTransportLog(it) },
     )
 
-    override fun start(callbacks: MeshTransportCallbacks): Boolean {
+    override fun start(callbacks: MeshTransportCallbacks): MeshTransportStartResult {
+        fun fail(
+            reason: HawkNetErrorReason,
+            message: String,
+            reset: Boolean = false,
+            stopServer: Boolean = false,
+        ): MeshTransportStartResult.Failed {
+            callbacks.onTransportLog(message)
+            if (stopServer) {
+                runCatching { serverController.stop() }
+            }
+            if (reset) {
+                this.callbacks = null
+                advertiser = null
+                scanner = null
+            }
+            return MeshTransportStartResult.Failed(reason, message)
+        }
+
+        if (!HawkNetClient.hasRequiredPermissions(context)) {
+            return fail(HawkNetErrorReason.MISSING_PERMISSIONS, "Missing required Bluetooth runtime permissions")
+        }
+
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adapter = btManager?.adapter
-        if (adapter == null || !adapter.isEnabled) {
-            callbacks.onTransportLog("Bluetooth is off or unavailable")
-            return false
+            ?: return fail(HawkNetErrorReason.BLE_UNSUPPORTED, "Bluetooth hardware unavailable on this device")
+        if (!adapter.isEnabled) {
+            return fail(HawkNetErrorReason.BLUETOOTH_DISABLED, "Bluetooth is turned off")
         }
 
         val adv = adapter.bluetoothLeAdvertiser
         val sc = adapter.bluetoothLeScanner
         if (adv == null || sc == null) {
-            callbacks.onTransportLog("BLE advertiser or scanner unavailable on this device")
-            return false
+            return fail(HawkNetErrorReason.BLE_UNSUPPORTED, "BLE advertiser or scanner unavailable on this device")
         }
 
         this.callbacks = callbacks
         advertiser = adv
         scanner = sc
 
-        if (!serverController.start { conn -> callbacks.onIncomingConnection(conn) }) {
-            callbacks.onTransportLog("Failed to start GATT server")
-            this.callbacks = null
-            return false
+        val serverStarted = try {
+            serverController.start { conn -> callbacks.onIncomingConnection(conn) }
+        } catch (e: SecurityException) {
+            return fail(
+                HawkNetErrorReason.MISSING_PERMISSIONS,
+                "Bluetooth permission denied starting GATT server: ${e.message}",
+                reset = true,
+            )
         }
 
-        startScanning()
-        return true
+        if (!serverStarted) {
+            return fail(HawkNetErrorReason.GATT_SERVER_FAILED, "Failed to start GATT server", reset = true)
+        }
+
+        try {
+            startScanning()
+        } catch (e: SecurityException) {
+            return fail(
+                HawkNetErrorReason.MISSING_PERMISSIONS,
+                "Bluetooth permission denied starting BLE scan: ${e.message}",
+                reset = true,
+                stopServer = true,
+            )
+        }
+        return MeshTransportStartResult.Started
     }
 
     override fun stop() {
         stopScanning()
         stopAdvertising()
-        serverController.stop()
+        try {
+            serverController.stop()
+        } catch (_: SecurityException) {
+        }
         devicesByAddress.clear()
         callbacks = null
     }
@@ -187,13 +231,25 @@ internal class AndroidBleTransport(
         if (currentScanMode == scanMode) return
         currentScanMode = scanMode
         if (isScanning) {
+            if (!HawkNetClient.hasRequiredPermissions(context)) {
+                callbacks?.onTransportLog("Scan mode update skipped: missing Bluetooth permissions")
+                return
+            }
             stopScanning()
-            startScanning()
-            callbacks?.onTransportLog("Scan mode -> $scanMode")
+            try {
+                startScanning()
+                callbacks?.onTransportLog("Scan mode -> $scanMode")
+            } catch (e: SecurityException) {
+                callbacks?.onTransportLog("Scan mode update denied: ${e.message}")
+            }
         }
     }
 
     override suspend fun openSession(peerAddress: String, peerIdHex: String): MeshConnection? {
+        if (!HawkNetClient.hasRequiredPermissions(context)) {
+            callbacks?.onTransportLog("Cannot open Sync Session: missing Bluetooth permissions")
+            return null
+        }
         val device = devicesByAddress[peerAddress] ?: return null
         val client = BleGattClientSession(
             context = context,
@@ -202,7 +258,12 @@ internal class AndroidBleTransport(
             peerIdHex = peerIdHex,
             log = { callbacks?.onTransportLog(it) },
         )
-        return client.connect()
+        return try {
+            client.connect()
+        } catch (e: SecurityException) {
+            callbacks?.onTransportLog("Bluetooth permission denied connecting to $peerIdHex: ${e.message}")
+            null
+        }
     }
 
     private fun startModernAdvertisingSetLocked(
@@ -330,6 +391,8 @@ internal class AndroidBleTransport(
         try {
             sc.startScan(listOf(filter), settings, scanCallback)
             isScanning = true
+        } catch (e: SecurityException) {
+            throw e
         } catch (e: Exception) {
             callbacks?.onTransportLog("Scan start failed: ${e.message}")
         }

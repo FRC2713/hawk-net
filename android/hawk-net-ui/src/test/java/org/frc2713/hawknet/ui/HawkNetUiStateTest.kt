@@ -1,7 +1,9 @@
 package org.frc2713.hawknet.ui
 
+import org.frc2713.hawknet.HawkNetErrorReason
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRadioMode
+import org.frc2713.hawknet.HawkNetState
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayWillingness
 import org.junit.Assert.assertEquals
@@ -139,5 +141,49 @@ class HawkNetUiStateTest {
         assertEquals(RelayWillingnessBadge("Preferred", 0xFF0984E3), HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.PREFERRED))
         assertEquals(RelayWillingnessBadge("Minimal", 0xFF636E72), HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.MINIMAL))
         assertNull(HawkNetUiFormatter.relayWillingnessBadge(RelayWillingness.NORMAL))
+    }
+
+    @Test
+    fun `derives ERROR status with reason-specific labels when Mesh state is Error`() {
+        val btOff = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = false,
+            stats = HawkNetStats(),
+            state = HawkNetState.Error(HawkNetErrorReason.BLUETOOTH_DISABLED, "Bluetooth is turned off"),
+        )
+        assertEquals(HawkNetBadgeStatus.ERROR, btOff.status)
+        assertEquals("BT Off", btOff.label)
+        assertFalse(btOff.isSyncing)
+
+        val missingPerms = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = false,
+            stats = HawkNetStats(),
+            state = HawkNetState.Error(HawkNetErrorReason.MISSING_PERMISSIONS, "Missing permissions"),
+        )
+        assertEquals(HawkNetBadgeStatus.ERROR, missingPerms.status)
+        assertEquals("Permissions", missingPerms.label)
+
+        val unsupported = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = false,
+            stats = HawkNetStats(),
+            state = HawkNetState.Error(HawkNetErrorReason.BLE_UNSUPPORTED, "No BLE"),
+        )
+        assertEquals(HawkNetBadgeStatus.ERROR, unsupported.status)
+        assertEquals("No BLE", unsupported.label)
+
+        val gattFailed = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = false,
+            stats = HawkNetStats(),
+            state = HawkNetState.Error(HawkNetErrorReason.GATT_SERVER_FAILED, "GATT failed"),
+        )
+        assertEquals(HawkNetBadgeStatus.ERROR, gattFailed.status)
+        assertEquals("BLE Error", gattFailed.label)
+
+        val closed = HawkNetUiFormatter.deriveBadgeState(
+            isRunning = false,
+            stats = HawkNetStats(),
+            state = HawkNetState.Error(HawkNetErrorReason.CLIENT_CLOSED, "Closed"),
+        )
+        assertEquals(HawkNetBadgeStatus.ERROR, closed.status)
+        assertEquals("Mesh Closed", closed.label)
     }
 }

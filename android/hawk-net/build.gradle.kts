@@ -9,12 +9,24 @@ plugins {
 android {
     namespace = "org.frc2713.hawknet"
 
+    defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    sourceSets {
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+
     // ConformanceVectorsTest checks this library against the language-neutral vectors in ../conformance.
     testOptions.unitTests.all { test ->
         val vectorsDir = rootProject.file("../conformance/vectors")
         test.inputs.dir(vectorsDir).withPropertyName("conformanceVectors")
         test.systemProperty("hawknet.conformanceDir", vectorsDir.absolutePath)
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -24,4 +36,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+
+    androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

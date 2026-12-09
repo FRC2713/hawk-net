@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,9 +19,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetEnvelope
+import org.frc2713.hawknet.HawkNetErrorReason
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetRecord
+import org.frc2713.hawknet.HawkNetStartResult
+import org.frc2713.hawknet.HawkNetState
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.RelayWillingness
@@ -49,8 +53,9 @@ internal class MeshEngine(
     private val onLog: (String) -> Unit = {},
     private val candidateScorer: SyncCandidateScorer = LinkQualityCandidateScorer(),
     private val powerStateProvider: DevicePowerStateProvider = StaticDevicePowerStateProvider(),
-) {
+) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val closed = AtomicBoolean(false)
     private val advMutex = Mutex()
     private val channelMutex = Mutex()
     private val statsMutex = Mutex()
@@ -69,6 +74,9 @@ internal class MeshEngine(
         configProvider = ::effectiveRelayBufferConfig,
         encounterScoreProvider = encounterTable::scoreFor,
     )
+
+    private val _state = MutableStateFlow<HawkNetState>(HawkNetState.Stopped)
+    val state: StateFlow<HawkNetState> = _state.asStateFlow()
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -170,16 +178,27 @@ internal class MeshEngine(
         override fun onTransportLog(message: String) = appendLog(message)
     }
 
-    fun start() {
-        if (_isRunning.value) return
+    fun start(): HawkNetStartResult {
+        if (closed.get()) {
+            val message = "HawkNetClient has been closed"
+            _state.value = HawkNetState.Error(HawkNetErrorReason.CLIENT_CLOSED, message)
+            return HawkNetStartResult.Failure(HawkNetErrorReason.CLIENT_CLOSED, message)
+        }
+        if (_isRunning.value) return HawkNetStartResult.AlreadyRunning
         _isRunning.value = true
         currentLocalWillingness = resolveLocalWillingness(powerStateProvider.currentState())
         powerStateProvider.startObserving { state -> handlePowerStateChanged(state) }
         trickle.reset(clock())
-        if (!transport.start(transportCallbacks)) {
-            powerStateProvider.stopObserving()
-            _isRunning.value = false
-            return
+        when (val transportResult = transport.start(transportCallbacks)) {
+            MeshTransportStartResult.Started -> {
+                _state.value = HawkNetState.Running
+            }
+            is MeshTransportStartResult.Failed -> {
+                powerStateProvider.stopObserving()
+                _isRunning.value = false
+                _state.value = HawkNetState.Error(transportResult.reason, transportResult.message)
+                return HawkNetStartResult.Failure(transportResult.reason, transportResult.message)
+            }
         }
         publishStats()
         scope.launch {
@@ -188,11 +207,18 @@ internal class MeshEngine(
             startScheduler()
         }
         appendLog("Mesh started (peerId=${identity.peerIdHex}, willingness=$currentLocalWillingness)")
+        return HawkNetStartResult.Started
     }
 
     fun stop() {
-        if (!_isRunning.value) return
+        if (!_isRunning.value) {
+            if (_state.value is HawkNetState.Error) {
+                _state.value = HawkNetState.Stopped
+            }
+            return
+        }
         _isRunning.value = false
+        _state.value = HawkNetState.Stopped
         powerStateProvider.stopObserving()
         schedulerJob?.cancel()
         schedulerJob = null
@@ -207,6 +233,15 @@ internal class MeshEngine(
         publishStats()
         appendLog("Mesh stopped")
     }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        stop()
+        powerStateProvider.close()
+        scope.cancel()
+    }
+
+    internal fun isScopeActiveForTest(): Boolean = scope.isActive
 
     suspend fun createChannel(name: String? = null): HawkNetChannel {
         val keyBytes = HawkNetCrypto.generateChannelKey()

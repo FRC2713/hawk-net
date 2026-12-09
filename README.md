@@ -22,7 +22,7 @@ Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and 
 
 Specifically:
 1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1 if this app uses Jetpack Compose).
-2. Wire HawkNetClient.create(this) with runtime HawkNetClient.REQUIRED_PERMISSIONS checks and start()/stop() in onStart()/onStop(). Keep the default Service UUID so we share the venue Mesh.
+2. Create a single process-scoped HawkNetClient in Application (or a retained ViewModel) via HawkNetClient.create(this), with runtime HawkNetClient.REQUIRED_PERMISSIONS checks and start()/stop() in onStart()/onStop(). Keep the default Service UUID so we share the venue Mesh.
 3. Let the lead scout create an encrypted Channel via createChannel() and share it with ChannelInviteQrDialog, and let other tablets join via ChannelInviteJoinDialog (which includes the built-in CameraX QR scanner). Do not hardcode Channel keys or passphrases in git.
 4. Publish our scouting JSON reports through channel.publish(RecordTypes.MATCH_REPORT, json) and observe synced reports with channel.observeRecordsByType(RecordTypes.MATCH_REPORT).
 5. If using Compose, add HawkNetStatusBadge in the top bar wired to HawkNetInspectorSheet so scouters can see nearby Peers and sync status.
@@ -31,7 +31,7 @@ Specifically:
 ### Manual setup
 
 1. Add `maven("https://jitpack.io")` to `settings.gradle.kts` and `implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")` (plus optional `:hawk-net-ui:v1.0.0-alpha.1`) to `app/build.gradle.kts`.
-2. Create `HawkNetClient.create(this)`, request `HawkNetClient.REQUIRED_PERMISSIONS`, and call `start()` / `stop()` in `onStart()` / `onStop()`.
+2. Create a process-scoped `HawkNetClient.create(this)` in your `Application` (or retained `ViewModel`), request `HawkNetClient.REQUIRED_PERMISSIONS`, and call `start()` / `stop()` in `onStart()` / `onStop()`.
 3. Join or create an encrypted Channel (`createChannel()`, `joinFromUri(qrUri)`, or `joinChannel(passphrase)`), then call `channel.publish(...)` and `channel.observeRecordsByType(...)`. See [Examples](#examples) below for complete Kotlin and Compose snippets.
 
 ## How it works
@@ -129,9 +129,16 @@ For local co-development alongside your scouting app, add `includeBuild("../hawk
 
 ### 1. Start the Mesh and join an encrypted Channel
 
+Create one `HawkNetClient` per process (in your `Application` class or a retained `ViewModel`) so Activity rotations do not spawn competing BLE instances; call `close()` if you ever tear down a client permanently:
+
 ```kotlin
+class ScoutingApplication : Application() {
+    val mesh: HawkNetClient by lazy { HawkNetClient.create(this) }
+}
+
 class MainActivity : ComponentActivity() {
-    private lateinit var mesh: HawkNetClient
+    private val mesh: HawkNetClient
+        get() = (application as ScoutingApplication).mesh
     private var channel: HawkNetChannel? = null
 
     private val permissionLauncher = registerForActivityResult(
@@ -144,7 +151,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mesh = HawkNetClient.create(this)
 
         lifecycleScope.launch(Dispatchers.IO) {
             // Create a random 256-bit Channel (share via channel.toInviteUri() / QR),
@@ -158,7 +164,10 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (HawkNetClient.hasRequiredPermissions(this)) {
-            mesh.start()
+            when (val result = mesh.start()) {
+                is HawkNetStartResult.Failure -> Log.w("HawkNet", "${result.reason}: ${result.message}")
+                HawkNetStartResult.Started, HawkNetStartResult.AlreadyRunning -> Unit
+            }
         } else {
             permissionLauncher.launch(HawkNetClient.REQUIRED_PERMISSIONS)
         }
@@ -278,13 +287,14 @@ uplink.startBlindEnvelopeUplink(
     config = UplinkConfig(endpointUrl = "https://relay.example.org/api/envelopes"),
 )
 
-// Pull TBA v3 schedules (with ETag caching) and publish them into the offline Mesh
+// Pull TBA v3 schedules (with ETag caching and automatic 32 KB JSON array chunking) into the Mesh
 val downlink = HawkNetDownlinkBridge()
 downlink.startPolling(
     scope = appScope,
     channel = teamChannel,
     config = DownlinkConfig.forTba(eventKey = "2026mawor", apiKey = tbaApiKey),
     intervalMs = 60_000L,
+    onError = { err -> Log.w("HawkNet", "Downlink poll failed: ${err.message}") },
 )
 ```
 
@@ -296,7 +306,7 @@ Everything under `ble`, `data`, `engine`, and `protocol` is `internal`.
 
 | Type | Purpose |
 | --- | --- |
-| `HawkNetClient` | Entry point: `create`, `start`, `stop`, `createChannel`, `joinChannel`, `joinFromUri`, `getChannel`, `observeRawEnvelopes`, `peerIdHex`, `displayLabel`, `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions`. |
+| `HawkNetClient` | Entry point (`AutoCloseable`): `create`, `start` (returns `HawkNetStartResult`), `stop`, `close`, `createChannel`, `joinChannel`, `joinFromUri`, `getChannel`, `observeRawEnvelopes`, `peerIdHex`, `displayLabel`, `state` (`StateFlow<HawkNetState>`), `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS`, `hasRequiredPermissions`. |
 | `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish`, `observeRecords`, `observeRecordsByType`, `observeRawEnvelopes`, `getLatestByType`, `clearLocalRecords`, `toInviteUri`, `leave`. |
 | `HawkNetRecord` | Decrypted immutable Record: `uuid`, `channelIdHex`, `recordType`, `jsonPayload`, `originPeerId`, `hopCount`, `createdAtMs`, `receivedAtMs`. |
 | `HawkNetEnvelope` | Raw encrypted wire Envelope exposed for blind export without decryption. |

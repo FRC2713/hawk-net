@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.frc2713.hawknet.engine.DevicePowerState
@@ -79,6 +80,13 @@ internal class AndroidDevicePowerMonitor(
     override fun stopObserving() {
         synchronized(lock) {
             stopObservingLocked()
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) {
+            stopObservingLocked()
+            scope.cancel()
         }
     }
 

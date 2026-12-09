@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        mesh = HawkNetClient.create(this)
+        mesh = (application as ScoutingApplication).mesh
         displayLabel = mesh.displayLabel
         hasBlePermissions = HawkNetClient.hasRequiredPermissions(this)
 
