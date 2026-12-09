@@ -8,6 +8,8 @@ import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.protocol.FrameCodec
 import org.frc2713.hawknet.protocol.HawkNetMessage
 import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.sim.MeshSim
+import org.frc2713.hawknet.sim.SimWireTelemetry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -73,75 +75,67 @@ class BucketedManifestSyncTest {
     }
 
     @Test
-    fun largeMatchingChannelSkipsRound2ViaChannelDigest() = runBlocking {
-        val nowMs = AtomicLong(2_000_000L)
-        val bus = SimulatedMeshBus()
+    fun largeMatchingChannelSkipsRound2ViaChannelDigest() {
+        // Runs on the deterministic virtual-time simulator: no wall-clock waits, so no flakiness under load.
+        MeshSim(seed = 76L).use { sim ->
+            val telemetry = SimWireTelemetry().also(sim::addObserver)
+            val a = sim.addPeer(config = fastTestConfig(), identity = PeerIdentity.fromHex("00000001"))
+            val b = sim.addPeer(config = fastTestConfig(), identity = PeerIdentity.fromHex("00000002"))
 
-        val idA = PeerIdentity.fromHex("00000001")
-        val idB = PeerIdentity.fromHex("00000002")
-        val tA = bus.registerPeer(idA.peerIdHex, address = "SIM:A")
-        val tB = bus.registerPeer(idB.peerIdHex, address = "SIM:B")
-
-        val engineA = MeshEngine(idA, InMemoryMeshLocalStore(), tA, config = fastTestConfig(), clock = nowMs::get)
-        val engineB = MeshEngine(idB, InMemoryMeshLocalStore(), tB, config = fastTestConfig(), clock = nowMs::get)
-
-        try {
-            val largeA = engineA.joinChannel("team-2713-large-match", name = "2713 Large")
-            val largeB = engineB.joinChannel("team-2713-large-match", name = "2713 Large")
-            val smallA = engineA.joinChannel("team-2713-small-delta", name = "2713 Small")
-            val smallB = engineB.joinChannel("team-2713-small-delta", name = "2713 Small")
+            val largeA = sim.call(a) { joinChannel("team-2713-large-match", name = "2713 Large") }
+            val largeB = sim.call(b) { joinChannel("team-2713-large-match", name = "2713 Large") }
+            val smallA = sim.call(a) { joinChannel("team-2713-small-delta", name = "2713 Small") }
+            val smallB = sim.call(b) { joinChannel("team-2713-small-delta", name = "2713 Small") }
 
             // Populate 200 records on largeA and sync them to largeB first
             repeat(200) { idx ->
-                nowMs.addAndGet(10L)
-                largeA.publish(
-                    RecordTypes.MATCH_REPORT,
-                    """{"m":${idx + 1}}""",
-                    uuid = "22222222-0000-0000-0000-${"%012d".format(idx + 1)}",
-                )
+                sim.runFor(10L)
+                sim.call(a) {
+                    largeA.publish(
+                        RecordTypes.MATCH_REPORT,
+                        """{"m":${idx + 1}}""",
+                        uuid = "22222222-0000-0000-0000-${"%012d".format(idx + 1)}",
+                    )
+                }
             }
 
-            engineA.start()
-            engineB.start()
-            awaitUntil(timeoutMs = 10_000L) {
-                largeB.observeRecords().first().size == 200 &&
-                    engineA.localDigestHex.value == engineB.localDigestHex.value
-            }
+            a.engine.start()
+            b.engine.start()
+            assertTrue(sim.runUntil(timeoutMs = 60_000L) { a.digestHex == b.digestHex })
+            assertEquals(200, sim.call(b) { largeB.observeRecords().first().size })
 
             // Reset telemetry and add 1 record to the SMALL channel only so a Sync Session runs
             // while the 200-record large channel already matches on channelDigest.
-            bus.resetTelemetry()
-            nowMs.addAndGet(10L)
-            val deltaRec = smallA.publish(
-                RecordTypes.MATCH_REPORT,
-                """{"delta":true}""",
-                uuid = "33333333-0000-0000-0000-000000000001",
-            )
+            telemetry.reset()
+            val deltaRec = sim.call(a) {
+                smallA.publish(
+                    RecordTypes.MATCH_REPORT,
+                    """{"delta":true}""",
+                    uuid = "33333333-0000-0000-0000-000000000001",
+                )
+            }
 
-            awaitUntil { smallB.observeRecords().first().any { it.uuid == deltaRec.uuid } }
-            awaitUntil { engineA.localDigestHex.value == engineB.localDigestHex.value }
-            delay(50L)
+            assertTrue(sim.runUntil(timeoutMs = 60_000L) { a.digestHex == b.digestHex })
+            assertTrue(sim.call(b) { smallB.observeRecords().first().any { it.uuid == deltaRec.uuid } })
+            sim.runFor(50L)
 
             assertEquals(
                 "Matching 200-record channel must skip Round 2 (zero FRAME_BUCKET_REQ)",
                 0,
-                bus.frameCountsByType[HawkNetProtocol.FRAME_BUCKET_REQ] ?: 0,
+                telemetry.frameCountsByType[HawkNetProtocol.FRAME_BUCKET_REQ] ?: 0,
             )
             assertEquals(
                 "Matching 200-record channel must skip Round 2 (zero FRAME_BUCKET_UUIDS)",
                 0,
-                bus.frameCountsByType[HawkNetProtocol.FRAME_BUCKET_UUIDS] ?: 0,
+                telemetry.frameCountsByType[HawkNetProtocol.FRAME_BUCKET_UUIDS] ?: 0,
             )
-            val manifests = bus.decodedMessages.filterIsInstance<HawkNetMessage.Manifest>()
+            val manifests = telemetry.decodedMessages.filterIsInstance<HawkNetMessage.Manifest>()
             assertTrue(
                 "Large channel must be sent in bucketed mode",
                 manifests.any { msg ->
                     msg.channels.any { it.channelIdHex == largeA.channelIdHex && it.isBucketed }
                 },
             )
-        } finally {
-            engineA.stop()
-            engineB.stop()
         }
     }
 
