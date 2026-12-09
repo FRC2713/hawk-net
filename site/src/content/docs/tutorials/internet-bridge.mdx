@@ -14,6 +14,8 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
 - Disables automatic HTTP redirects so auth headers cannot leak across domains.
 - Caps response body reads at `4 MB`.
 
+`UplinkConfig`, `DownlinkConfig`, and `BridgeHttpRequest` also redact URL query parameters, header values, and request bodies in `toString()` so tokens and API keys do not leak into logs.
+
 ## Upload Records to your team backend (Uplink)
 
 <Steps>
@@ -44,7 +46,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
 
 3. **Start Mode A (decrypted team Records) or Mode B (blind encrypted Envelopes).**
 
-   **Mode A: Decrypted team Records** (best for uploading your team's own scouting reports to your analytics server):
+   **Mode A: Decrypted team Records** (best for uploading your team's own scouting reports to your analytics server; automatically retries failures with exponential backoff and exposes `UplinkResult.lastError`, `lastErrorStatusCode`, and `lastErrorBody` via `onResult` / `onError`):
 
    ```kotlin
    uplink.startDecryptedUplink(
@@ -55,6 +57,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
            headers = mapOf("Authorization" to "Bearer $apiToken"),
            recordTypes = setOf(RecordTypes.MATCH_REPORT, RecordTypes.PIT_REPORT),
        ),
+       onError = { err -> Log.w("HawkNet", "Uplink failed: ${err.message}") },
    )
    ```
 
@@ -78,7 +81,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
 
 ## Pull The Blue Alliance schedules into the Mesh (Downlink)
 
-`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and content deduplication. When the schedule changes, it publishes a single `RecordTypes.SCHEDULE` Record into your Channel so every offline tablet in the stands receives the updated schedule over BLE.
+`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and content deduplication. Because a full 100-match TBA schedule is ~55 KB (above the 32 KB per-Record limit), `HawkNetDownlinkBridge` automatically chunks JSON arrays into `<= 32,768`-byte Records (or you can pass `HawkNetDownlinkBridge.tbaMatchesParser()` or `chunkedJsonArrayParser()` explicitly). Non-cancellation failures are delivered to `onError` without killing the polling coroutine.
 
 ```kotlin
 import org.frc2713.hawknet.bridge.DownlinkConfig
@@ -95,6 +98,7 @@ val pollingJob = downlink.startPolling(
         apiKey = tbaApiKey,
     ),
     intervalMs = 60_000L,
+    onError = { err -> Log.w("HawkNet", "Downlink poll failed: ${err.message}") },
 )
 ```
 

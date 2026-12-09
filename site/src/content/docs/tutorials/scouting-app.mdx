@@ -41,7 +41,7 @@ This tutorial walks through building a clean, production-ready integration of `:
 
 2. **Hold one `HawkNetClient` per process in `Application`.**
 
-   Creating `HawkNetClient` once in your `Application` prevents duplicate BLE scanners and Room instances across Activity recreation or configuration changes.
+   Creating `HawkNetClient` once in your `Application` prevents duplicate BLE scanners and Room instances across Activity recreation or configuration changes. `HawkNetClient.create(...)` rejects duplicate live clients for the same `serviceUuid`; call `close()` (`AutoCloseable`) if tearing down a client permanently. Observe `mesh.state` (`HawkNetState.Stopped` / `Running` / `Error`) or check the `HawkNetStartResult` returned by `mesh.start()`.
 
    ```kotlin
    package org.example.scouting
@@ -156,22 +156,22 @@ This tutorial walks through building a clean, production-ready integration of `:
    }
    ```
 
-   Each Record payload must be valid UTF-8 under `32 KB` (`32,768` bytes).
+   Each Record payload must be valid UTF-8 under `32 KB` (`32,768` bytes). Publishing with a `uuid` that already exists in the Channel throws `DuplicateRecordException` (subclass of `IllegalStateException`).
 
 6. **Observe synced Records in Compose and resolve corrections.**
 
-   Because Records are immutable across the Mesh, a re-scout publishes a new Record with a new UUID. Group by `(match, team)` in app code and pick the entry with the highest `createdAtMs`:
+   Because Records are immutable across the Mesh, a re-scout publishes a new Record with a new UUID. Use `collectAsStateWithLifecycle` (`androidx.lifecycle.compose.collectAsStateWithLifecycle`) to collect Flows cleanly with the Android lifecycle, then group by `(match, team)` and pick the entry with the highest `createdAtMs`:
 
    ```kotlin
    @Composable
    fun MatchReportsScreen(mesh: HawkNetClient) {
-       val channels by mesh.joinedChannels.collectAsState()
+       val channels by mesh.joinedChannels.collectAsStateWithLifecycle()
        val activeChannel = channels.firstOrNull()
 
        val records by remember(activeChannel) {
            activeChannel?.observeRecordsByType(RecordTypes.MATCH_REPORT)
                ?: flowOf(emptyList())
-       }.collectAsState(initial = emptyList())
+       }.collectAsStateWithLifecycle(initialValue = emptyList())
 
        val latestByMatchTeam = remember(records) {
            records
@@ -194,8 +194,10 @@ This tutorial walks through building a clean, production-ready integration of `:
 
 ## Read one-shot Records like schedules
 
-For Records where you only care about the newest copy (such as a match schedule or scout assignment pushed by the lead tablet), use `getLatestByType`:
+For Records where you only care about the newest copy (such as a match schedule or scout assignment pushed by the lead tablet), use `getLatestByType`. On cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
 
 ```kotlin
-val latestSchedule: HawkNetRecord? = channel.getLatestByType(RecordTypes.SCHEDULE)
+mesh.awaitReady()
+val channel = mesh.getChannel(teamChannelIdHex)
+val latestSchedule: HawkNetRecord? = channel?.getLatestByType(RecordTypes.SCHEDULE)
 ```

@@ -75,10 +75,18 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 ## What each component gives your scouters
 
-- **`HawkNetStatusBadge`**: Shows stopped, scanning, active, or syncing status plus nearby Peer count. Tap it to open the inspector.
-- **`HawkNetInspectorSheet` / `HawkNetInspectorContent`**: Displays live `HawkNetStats` (nearby Peers, subscribed Records, Relay Buffer byte usage, Records relayed for other teams), your subscribed Channels with Share buttons, and live nearby Peers with RSSI and sync status. Use `HawkNetInspectorContent` directly if you prefer embedding the inspector inside a dedicated Settings tab instead of a bottom sheet.
-- **`ChannelInviteQrDialog` / `ChannelInviteQrCard` / `ChannelInviteQrCode`**: Renders a crisp vector QR code for `channel.toInviteUri()` (`hawknet://v1/channel?k=...&name=...`) plus copy/share actions.
-- **`ChannelInviteJoinDialog`**: Accepts either a pasted URI or a live QR scan. Tapping **Scan QR Code** opens `ChannelInviteQrScannerDialog`, which requests `CAMERA` permission automatically and decodes `hawknet://v1/channel?...` invites over CameraX.
+- **`HawkNetStatusBadge`**: Shows stopped, scanning, active, syncing, or error (`HawkNetBadgeStatus.ERROR`, with reason-specific labels for missing permissions, Bluetooth disabled, BLE unsupported, GATT failure, or closed client) plus nearby Peer count. Tap it to open the inspector.
+- **`HawkNetInspectorSheet` / `HawkNetInspectorContent`**: Displays live `HawkNetStats` (nearby Peers, subscribed Records, Relay Buffer byte usage scaled automatically from `stats.relayBufferMaxBytes`, Records relayed for other teams), your subscribed Channels with Share buttons, and live nearby Peers with RSSI and sync status. Use `HawkNetInspectorContent` directly if you prefer embedding the inspector inside a dedicated Settings tab instead of a bottom sheet.
+- **`ChannelInviteQrDialog` / `ChannelInviteQrCard` / `ChannelInviteQrCode`**: Renders a crisp vector QR code for `channel.toInviteUri()` (`hawknet://v1/channel?k=...&name=...`) plus copy/share actions. Copied URIs are marked with `ClipDescription.EXTRA_IS_SENSITIVE` on Android 13+.
+- **`ChannelInviteJoinDialog`**: Accepts either a pasted URI or a live QR scan. Tapping **Scan QR Code** opens `ChannelInviteQrScannerDialog`, which requests `CAMERA` permission automatically, unbinds only its own CameraX `Preview` and `ImageAnalysis` use cases when closed, and decodes `hawknet://v1/channel?...` invites.
+
+### Opting out of `CAMERA` permission
+
+`:hawk-net-ui` merges `android.permission.CAMERA` for `ChannelInviteQrScannerDialog`. If your app only uses `HawkNetStatusBadge` or `HawkNetInspectorSheet` and never opens the camera scanner, strip the permission in `AndroidManifest.xml`:
+
+```xml
+<uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+```
 
 ## Custom camera pipelines and validation
 

@@ -78,6 +78,8 @@ Every active Peer runs as both a BLE Peripheral and a BLE Central.
 3. Compute `h = SHA-256(minId || maxId)` over the 8 concatenated bytes.
 4. If `(h[0] & 0x01) == 1`, `maxId` initiates; if `0`, `minId` initiates.
 
+Reference scheduler guardrails in `:hawk-net`: `256`-Peer tracker cap (evicting the oldest non-syncing Peer), `4 s -> 8 s -> 16 s -> 30 s` exponential failure backoff (`consecutiveFailures` resets to `0` only after a Sync Session succeeds, while a changed remote `State Digest` permits at most one rate-limited retry probe per `10 s`), and a `+5 min` (`300,000 ms`) future clock-skew cap on foreign Relay Buffer Envelopes and Manifest sort timestamps.
+
 ## 3. Framing, MTU chunking, and CRC32
 
 Every message sent over `RX` (`WRITE_TYPE_NO_RESPONSE`) or `TX` (`NOTIFY`) is split into frames with an 8-byte big-endian header:

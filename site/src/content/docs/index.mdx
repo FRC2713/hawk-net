@@ -104,7 +104,7 @@ channel.publish(
 // Observe synced Records in Jetpack Compose as they arrive over BLE
 val matchReports by channel
     .observeRecordsByType(RecordTypes.MATCH_REPORT)
-    .collectAsState(initial = emptyList())
+    .collectAsStateWithLifecycle(initialValue = emptyList())
 ```
   </TabItem>
 </Tabs>

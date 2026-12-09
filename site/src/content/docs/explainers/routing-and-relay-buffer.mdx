@@ -54,6 +54,7 @@ Every Peer separates its own team's data from relayed foreign data:
 | Total Relay Buffer cap | `4 MB` | `BACKBONE`: `16 MB` | Evicts lowest-`encounterScore` foreign Records first (LRU within the same score tier). |
 | Per-foreign-Channel cap | `512 KB` | `BACKBONE`: `1 MB` | Enforced before the total cap, isolating noisy Channels from other teams. |
 | Foreign TTL | `7,200 s` (2 h) | Same | Expired when age from `createdAtMs` or `receivedAtMs` reaches the effective TTL. |
+| Future clock skew | `+5 min` (`300,000 ms`) | Same | Foreign Envelopes with `createdAtMs > nowMs + 300_000` are rejected by the Relay Buffer; Manifest newest-first sorting also clamps foreign timestamps to `nowMs + 300_000` so spoofed future clocks cannot starve legitimate Records in `WANT`. |
 | Max hops | `8` | Same | Records with `hopCount >= effectiveMaxHops` are neither stored nor forwarded. |
 | Foreign pulls per session | `64` Records | `MINIMAL`: `16` Records | Caps Tier 3 of `WANT` so foreign sync never starves subscribed Channels. |
 

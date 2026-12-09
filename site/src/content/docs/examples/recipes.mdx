@@ -79,8 +79,8 @@ fun RelayModeSettings(
     context: Context,
     mesh: HawkNetClient,
 ) {
-    val stats by mesh.stats.collectAsState()
-    val serviceRunning by HawkNetService.isRunning.collectAsState()
+    val stats by mesh.stats.collectAsStateWithLifecycle()
+    val serviceRunning by HawkNetService.isRunning.collectAsStateWithLifecycle()
     val isBackbone = stats.localRelayWillingness == RelayWillingness.BACKBONE
 
     Row(verticalAlignment = Alignment.CenterVertically) {
