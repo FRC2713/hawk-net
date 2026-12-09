@@ -4,7 +4,7 @@ Open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android 
 
 FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the stands, cellular reception drops during busy matches, and scanning QR codes after every match slows down scouters. `hawk-net` syncs immutable JSON Records across nearby Android tablets over Bluetooth Low Energy alone, with no central server, no internet connection, and no per-match QR scanning.
 
-In `v1.0.0-alpha.1`, every team running a HawkNet-powered app shares one venue-wide BLE Mesh so neighboring teams' tablets relay traffic across the stands, while every team's Records stay end-to-end encrypted inside AES-256-GCM Channels.
+In `v1.0.0-alpha.2`, every team running a HawkNet-powered app shares one venue-wide BLE Mesh so neighboring teams' tablets relay traffic across the stands, while every team's Records stay end-to-end encrypted inside AES-256-GCM Channels.
 
 **Documentation:** [frc2713.github.io/hawk-net](https://frc2713.github.io/hawk-net/) (tutorials, explainers, integration recipes, API reference, and wire spec). New to Bluetooth or mesh networks? Start with [How HawkNet works](https://frc2713.github.io/hawk-net/explainers/how-hawknet-works/) (or [docs/explainer.md](docs/explainer.md) in the repo).
 
@@ -17,11 +17,11 @@ In `v1.0.0-alpha.1`, every team running a HawkNet-powered app shares one venue-w
 Paste this prompt into your scouting app's coding session:
 
 ```text
-Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0-alpha.1.
+Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0-alpha.2.
 Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and follow it exactly.
 
 Specifically:
-1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1 if this app uses Jetpack Compose).
+1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2 if this app uses Jetpack Compose).
 2. Create a single process-scoped HawkNetClient in Application (or a retained ViewModel) via HawkNetClient.create(this), with runtime HawkNetClient.REQUIRED_PERMISSIONS checks and start()/stop() in onStart()/onStop(). Keep the default Service UUID so we share the venue Mesh.
 3. Let the lead scout create an encrypted Channel via createChannel() and share it with ChannelInviteQrDialog, and let other tablets join via ChannelInviteJoinDialog (which includes the built-in CameraX QR scanner). Do not hardcode Channel keys or passphrases in git.
 4. Publish our scouting JSON reports through channel.publish(RecordTypes.MATCH_REPORT, json) and observe synced reports with channel.observeRecordsByType(RecordTypes.MATCH_REPORT).
@@ -30,7 +30,7 @@ Specifically:
 
 ### Manual setup
 
-1. Add `maven("https://jitpack.io")` to `settings.gradle.kts` and `implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")` (plus optional `:hawk-net-ui:v1.0.0-alpha.1`) to `app/build.gradle.kts`.
+1. Add `maven("https://jitpack.io")` to `settings.gradle.kts` and `implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")` (plus optional `:hawk-net-ui:v1.0.0-alpha.2`) to `app/build.gradle.kts`.
 2. Create a process-scoped `HawkNetClient.create(this)` in your `Application` (or retained `ViewModel`), request `HawkNetClient.REQUIRED_PERMISSIONS`, and call `start()` / `stop()` in `onStart()` / `onStop()`.
 3. Join or create an encrypted Channel (`createChannel()`, `joinFromUri(qrUri)`, or `joinChannel(passphrase)`), then call `channel.publish(...)` and `channel.observeRecordsByType(...)`. See [Examples](#examples) below for complete Kotlin and Compose snippets.
 
@@ -93,9 +93,9 @@ sequenceDiagram
 
 | Module | Artifact | Purpose |
 | --- | --- | --- |
-| Core Mesh | `com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1` | Encrypted BLE Mesh engine, Room storage, `HawkNetClient`, `HawkNetChannel`, `HawkNetStats`, and opt-in `HawkNetService`. |
-| Compose UI (optional) | `com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1` | Drop-in Material 3 `HawkNetStatusBadge`, `HawkNetInspectorSheet`, QR `ChannelInviteQrDialog`, `ChannelInviteJoinDialog` (with built-in CameraX QR scanner), and pure-JVM QR codec. |
-| Internet Bridge (optional) | `com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1` | Opportunistic HTTP uplink (decrypted or blind encrypted Envelope export) and HTTP/TBA downlink into the offline Mesh. |
+| Core Mesh | `com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2` | Encrypted BLE Mesh engine, Room storage, `HawkNetClient`, `HawkNetChannel`, `HawkNetStats`, and opt-in `HawkNetService`. |
+| Compose UI (optional) | `com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2` | Drop-in Material 3 `HawkNetStatusBadge`, `HawkNetInspectorSheet`, QR `ChannelInviteQrDialog`, `ChannelInviteJoinDialog` (with built-in CameraX QR scanner), and pure-JVM QR codec. |
+| Internet Bridge (optional) | `com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.2` | Opportunistic HTTP uplink (decrypted or blind encrypted Envelope export) and HTTP/TBA downlink into the offline Mesh. |
 
 ## Installation
 
@@ -117,13 +117,13 @@ Add the modules you need to your app's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.1")
+    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")
 
     // Optional Compose UI components
-    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.1")
+    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2")
 
     // Optional HTTP/TBA uplink & downlink bridge
-    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.1")
+    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.2")
 }
 ```
 
