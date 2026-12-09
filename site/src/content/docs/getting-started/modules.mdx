@@ -30,8 +30,8 @@ Core guarantees:
 Package: `org.frc2713.hawknet.ui`
 
 Provides Material 3 Composables wired directly to `HawkNetClient` and `HawkNetChannel`:
-- `HawkNetStatusBadge`: compact status pill for your top app bar showing stopped, scanning, active, or syncing state and live Peer count.
-- `HawkNetInspectorSheet` and `HawkNetInspectorContent`: live `HawkNetStats`, Relay Buffer usage bar (automatically scaled to `stats.relayBufferMaxBytes`, e.g., 16 MB on `BACKBONE` or 4 MB default), subscribed Channels list, and nearby Peers.
+- `HawkNetStatusBadge`: compact status pill for your top app bar showing stopped, scanning, active, syncing, or error (`HawkNetBadgeStatus.ERROR`) state and live Peer count.
+- `HawkNetInspectorSheet` and `HawkNetInspectorContent`: live `HawkNetStats`, Relay Buffer usage bar (automatically scaled to `stats.relayBufferMaxBytes`, e.g., 16 MB on `BACKBONE` or 4 MB default), Subscribed Channels list, and nearby Peers.
 - `HawkNetPeerRow` and `HawkNetMetricTile`: building blocks for custom screens.
 - `ChannelInviteQrDialog`, `ChannelInviteQrCard`, `ChannelInviteQrCode`: vector QR code generator for `hawknet://v1/channel?...` invites (marks copied invite URIs as sensitive on the clipboard).
 - `ChannelInviteJoinDialog` and `ChannelInviteQrScannerDialog`: validated paste and CameraX QR scanner dialogs.

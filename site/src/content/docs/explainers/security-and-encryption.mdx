@@ -16,7 +16,7 @@ HawkNet assumes any Peer in the arena may:
 - Relay Envelopes for Channels it does not belong to.
 - Attempt to tamper with Envelope metadata, transplant ciphertext into a different Channel, or flood the Relay Buffer.
 
-HawkNet protects confidentiality and integrity of all Record payloads and routing metadata (except `hopCount`, which relays must increment) using **AES-256-GCM** with **Associated Authenticated Data (AAD)**.
+HawkNet protects **confidentiality and integrity** of Record payloads, and **integrity** of cleartext routing fields (except `hopCount`, which relays must increment) using **AES-256-GCM** with **Additional Authenticated Data (AAD)**.
 
 ## Channel keys and opaque Channel IDs
 
@@ -26,7 +26,7 @@ Every Channel is backed by a 32-byte (256-bit) symmetric key. There are two ways
    ```text
    hawknet://v1/channel?k=<43-char-base64url-key>&name=<optional-label>
    ```
-2. **Passphrase-derived key.** Call `mesh.joinChannel(passphrase, name)` with a passphrase of at least 12 characters and at least 4 distinct characters. HawkNet derives the 32-byte key with `PBKDF2WithHmacSHA256` (`600,000` iterations, salt `"hawknet-v1-channel-key-derivation"`).
+2. **Passphrase-derived key.** Call `mesh.joinChannel(passphrase, name)` with a passphrase of at least 12 trimmed characters and at least 4 distinct non-whitespace characters. HawkNet derives the 32-byte key from the exact untrimmed UTF-8 passphrase using `PBKDF2WithHmacSHA256` (`600,000` iterations, salt `"hawknet-v1-channel-key-derivation"`).
 
 <Aside type="caution" title="Prefer random keys over short passphrases">
 Because the derived 8-byte `channelId` appears in cleartext inside Sync Session Manifests and Envelopes, a passive BLE observer can test candidate passphrases offline. Generate a random 256-bit key via `createChannel()` and distribute it with `ChannelInviteQrDialog`. Never commit real Channel keys or passphrases to git.
@@ -46,7 +46,7 @@ No team numbers, Channel names, or `channelId` values ever appear in BLE adverti
 
 Before encryption, HawkNet packs the Record's private fields (`recordType`, `originPeerId`, and `jsonPayload`) into a big-endian buffer and compresses that plaintext with **raw DEFLATE** (RFC 1951, no zlib or gzip wrapper).
 
-- If the compressed output is strictly smaller than the uncompressed buffer, HawkNet sets `flags` bit 0 (`0x01`) on the Envelope and encrypts the compressed bytes.
+- If the compressed output is strictly smaller than the uncompressed buffer, HawkNet sets `envelopeFlags` bit 0 (`0x01`) on the Envelope and encrypts the compressed bytes.
 - Otherwise, HawkNet leaves bit 0 cleared (`0x00`) and encrypts the raw buffer.
 
 Typical 2 KB JSON scouting reports shrink by roughly 2.5x to 3x before encryption. Gzipping after encryption does not work because AES-GCM ciphertext looks random and cannot be compressed.
@@ -58,7 +58,7 @@ On receipt, member Peers verify the GCM tag first, then inflate with a strict ou
 <MediaFigure
   src="images/encrypted-envelope.jpg"
   alt="Encrypted Record Envelope showing cleartext routing Envelope bound as AAD around AES-256-GCM ciphertext"
-  caption="The immutable routing prefix is bound as Associated Authenticated Data (AAD) into the AES-256-GCM tag. Only hopCount sits outside AAD so relays can increment it."
+  caption="The immutable routing prefix is bound as Additional Authenticated Data (AAD) into the AES-256-GCM tag. Only hopCount sits outside AAD so relays can increment it."
 />
 
 Every `RECORD` message carries a big-endian binary Envelope split into an authenticated **AAD prefix** and an unauthenticated **tail**:
@@ -68,25 +68,25 @@ Every `RECORD` message carries a big-endian binary Envelope split into an authen
   subtitle="Red = authenticated AAD prefix | Teal = mutable/sealed tail"
   segments={[
     { offset: '0', bytes: '1 B', label: 'protocolVersion', tone: 'red', detail: 'Must be 1' },
-    { offset: '1', bytes: '1 B', label: 'flags', tone: 'red', detail: 'bit 0 = raw DEFLATE' },
+    { offset: '1', bytes: '1 B', label: 'envelopeFlags', tone: 'red', detail: 'bit 0 = raw DEFLATE' },
     { offset: '2..9', bytes: '8 B', label: 'channelId', tone: 'red', detail: 'Opaque SHA-256[0..8]' },
     { offset: '10', bytes: '1 B', label: 'uuidLen', tone: 'red', detail: '1..64' },
     { offset: '11..', bytes: 'uuidLen B', label: 'uuid', tone: 'red', detail: 'UTF-8 Record UUID' },
-    { offset: '+8', bytes: '8 B', label: 'createdAtMs', tone: 'red', detail: 'Unix epoch ms (int64)' },
-    { offset: '+4', bytes: '4 B', label: 'ttlSec', tone: 'red', detail: 'Default 7200 s (2 h)' },
-    { offset: '+1', bytes: '1 B', label: 'maxHops', tone: 'red', detail: 'Default 8' },
-    { offset: 'tail', bytes: '1 B', label: 'hopCount', tone: 'teal', detail: 'Not in AAD; +1 per hop' },
-    { offset: '+4', bytes: '4 B', label: 'payloadLen', tone: 'teal', detail: '28..33,792 bytes' },
-    { offset: '+N', bytes: 'N B', label: 'payloadBytes', tone: 'teal', detail: '12B IV || ciphertext || 16B GCM tag' },
+    { offset: '11+U', bytes: '8 B', label: 'createdAtMs', tone: 'red', detail: 'Unix epoch ms (int64)' },
+    { offset: '19+U', bytes: '4 B', label: 'ttlSec', tone: 'red', detail: 'Default 7200 s (foreign Relay Buffer only)' },
+    { offset: '23+U', bytes: '1 B', label: 'maxHops', tone: 'red', detail: 'Default 8' },
+    { offset: '24+U', bytes: '1 B', label: 'hopCount', tone: 'teal', detail: 'Not in AAD; +1 per hop' },
+    { offset: '25+U', bytes: '4 B', label: 'payloadLen', tone: 'teal', detail: '0..33,792 bytes (valid Records >= 28)' },
+    { offset: '29+U', bytes: 'N B', label: 'payloadBytes', tone: 'teal', detail: '12B IV || ciphertext || 16B GCM tag' },
   ]}
 />
 
 ### What AAD binding prevents
 
 - **Channel transplantation.** Moving a valid ciphertext from Channel A to Channel B changes `channelId` in the AAD, so GCM verification fails.
-- **Metadata tampering.** Altering `flags`, `uuid`, `createdAtMs`, `ttlSec`, or `maxHops` in transit invalidates the 128-bit GCM authentication tag.
-- **Cross-Channel Record shadowing.** Local Room storage keys Records by `(channelIdHex, uuid)`, so a forged foreign Record reusing a UUID in another Channel cannot overwrite or suppress a subscribed Channel's Record.
+- **Metadata tampering.** Altering `protocolVersion`, `envelopeFlags`, `uuid`, `createdAtMs`, `ttlSec`, or `maxHops` in transit invalidates the 128-bit GCM authentication tag.
+- **Cross-Channel Record shadowing.** Local Room storage keys Records by `(channelIdHex, uuid)`, so a forged foreign Record reusing a UUID in another Channel cannot overwrite or suppress a Subscribed Channel's Record.
 
 ### Late Channel join promotion
 
-If a Peer carries foreign Envelopes in its Relay Buffer and the user later scans that Channel's QR invite, HawkNet immediately decrypts and verifies every buffered Envelope for that `channelId`. Valid Records are promoted to durable subscribed storage (`isRelayBuffer = false`), and any invalid or tampered Envelopes are deleted.
+If a Peer carries foreign Envelopes in its Relay Buffer and the user later scans that Channel's QR invite, HawkNet immediately decrypts and verifies every buffered Envelope for that `channelId`. Valid Records are promoted to durable Subscribed storage (`isRelayBuffer = false`), and any invalid or tampered Envelopes are deleted.

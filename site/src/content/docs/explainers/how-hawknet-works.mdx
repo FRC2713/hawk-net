@@ -31,10 +31,10 @@ Bluetooth Low Energy (BLE) is the low-power radio inside wireless earbuds, smart
 
 HawkNet relies on two BLE behaviors:
 
-1. **Advertise.** A Peer repeatedly broadcasts a tiny message to anyone nearby without opening a connection. A HawkNet tablet advertises 12 bytes: a 1-byte protocol version and flags field, a persistent random 4-byte `Peer ID`, and a 7-byte fingerprint of every Record it currently holds. In code and the spec, that fingerprint is the **State Digest**.
-2. **Connect.** Two Peers open a GATT connection (`Sync Session`) and exchange real data.
+1. **Advertise.** A Peer repeatedly broadcasts a tiny announcement to anyone nearby without opening a connection: a random 4-byte ID (`Peer ID`) and a short fingerprint of every Record it currently holds. (The GIF labels the fingerprint "data version"; in code and the spec it is the **State Digest**.)
+2. **Connect.** Two Peers open a private Bluetooth link (a **Sync Session**) and exchange real data.
 
-The fingerprint keeps battery usage low. When a nearby Peer's State Digest matches yours, both tablets already have the same Records, so zero GATT connections open. When the digests differ, one Peer connects, both compare Manifests, and each sends only the Records the other is missing. Then they disconnect and go back to listening.
+The fingerprint keeps battery usage low. When a nearby Peer's State Digest matches yours, both tablets already have the same Records, so neither opens a connection. When the digests differ, one Peer connects, both compare lists of what they have, and each sends only the Records the other is missing. Then they disconnect and go back to listening.
 
 ## Mesh networks versus hub-and-spoke
 
@@ -56,7 +56,7 @@ A **Mesh** has no hub. Every tablet running a HawkNet app acts as both a BLE Per
   caption="Reports hop from Peer to Peer in the stands, and ride across physical gaps when anyone carrying a Peer walks to the pits."
 />
 
-When a scout saves a report, HawkNet stores it as an immutable **Record** and updates the tablet's State Digest. Nearby Peers see the new digest, connect, and copy the Record. Their digests change too, so their neighbors pull it next. Each transfer is one hop.
+When a scout saves a report, HawkNet stores it as an immutable **Record** and updates the tablet's State Digest. Nearby Peers see the new digest, connect, and copy the Record. Their digests change too, so other nearby Peers pull it next. Each transfer is one hop.
 
 The stands and the pits are often too far apart for a direct Bluetooth link. HawkNet crosses that gap because people move. A scout or mentor walking to the pits carries every Record their tablet picked up, and those Records spread to pit tablets as soon as they come into range. Nobody taps a sync button.
 
@@ -74,9 +74,9 @@ Every team running a HawkNet app shares one venue-wide Mesh, so more tablets in 
 
 Every Record is encrypted with **AES-256-GCM** before it leaves the tablet that wrote it. Each team's Records belong to a **Channel**, and only Peers holding that Channel's 256-bit key can decrypt them.
 
-Another team's tablet can still carry your Records. It sees a locked **Envelope** with a few routing labels on the outside: a Record UUID, an opaque 8-byte Channel hash (never your team number or Channel name), an expiration timer, and a hop counter. It cannot open the Envelope, and if anything tampers with the ciphertext or the routing labels, your tablets reject the Record. Only `hopCount` is allowed to increment at each hop.
+Another team's tablet can still carry your Records. It sees a locked **Envelope** with a few routing labels on the outside: a Record UUID, an opaque Channel code (never your team number or Channel name), an expiration timer, and a hop counter. It cannot open the Envelope, and if anything tampers with the ciphertext or the routing labels, your tablets reject the Record. Only `hopCount` is allowed to increment at each hop.
 
-Tablets cap how much space they set aside for other teams' Records in their **Relay Buffer** (4 MB total and 512 KB per foreign Channel by default) and drop foreign Records after 2 hours or 8 hops.
+Tablets cap how much space they set aside for other teams' Records in their **Relay Buffer** and drop foreign Records after 2 hours or 8 hops.
 
 ## What a scout actually does at an event
 

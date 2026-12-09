@@ -1,34 +1,36 @@
 # HawkNet conformance vectors
 
-These files are the shared test data every HawkNet implementation must pass, whatever its platform or language. [PROTOCOL.md](../PROTOCOL.md) says what the wire format is; these vectors pin down the exact bytes, so two implementations that both pass them agree on the wire.
+These files are the shared test data every HawkNet implementation must pass, whatever its platform or language. [PROTOCOL.md](../PROTOCOL.md) defines the wire format; these vectors pin down the exact bytes so two implementations that both pass them agree on the covered primitives.
 
 ## Layout
 
 | File | Covers | `PROTOCOL.md` section |
 | --- | --- | --- |
-| `vectors/tiebreak.json` | Pairwise-Hash tie-breaking: which Peer opens the GATT connection | §2 Peer discovery |
+| `vectors/tiebreak.json` | Pairwise-Hash tie-breaking: which Peer opens the GATT connection | §2 Peer discovery and deterministic tie-breaking |
 | `vectors/state-digest.json` | 7-byte State Digest over a set of Record UUIDs | §2 State Digest computation |
-| `vectors/service-data.json` | 12-byte Scan Response Service Data encoding | §2 Advertising |
-| `vectors/channel-digest.json` | 8-byte `channelDigest` and the 16 Manifest bucket hashes | §6 Manifests |
-| `vectors/bucket-index.json` | Which Manifest bucket (0..15) a Record UUID falls in | §6 Bucket partitioning |
+| `vectors/service-data.json` | 12-byte Scan Response Service Data encoding | §2 Advertising and 12-byte Scan Response |
+| `vectors/passphrase-kdf.json` | Passphrase → 32-byte key (PBKDF2-HMAC-SHA256, 600,000 iterations) and 8-byte `channelId` | §4 Cryptography and opaque Channel IDs |
+| `vectors/channel-digest.json` | 8-byte `channelDigest` and all 16 Manifest bucket hashes | §6 Bucketed Manifests and Sync Session flow |
+| `vectors/bucket-index.json` | Which Manifest bucket (`0..15`) a Record UUID maps to | §6 Bucketed Manifests and Sync Session flow |
 
-Each file is JSON with `spec`, `description`, and a `cases` array. All bytes are lowercase hex strings. UUID lists are given in no particular order; sorting them is part of what's being tested.
+Each file is JSON with `spec`, `description`, and a `cases` array. All byte strings are lowercase hex. UUID test cases include unsorted lists so sorting behavior is verified too.
 
 ## Using them
 
-- **Android:** `ConformanceVectorsTest` in `android/hawk-net` runs every file as part of `./gradlew testDebugUnitTest`.
-- **Other platforms:** load the JSON files in your own test suite and assert on each case. Don't copy the files into your repo; point at this folder, or pin a tagged release of it, so you pick up new cases.
+- **Android:** `ConformanceVectorsTest` in `android/hawk-net` runs every file as part of `cd android && ./gradlew testDebugUnitTest`.
+- **Other platforms:** Point your test suite directly at `conformance/vectors/` (or pin a tagged release) rather than copying the JSON files by hand, so new cases are picked up automatically.
 
-## Changing them
+## Regenerating and verifying
 
-`tools/generate_vectors.py` writes every file in `vectors/`. It's a second implementation of these rules, written from `PROTOCOL.md` using only the Python standard library, so it checks the Android code instead of copying it.
+`tools/generate_vectors.py` writes every file in `vectors/`. It is an independent Python standard-library implementation written from `PROTOCOL.md`, so it cross-checks the Android code rather than copying it.
 
 ```bash
 python3 conformance/tools/generate_vectors.py
+git diff --exit-code conformance/vectors
 ```
 
 When the wire format changes, update `PROTOCOL.md`, the generator, and the vectors in the same PR, then make every implementation pass.
 
 ## Not covered yet
 
-Channel key and Channel ID derivation, AES-256-GCM Envelope encryption with AAD, binary `RECORD`/`MANIFEST`/`WANT`/`BUCKET_REQ`/`BUCKET_UUIDS` encoding, MTU framing with CRC32, and Channel Invite URIs.
+Standalone random-key `channelId` derivation, AES-256-GCM Envelope encryption with AAD and raw DEFLATE, binary `RECORD`/`MANIFEST`/`WANT`/`BUCKET_REQ`/`BUCKET_UUIDS` encoding, MTU framing with CRC32, and Channel Invite URI parsing.
