@@ -53,12 +53,12 @@ internal class RelayBufferManager(
             return false
         }
 
-        if (store.containsUuid(envelope.uuid)) {
+        if (store.containsRecord(RecordKey(envelope.channelIdHex, envelope.uuid))) {
             return false
         }
 
         val existingRelay = store.getRelayBufferEntries()
-        val expiredToDelete = ArrayList<String>()
+        val expiredToDelete = ArrayList<RecordKey>()
         val live = ArrayList<RelayBufferEntry>(existingRelay.size)
 
         for (item in existingRelay) {
@@ -70,7 +70,7 @@ internal class RelayBufferManager(
                     config = config,
                 )
             ) {
-                expiredToDelete.add(item.uuid)
+                expiredToDelete.add(item.key)
             } else {
                 live.add(item)
             }
@@ -83,7 +83,7 @@ internal class RelayBufferManager(
                 .thenBy { it.uuid },
         )
 
-        val evictionDeletes = ArrayList<String>()
+        val evictionDeletes = ArrayList<RecordKey>()
         var totalBytes = live.sumOf { it.wireSizeBytes.toLong() }
         var channelBytes = live
             .filter { it.channelIdHex == envelope.channelIdHex }
@@ -96,7 +96,7 @@ internal class RelayBufferManager(
                 val victim = iter.next()
                 if (victim.channelIdHex == envelope.channelIdHex) {
                     val sz = victim.wireSizeBytes.toLong()
-                    evictionDeletes.add(victim.uuid)
+                    evictionDeletes.add(victim.key)
                     iter.remove()
                     channelBytes -= sz
                     totalBytes -= sz
@@ -126,7 +126,7 @@ internal class RelayBufferManager(
                     break
                 }
                 val sz = victim.wireSizeBytes.toLong()
-                evictionDeletes.add(victim.uuid)
+                evictionDeletes.add(victim.key)
                 iter.remove()
                 totalBytes -= sz
             }
@@ -134,14 +134,14 @@ internal class RelayBufferManager(
 
         if (totalBytes + incomingBytes > config.maxTotalBytes) {
             if (expiredToDelete.isNotEmpty()) {
-                store.deleteByUuids(expiredToDelete)
+                store.deleteByKeys(expiredToDelete)
             }
             return false
         }
 
         val allDeletes = expiredToDelete + evictionDeletes
         if (allDeletes.isNotEmpty()) {
-            store.deleteByUuids(allDeletes)
+            store.deleteByKeys(allDeletes)
         }
 
         store.insertIgnore(envelope.copy(isRelayBuffer = true))
@@ -153,7 +153,7 @@ internal class RelayBufferManager(
      */
     suspend fun pruneExpired(nowMs: Long): Int = mutex.withLock {
         val config = configProvider()
-        val expiredUuids = store.getRelayBufferEntries()
+        val expiredKeys = store.getRelayBufferEntries()
             .filter { env ->
                 ManifestReconciler.isForeignExpired(
                     createdAtMs = env.createdAtMs,
@@ -163,11 +163,11 @@ internal class RelayBufferManager(
                     config = config,
                 )
             }
-            .map { it.uuid }
-        if (expiredUuids.isNotEmpty()) {
-            store.deleteByUuids(expiredUuids)
+            .map { it.key }
+        if (expiredKeys.isNotEmpty()) {
+            store.deleteByKeys(expiredKeys)
         }
-        expiredUuids.size
+        expiredKeys.size
     }
 
     suspend fun snapshot(): RelayBufferSnapshot = store.getRelayBufferTotals()

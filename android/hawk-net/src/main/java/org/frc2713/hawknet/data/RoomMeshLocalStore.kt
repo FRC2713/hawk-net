@@ -3,10 +3,12 @@ package org.frc2713.hawknet.data
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.frc2713.hawknet.engine.MeshLocalStore
+import org.frc2713.hawknet.engine.RecordKey
 import org.frc2713.hawknet.engine.RelayBufferEntry
 import org.frc2713.hawknet.engine.RelayBufferSnapshot
 import org.frc2713.hawknet.engine.StoredChannel
 import org.frc2713.hawknet.engine.StoredEnvelope
+import org.frc2713.hawknet.engine.StoredRecordKey
 
 internal class RoomMeshLocalStore(
     private val recordDao: RecordDao,
@@ -91,7 +93,14 @@ internal class RoomMeshLocalStore(
             .sumOf { if (it.channelIdHex in subscribedChannelIds) it.recordCount else 0 }
     }
 
-    override suspend fun containsUuid(uuid: String): Boolean = recordDao.containsUuid(uuid)
+    override suspend fun containsRecord(key: RecordKey): Boolean =
+        recordDao.contains(key.channelIdHex, key.uuid)
+
+    override suspend fun getAllRecordKeys(): List<StoredRecordKey> {
+        return recordDao.getAllRecordKeys().map {
+            StoredRecordKey(it.channelIdHex, it.uuid, it.isRelayBuffer)
+        }
+    }
 
     override suspend fun getAllUuidsSorted(): List<String> {
         return recordDao.getAllUuidsSorted()
@@ -108,10 +117,16 @@ internal class RoomMeshLocalStore(
         return recordDao.insertIgnore(envelope.toEntity()) != -1L
     }
 
-    override suspend fun deleteByUuids(uuids: List<String>) {
-        if (uuids.isEmpty()) return
-        uuids.chunked(500).forEach { chunk ->
-            recordDao.deleteByUuids(chunk)
+    override suspend fun deleteRelayEntry(key: RecordKey) {
+        recordDao.deleteRelayEntry(key.channelIdHex, key.uuid)
+    }
+
+    override suspend fun deleteByKeys(keys: List<RecordKey>) {
+        if (keys.isEmpty()) return
+        keys.groupBy({ it.channelIdHex }, { it.uuid }).forEach { (channelIdHex, uuids) ->
+            uuids.chunked(500).forEach { chunk ->
+                recordDao.deleteByChannelAndUuids(channelIdHex, chunk)
+            }
         }
     }
 

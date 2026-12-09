@@ -68,7 +68,7 @@ private class SyncSessionEndpoint(
     private var bucketUuidsReceived = false
     private var wantSent = false
     private var remoteDoneReceived = false
-    private val pendingWantedUuids = HashSet<String>()
+    private val pendingWantedKeys = HashSet<RecordKey>()
 
     var recordsSent = 0
         private set
@@ -195,7 +195,8 @@ private class SyncSessionEndpoint(
                 if (!wantSent || remoteDoneReceived) {
                     throw IllegalStateException("Unexpected RECORD from $peerLabel")
                 }
-                if (!pendingWantedUuids.remove(message.envelope.uuid)) {
+                val recordKey = RecordKey(message.envelope.channelIdHex, message.envelope.uuid)
+                if (!pendingWantedKeys.remove(recordKey)) {
                     log("rejected unsolicited/duplicate record ${message.envelope.uuid.take(8)} from $peerLabel")
                     return
                 }
@@ -217,8 +218,15 @@ private class SyncSessionEndpoint(
 
     private suspend fun sendWant(remote: List<ChannelManifest>, summary: String) {
         val want = callbacks.computeWantedUuids(remote)
-        pendingWantedUuids.clear()
-        pendingWantedUuids.addAll(want)
+        val wantSet = want.toHashSet()
+        pendingWantedKeys.clear()
+        for (ch in remote) {
+            for (uuid in ch.uuids) {
+                if (uuid in wantSet) {
+                    pendingWantedKeys.add(RecordKey(ch.channelIdHex, uuid))
+                }
+            }
+        }
         wantSent = true
         log("$summary -> want ${want.size}")
         send(HawkNetMessage.Want(want))

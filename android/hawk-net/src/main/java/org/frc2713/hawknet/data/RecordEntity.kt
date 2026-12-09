@@ -2,18 +2,19 @@ package org.frc2713.hawknet.data
 
 import androidx.room.Entity
 import androidx.room.Index
-import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "records",
+    primaryKeys = ["channelIdHex", "uuid"],
     indices = [
         Index(value = ["channelIdHex", "receivedAtMs"]),
         Index(value = ["isRelayBuffer", "receivedAtMs"]),
         Index(value = ["receivedAtMs"]),
+        Index(value = ["uuid"]),
     ],
 )
 internal data class RecordEntity(
-    @PrimaryKey val uuid: String,
+    val uuid: String,
     val channelIdHex: String,
     val protocolVersion: Int,
     val flags: Int,

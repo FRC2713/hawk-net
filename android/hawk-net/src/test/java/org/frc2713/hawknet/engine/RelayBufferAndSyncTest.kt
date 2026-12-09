@@ -1006,7 +1006,7 @@ class RelayBufferAndSyncTest {
 
             // Disconnect Holder from Sub and replace Holder's buffer with a hopCount=3 record for the same Channel
             bus.removeLink(tSub.address, tHolder.address)
-            storeHolder.deleteByUuids(listOf(subRec.uuid))
+            storeHolder.deleteByKeys(listOf(RecordKey(chSub.channelIdHex, subRec.uuid)))
             val hop3Uuid = "ffffffff-0000-0000-0000-000000000003"
             val hop3Env = HawkNetCrypto.sealEnvelope(
                 keyBytes = chKey,

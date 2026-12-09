@@ -144,6 +144,19 @@ internal data class StoredEnvelope(
     }
 }
 
+internal data class RecordKey(
+    val channelIdHex: String,
+    val uuid: String,
+)
+
+internal data class StoredRecordKey(
+    val channelIdHex: String,
+    val uuid: String,
+    val isRelayBuffer: Boolean,
+) {
+    val key: RecordKey get() = RecordKey(channelIdHex, uuid)
+}
+
 /**
  * Blob-free projection of a Relay Buffer row: everything eviction/TTL decisions need without
  * loading `payloadBytes` into memory.
@@ -155,7 +168,9 @@ internal data class RelayBufferEntry(
     val ttlSec: Int,
     val receivedAtMs: Long,
     val wireSizeBytes: Int,
-)
+) {
+    val key: RecordKey get() = RecordKey(channelIdHex, uuid)
+}
 
 internal fun RecordEnvelope.toStored(
     receivedAtMs: Long,
@@ -201,11 +216,15 @@ internal interface MeshLocalStore {
     suspend fun countSubscribedRecords(subscribedChannelIds: Set<String>): Int =
         getAllEnvelopes().count { !it.isRelayBuffer && it.channelIdHex in subscribedChannelIds }
 
-    suspend fun containsUuid(uuid: String): Boolean = getByUuids(listOf(uuid)).isNotEmpty()
+    suspend fun containsRecord(key: RecordKey): Boolean =
+        getByUuids(listOf(key.uuid)).any { it.channelIdHex == key.channelIdHex }
+
+    suspend fun getAllRecordKeys(): List<StoredRecordKey>
     suspend fun getAllUuidsSorted(): List<String>
     suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope>
     suspend fun insertIgnore(envelope: StoredEnvelope): Boolean
-    suspend fun deleteByUuids(uuids: List<String>)
+    suspend fun deleteRelayEntry(key: RecordKey)
+    suspend fun deleteByKeys(keys: List<RecordKey>)
     suspend fun markChannelSubscribed(channelIdHex: String)
     suspend fun deleteByChannel(channelIdHex: String)
     suspend fun deleteAll()
