@@ -15,7 +15,7 @@ Install it on mentor phones, parent phones, or spare pit tablets to help nearby 
 
 Requires JDK 21 (or JDK 17) and Android SDK platform 35.
 
-When a `hawk-net` checkout exists beside this repo, Gradle automatically substitutes `:hawk-net` via `includeBuild("../hawk-net/android")` (hawk-net's Gradle build lives in its `android/` folder). Pass `-PhawkNetDir=/path/to/hawk-net` to use a different checkout, such as a git worktree. Otherwise it resolves `com.github.FRC2713.hawk-net:hawk-net` from JitPack at the commit pinned in `app/build.gradle.kts`.
+When a `hawk-net` checkout exists beside this repo, Gradle automatically substitutes `:hawk-net` via `includeBuild("../hawk-net/android")` (hawk-net's Gradle build lives in its `android/` folder). Pass `-PhawkNetDir=/path/to/hawk-net` to use a different checkout, such as a git worktree. Otherwise it resolves `com.github.FRC2713.hawk-net:hawk-net` from JitPack at the version pinned in `app/build.gradle.kts`.
 
 ```bash
 # Run pure-JVM unit tests
