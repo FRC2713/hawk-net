@@ -1,6 +1,6 @@
 # Simulator runner, invariants and metrics
 
-The Layer 1 Mesh simulator (`android/hawk-net/src/test/java/org/frc2713/hawknet/sim/`) runs real `MeshEngine` code for many Peers on one virtual clock. This page covers how to run a named scenario, which invariants fail a run, and the JSON metrics each run writes.
+The Layer 1 Mesh simulator (`android/hawk-net/src/test/java/org/frc2713/hawknet/sim/`) runs real `MeshEngine` code for many Peers on one virtual clock. This page covers how to run a named scenario, which invariants fail a run, and the JSON metrics each run writes. [simulation.md](simulation.md) covers when to use the simulator and the baseline numbers.
 
 ## Running a scenario
 
@@ -12,6 +12,9 @@ Run from `android/` with JDK 21 (and `ANDROID_HOME` set if there is no `local.pr
 
 # Seed sweep (inclusive range)
 ./gradlew :hawk-net:simRun -Pscenario=fully-connected -Pseeds=1..100
+
+# Same scenario on the dense radio, with its default seeded faults
+./gradlew :hawk-net:simRun -Pscenario=static-stand -Pseed=1 -Pradio=dense -Pfaults=true
 ```
 
 | Property | Meaning |
@@ -20,46 +23,48 @@ Run from `android/` with JDK 21 (and `ANDROID_HOME` set if there is no `local.pr
 | `peers` | Peer count. Defaults to the scenario's default. |
 | `seed` / `seeds` | Run seed, or an inclusive range `A..B` for a sweep. One of them is required. |
 | `durationMs` | Virtual duration in ms. Defaults to the scenario's default. |
+| `radio` | `ideal` (default: lossless, zero latency) or `dense` (`DenseRadioModel` with the uncalibrated `DenseRadioParams` defaults). |
+| `faults` | `true` runs the scenario's default seeded fault schedule. Default `false`. |
 | `out` | Directory for metrics JSON. Default `android/hawk-net/build/sim`. |
 
 `simRun` is a separate `JavaExec` task, so `testDebugUnitTest` never runs it. The process exits with 0 when every run passed, 1 when any run failed, and 2 on bad arguments.
 
-A single run prints one `PASS` or `FAIL` line and writes `<scenario>-p<peers>-s<seed>.json`. A failing run also prints each violation, the seed, the commit and the exact replay command:
+A single run prints one `PASS` or `FAIL` line, plus a `scenario:` line with the scenario's own scalar results, and writes `<scenario>-p<peers>-s<seed>-<radio>[-faults].json`. A failing run also prints each violation, the seed, the commit and the exact replay command:
 
 ```
-FAIL scenario=... peers=4 seed=99 durationMs=60000 wallMs=88 trace=...
-  [bounded-convergence] at 60000ms: not converged by end of run at 60000ms (faults ended 0ms, bound 30000ms)
+FAIL scenario=... peers=4 seed=99 durationMs=60000 radio=ideal faults=false wallMs=88 trace=...
+  [bounded-convergence] at 60000ms: not converged by end of run at 60000ms (quiet from 10000ms, bound 30000ms)
   seed: 99
   commit: <sha>
-  replay: cd android && ./gradlew :hawk-net:simRun -Pscenario=... -Ppeers=4 -Pseed=99 -PdurationMs=60000
+  replay: cd android && ./gradlew :hawk-net:simRun -Pscenario=... -Ppeers=4 -Pseed=99 -PdurationMs=60000 -Pradio=ideal -Pfaults=false
 ```
 
 The same seed at the same commit replays the same event trace, so the replay reproduces the failure. A sweep prints a line per seed, writes JSON only for failing seeds, and ends with `SWEEP PASS|FAIL: n/m seeds passed` plus a replay command for each failing seed.
 
 ## Scenarios
 
-Scenarios are registered by name in `SimScenarios` (`SimScenarios.kt`). A `SimScenarioSpec` has a name, a description of what it stresses and checks, a default Peer count and virtual duration, and a `build(SimRunParams)` function that returns a `MeshSimScenario` plus the invariants its runs must hold. All randomness must come from the seed.
+Scenarios are registered by name in `SimScenarios` (`SimScenarios.kt`). A `SimScenarioSpec` has a name, a description of what it stresses and checks, a default Peer count and virtual duration, a default seeded fault schedule, and a `build` function. `build` takes `SimRunParams` (seed, Peers, duration, radio, faults on or off) and the fault schedule, and returns a `RunnableSimScenario`: the scenario plus the invariants its runs must hold. All randomness must come from the seed.
 
 | Name | What it does |
 |---|---|
-| `fully-connected` | Full mesh on the ideal radio. Every Peer joins one Channel, and 10% of Peers (at least 1, at most 20) each publish 2 Records in the first 10 s. Checks every standard invariant. Default: 50 Peers, 3 virtual minutes. |
-| `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing` | The venue scenarios in `VenueScenarios.kt`, registered as `SimScenarios.venue(...)`. Each checks the standard invariants, with bounded convergence measured from its last publish. `dense-crowd-routing` leaves out bounded convergence, because whether focus routing converges there is what it measures. Default sizes are the small-N unit-test sizes, so pass `-Ppeers` for large-N runs. |
+| `fully-connected` | Full mesh. Every Peer joins one Channel, and 10% of Peers (at least 1, at most 20) each publish 2 Records in the first 10 s. Checks every standard invariant. Default: 50 Peers, 3 virtual minutes. Default faults: 5% frame loss, 5% reordering and mid-session disconnects for the first 30 s. |
+| `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing` | The venue scenarios in `VenueScenarios.kt`. `SimScenarios.init` registers one per `VenueScenario` entry, so a new entry registers itself. Each checks the invariants from `VenueScenario.invariants`: the standard set, with bounded convergence measured from the later of its last publish and the end of its faults. `dense-crowd-routing` leaves out bounded convergence, because whether focus routing converges there is what it measures; its `focusRouting` result says `converged` or `not converged` with the delivery count. Default sizes are the small-N unit-test sizes, so pass `-Ppeers` for large-N runs. Each entry's KDoc lists its default faults, for example `sparse-bridge` partitions cluster A from the corridor from 35 s to 75 s. |
 
-To add a scenario, add a `register(...)` line in `SimScenarios.init`. `SimScenarioSetup` accepts a `MeshSimScenario`, a `VenueScenario` with its `VenueScenarioParams`, or any `runWith(probes)` function that runs the scenario with those probes attached and returns the trace hash.
+To add a scenario that is not a venue scenario, add a `register(...)` line in `SimScenarios.init`. `RunnableSimScenario` accepts a `MeshSimScenario`, a `VenueScenario` with its `VenueScenarioParams`, or any `runWith(probes)` function that runs the scenario with those probes attached and returns a `SimScenarioOutcome` (trace hash and scenario metrics). A default fault schedule must stop: `SimFaultSchedule.endMs` is when its last fault can still be active, and bounded convergence counts from there.
 
 ## Invariants
 
-Invariants live in `SimInvariants` (`SimInvariants.kt`). Each one is a reusable `SimInvariant` object that you can attach to any scenario through `MeshSimScenario.probes` or `SimScenarioSetup.invariants`. Any violation fails the run. Invariants hold state for one run, so create new instances for each run. `SimInvariants.standard()` returns one of each.
+Invariants live in `StandardInvariants` (`StandardInvariants.kt`). Each one is a reusable `SimInvariant` object that you can attach to any scenario through `MeshSimScenario.probes` or `RunnableSimScenario.invariants`. Any violation fails the run. Invariants hold state for one run, so create new instances for each run. `StandardInvariants.all(relayConfig, faults)` returns one of each, with bounded convergence measured from `faults.endMs`. If a fault never stops (an open-ended window), there is no point to measure from, so `all` leaves bounded convergence out and `BoundedConvergence.after(faults)` throws.
 
 | Name | Fails when | Observed through |
 |---|---|---|
-| `bounded-convergence` | The workload's convergence check (`SimWorkloadPlan.isConverged`, sampled every sample interval) does not hold within `boundMs` (default 120 s) after the later of `faultsEndMs` (default 0) and the workload's last publish (`SimWorkloadPlan.quietAfterMs`), or the run ends first. | Sampled `MeshEngine.localDigestHex` via the workload plan |
+| `bounded-convergence` | The workload's convergence check (`SimWorkloadPlan.isConverged`, sampled every sample interval) does not hold within `boundMs` (default 120 s) after the later of `faultsEndMs` (the fault schedule's `endMs`, 0 without faults) and the workload's last publish (`SimWorkloadPlan.quietAfterMs`), or the run ends first. | Sampled `MeshEngine.localDigestHex` via the workload plan |
 | `no-subscribed-eviction` | A subscribed (non-Relay-Buffer) Record leaves a store for any reason other than leaving or clearing its Channel (`deleteByChannel`) or a full wipe (`deleteAll`). | Store tap |
 | `hop-and-ttl-limits` | A Record is sent with `hopCount >= min(Envelope maxHops, relay maxHops)`, or a Peer that is not a Channel member sends a foreign Record after `min(ttlSec, foreignTtlSec)` from creation. The Relay Buffer `receivedAt` hold limit is not visible on the wire, so this check does not cover it. | Wire frames (`SimEvent.FrameSent`), reassembled |
 | `no-reconnect-loop` | The same pair of Peers opens `maxSessions` (default 8) Sync Sessions within `windowMs` (default 60 s) while neither State Digest changes between them. Production backoff allows at most 5 attempts in 60 s on a failing link, so this check catches sessions that bypass the backoff or the "already synced this digest" latch, not ordinary retries. | `SimEvent.Connected` and `MeshEngine.localDigestHex` |
 | `record-integrity` | At the end of the run, for any Peer and any joined Channel: a UUID appears twice in `observeRawEnvelopes` or `observeRecords`, or a stored Envelope does not decrypt (it is in the raw list but missing from the decrypted list). | `MeshEngine` observe APIs |
 
-`SimInvariantsTest` shows that each check fires when the invariant is broken on purpose and stays quiet on a healthy run.
+`StandardInvariantsTest` shows that each check fires when the invariant is broken on purpose and stays quiet on a healthy run.
 
 ## Metrics JSON (schema version 1)
 
@@ -76,6 +81,7 @@ All times are virtual ms since the run started, unless a field says otherwise. P
   "schemaVersion": 1,
   "run": {
     "scenario": "fully-connected", "peers": 100, "seed": 1, "durationMs": 180000,
+    "radio": "ideal", "faults": false,
     "commit": "<git sha or null>", "wallMs": 4200, "passed": true,
     "violations": { "<invariant name>": 0 },      // violation count per attached invariant
     "replay": "cd android && ./gradlew :hawk-net:simRun ...",
@@ -102,7 +108,7 @@ All times are virtual ms since the run started, unless a field says otherwise. P
     "convergedAtEnd": true
   },
   "syncSessions": {
-    "connectAttempts": 0, "connectFailures": 0,    // GATT connects started by clients / connects that failed
+    "connectAttempts": 0, "connectFailures": 0,    // GATT connects started by clients / connects that failed (any reason)
     "sessions": 0,                                 // connections that opened
     "completed": 0,                                // closed after both sides sent SYNC_DONE
     "incomplete": 0,                               // closed without both SYNC_DONE frames
@@ -122,6 +128,11 @@ All times are virtual ms since the run started, unless a field says otherwise. P
     "estimatedGattAirtimeMs": 0,                   // see below
     "advertisementsDelivered": 0, "advertisementsLost": 0
   },
+  "radioLimits": {                                // refusals by the radio model's limits (0 on the ideal radio)
+    "connectCapDenials": 0,                        // connects refused because client or server was at the connection cap
+                                                   //   (also counted in syncSessions.connectFailures)
+    "scanStartDenials": 0                          // scan starts (scan-mode switches) refused by the scan-start rate limit
+  },
   "relayBuffer": {
     "stored": 0,                                   // Records stored into any Relay Buffer
     "evictions": 0,                                // Relay Buffer rows deleted before TTL expiry (quota eviction)
@@ -129,6 +140,11 @@ All times are virtual ms since the run started, unless a field says otherwise. P
     "maxTotalRecords": 0, "maxTotalBytes": 0,      // peak sum across Peers (from MeshEngine.stats samples)
     "maxPeerRecords": 0,                           // peak on any single Peer
     "timeline": { "atMs": [], "records": [], "bytes": [], "maxPeerRecords": [] }  // up to 60 samples
+  },
+  "scenarioMetrics": {                             // the scenario's own results; {} for fully-connected
+    "peerCount": 24, "deliveryRatio": 1.0, "convergedAtMs": 60000, "subscribedRecordRemovals": 0,
+    "...": "the metrics keys listed on the VenueScenario entry",
+    "faultTimeline": ["35000 partition [0, 1, 2]", "75000 heal [0, 1, 2]"]
   }
 }
 ```

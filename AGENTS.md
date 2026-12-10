@@ -10,4 +10,5 @@ Offline, BLE-only peer-to-peer encrypted gossip Mesh library for Android (`minSd
 - **Use canonical vocabulary from `GLOSSARY.md`** (`Mesh`, `Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Sync Session`).
 - **Keep `PROTOCOL.md`, `conformance/`, and `llms.txt` in sync** whenever wire formats or public APIs change. Regenerate vectors with `python3 conformance/tools/generate_vectors.py`.
 - **Test through the pure-JVM `MeshEngine` seam** (`cd android && ./gradlew testDebugUnitTest` with JDK 21; this also runs the conformance vectors) before hardware testing on tablets.
+- **Validate protocol changes in the Mesh simulator before hardware.** The small-N scenarios run in `testDebugUnitTest`; for scale, radio density and faults run `./gradlew :hawk-net:simRun -Pscenario=<name> -Pseeds=1..20 [-Pradio=dense] [-Pfaults=true]` and compare against the baselines. See `docs/simulation.md`.
 - **Keep secrets untouched.** Never read, print, copy, or commit `.env*`, `local.properties`, or key files.
