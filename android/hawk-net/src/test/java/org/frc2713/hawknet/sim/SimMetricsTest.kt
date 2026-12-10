@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.first
 import org.frc2713.hawknet.RecordTypes
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.engine.MeshEngineConfig
+import org.frc2713.hawknet.engine.MeshScanMode
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -118,5 +119,33 @@ class SimMetricsTest {
         val channel = json.getJSONObject("delivery").getJSONArray("channels").getJSONObject(0)
         assertEquals(2, channel.getInt("members"))
         assertEquals(20, channel.getInt("expectedDeliveries"))
+    }
+
+    @Test
+    fun scanStartAndConnectionCapDenialsAreReportedApartFromRadioConnectFailures() {
+        val model = DenseRadioModel(
+            DenseRadioParams(maxConcurrentConnections = 1, maxScanStartsPerWindow = 1, connectFailureProbability = 0.0),
+        )
+        val json = metricsOf(
+            MeshSimScenario(
+                seed = 5L,
+                peerCount = 6,
+                durationMs = 120_000L,
+                workload = SimWorkload.SharedChannel(publishers = 3, recordsPerPublisher = 2),
+                radioModel = model,
+                configure = { sim ->
+                    // A scan-mode switch right after start uses a second scan start inside the window: denied.
+                    sim.scheduleAt(1_000L, "switch scan mode") { sim.peers[0].transport.updateScanMode(MeshScanMode.BALANCED) }
+                },
+            ),
+        )
+
+        val limits = json.getJSONObject("radioLimits")
+        assertEquals(1L, model.telemetry.scanStartDenials)
+        assertEquals(1L, limits.getLong("scanStartDenials"))
+        assertTrue("one connection per Peer forces cap denials", model.telemetry.connectCapDenials > 0)
+        assertEquals(model.telemetry.connectCapDenials, limits.getLong("connectCapDenials"))
+        // connectFailures still counts every failed connect; with connectFailureProbability = 0 that is only the cap denials.
+        assertEquals(model.telemetry.connectCapDenials, json.getJSONObject("syncSessions").getLong("connectFailures"))
     }
 }

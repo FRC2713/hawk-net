@@ -62,6 +62,10 @@ internal class SimMetrics(
     private val accepted = PerPeer()
     private val completed = PerPeer()
     private val incomplete = PerPeer()
+
+    // Radio limits (only a radio model with limits, such as DenseRadioModel, produces these)
+    private var connectCapDenials = 0L
+    private var scanStartDenials = 0L
     private val sessionDurationsMs = ArrayList<Long>()
 
     // Wire
@@ -124,7 +128,11 @@ internal class SimMetrics(
     override fun onEvent(event: SimEvent) {
         when (event) {
             is SimEvent.ConnectAttempt -> attempts.inc(event.client)
-            is SimEvent.ConnectFailed -> connectFailures.inc(event.client)
+            is SimEvent.ConnectFailed -> {
+                connectFailures.inc(event.client)
+                if (event.reason == DenseRadioModel.CAP_REASON) connectCapDenials++
+            }
+            is SimEvent.ScanModeChanged -> if (!event.allowed) scanStartDenials++
             is SimEvent.Connected -> {
                 initiated.inc(event.client)
                 accepted.inc(event.server)
@@ -258,6 +266,10 @@ internal class SimMetrics(
                 "estimatedGattAirtimeMs" to airtimeUs / 1_000.0,
                 "advertisementsDelivered" to advertisementsDelivered,
                 "advertisementsLost" to advertisementsLost,
+            ),
+            "radioLimits" to linkedMapOf(
+                "connectCapDenials" to connectCapDenials,
+                "scanStartDenials" to scanStartDenials,
             ),
             "relayBuffer" to linkedMapOf(
                 "stored" to relayStores,
