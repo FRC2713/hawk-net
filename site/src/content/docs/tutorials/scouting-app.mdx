@@ -5,7 +5,7 @@ description: Step-by-step tutorial for wiring HawkNet into an Android 12+ Jetpac
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-This tutorial walks through building a clean, production-ready integration of `:hawk-net` in an Android 12+ (`minSdk 31`) Jetpack Compose scouting app.
+This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk 31`) Jetpack Compose scouting app.
 
 ## What you will build
 
@@ -17,42 +17,14 @@ This tutorial walks through building a clean, production-ready integration of `:
 
 <Steps>
 
-1. **Add `:hawk-net` to Gradle.**
+1. **Set up Gradle, `Application`, and `Activity` lifecycle.**
 
-   In `settings.gradle.kts`, add JitPack:
+   Follow [Quickstart](/hawk-net/getting-started/quickstart/#option-b-manual-setup) to add `:hawk-net`, hold one process-scoped `HawkNetClient` on `ScoutingApplication`, and wire runtime Bluetooth permissions with `HawkNetStartResult` handling and the `HawkNetService.isRunning` guard in `onStop()`.
 
-   ```kotlin
-   dependencyResolutionManagement {
-       repositories {
-           google()
-           mavenCentral()
-           maven("https://jitpack.io")
-       }
-   }
-   ```
-
-   In `app/build.gradle.kts`:
+   To customize power or relay settings at creation time, pass `HawkNetConfig` in `ScoutingApplication`:
 
    ```kotlin
-   dependencies {
-       implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")
-   }
-   ```
-
-2. **Hold one `HawkNetClient` per process in `Application`.**
-
-   Creating `HawkNetClient` once in your `Application` prevents duplicate BLE scanners and Room instances across Activity recreation or configuration changes. `HawkNetClient.create(...)` rejects duplicate live clients for the same `serviceUuid`; call `close()` (`AutoCloseable`) if tearing down a client permanently. Observe `mesh.state` (`HawkNetState.Stopped` / `Running` / `Error`) or check the `HawkNetStartResult` returned by `mesh.start()`.
-
-   ```kotlin
-   package org.example.scouting
-
-   import android.app.Application
-   import org.frc2713.hawknet.HawkNetClient
-   import org.frc2713.hawknet.HawkNetConfig
-   import org.frc2713.hawknet.HawkNetPowerMode
-   import org.frc2713.hawknet.HawkNetRelayRole
-
-   class ScoutingApp : Application() {
+   class ScoutingApplication : Application() {
        val mesh: HawkNetClient by lazy {
            HawkNetClient.create(
                context = this,
@@ -66,44 +38,7 @@ This tutorial walks through building a clean, production-ready integration of `:
    }
    ```
 
-   Register `android:name=".ScoutingApp"` on `<application>` in `AndroidManifest.xml`.
-
-3. **Request Bluetooth permissions and manage `start()` / `stop()`.**
-
-   `:hawk-net` already merges `BLUETOOTH_SCAN` (with `neverForLocation`), `BLUETOOTH_ADVERTISE`, and `BLUETOOTH_CONNECT` into your manifest. Request them at runtime before calling `mesh.start()`.
-
-   ```kotlin
-   class MainActivity : ComponentActivity() {
-       private val mesh: HawkNetClient
-           get() = (application as ScoutingApp).mesh
-
-       private val permissionLauncher = registerForActivityResult(
-           ActivityResultContracts.RequestMultiplePermissions(),
-       ) { results ->
-           if (results.values.all { it }) {
-               mesh.start()
-           }
-       }
-
-       override fun onStart() {
-           super.onStart()
-           if (HawkNetClient.hasRequiredPermissions(this)) {
-               mesh.start()
-           } else {
-               permissionLauncher.launch(HawkNetClient.REQUIRED_PERMISSIONS)
-           }
-       }
-
-       override fun onStop() {
-           super.onStop()
-           // If you also use HawkNetService for screen-off relaying,
-           // skip stop() while HawkNetService.isRunning.value is true.
-           mesh.stop()
-       }
-   }
-   ```
-
-4. **Create or join an encrypted Channel.**
+2. **Create or join an encrypted Channel.**
 
    Joined Channels are persisted in Room. On a lead tablet, let the user tap a button to create a new event Channel with a random 256-bit key:
 
@@ -125,7 +60,7 @@ This tutorial walks through building a clean, production-ready integration of `:
    If you want a drop-in QR generator and CameraX QR scanner instead of building your own, follow [Add status badge, inspector, and QR invites](/hawk-net/tutorials/compose-ui-and-qr/).
    </Aside>
 
-5. **Publish immutable JSON Records.**
+3. **Publish immutable JSON Records.**
 
    Call `channel.publish(...)` only from explicit user actions (like tapping Submit) or throttled background jobs, never inside a tight loop or Compose recomposition.
 
@@ -151,17 +86,16 @@ This tutorial walks through building a clean, production-ready integration of `:
            channel.publish(
                recordType = RecordTypes.MATCH_REPORT,
                jsonPayload = payload,
-               // Optional: override default 7,200 s (2 h) foreign Relay Buffer TTL, e.g. ttlSec = 43_200
            )
        }
    }
    ```
 
-   Each Record payload must be valid UTF-8 under `32 KB` (`32,768` bytes). Pass `ttlSec` to override the default `7,200 s` (2-hour) Envelope lifetime used by foreign Relay Buffers (subscribed Peers always store Records durably). Publishing with a `uuid` that already exists in the Channel throws `DuplicateRecordException` (subclass of `IllegalStateException`).
+   Each Record payload must be at most `32,768` UTF-8 bytes (`32 KB`; byte length is validated, not JSON syntax). Pass `ttlSec` only to shorten how long non-member Relay Buffers keep the Envelope (relays clamp it to their `RelayBufferConfig.foreignTtlSec`, default `7,200 s`; Subscribed Channel Records never expire). Publishing with a `uuid` that already exists in the Channel throws `DuplicateRecordException` (subclass of `IllegalStateException`).
 
-6. **Observe synced Records in Compose and resolve corrections.**
+4. **Observe synced Records in Compose and resolve corrections.**
 
-   Because Records are immutable across the Mesh, a re-scout publishes a new Record with a new UUID. Use `collectAsStateWithLifecycle` (`androidx.lifecycle.compose.collectAsStateWithLifecycle`) to collect Flows cleanly with the Android lifecycle, then group by `(match, team)` and pick the entry with the highest `createdAtMs`:
+   Because Records are immutable across the Mesh, a re-scout publishes a new Record with a new UUID. Observe `observeLatestMatchReports()` from [Integration recipes](/hawk-net/examples/recipes/#1-multi-record-scouting-schema-with-latest-wins-corrections) (which resolves latest-wins by `createdAtMs` with deterministic UUID tie-breaking):
 
    ```kotlin
    @Composable
@@ -169,23 +103,13 @@ This tutorial walks through building a clean, production-ready integration of `:
        val channels by mesh.joinedChannels.collectAsStateWithLifecycle()
        val activeChannel = channels.firstOrNull()
 
-       val records by remember(activeChannel) {
-           activeChannel?.observeRecordsByType(RecordTypes.MATCH_REPORT)
-               ?: flowOf(emptyList())
+       val latestByMatchTeam by remember(activeChannel) {
+           activeChannel?.observeLatestMatchReports() ?: flowOf(emptyList())
        }.collectAsStateWithLifecycle(initialValue = emptyList())
-
-       val latestByMatchTeam = remember(records) {
-           records
-               .mapNotNull { record -> parseMatchReport(record) }
-               .groupBy { it.matchNumber to it.teamNumber }
-               .mapValues { (_, versions) -> versions.maxBy { it.createdAtMs } }
-               .values
-               .sortedWith(compareBy({ it.matchNumber }, { it.teamNumber }))
-       }
 
        LazyColumn {
            items(latestByMatchTeam, key = { "${it.matchNumber}-${it.teamNumber}" }) { report ->
-               Text("Q${report.matchNumber} - Team ${report.teamNumber}: ${report.autoPoints + report.teleopPoints} pts")
+               Text("Q${report.matchNumber} - Team ${report.teamNumber}: ${report.autoScore + report.teleopScore} pts")
            }
        }
    }
@@ -193,12 +117,14 @@ This tutorial walks through building a clean, production-ready integration of `:
 
 </Steps>
 
-## Read one-shot Records like schedules
+## Read one-shot single-Record types
 
-For Records where you only care about the newest copy (such as a match schedule or scout assignment pushed by the lead tablet), use `getLatestByType`. On cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
+For single-Record types (`<= 32 KB`) where you only care about the newest copy (such as a scout rotation `ASSIGNMENT` or a small schedule pushed by the lead tablet), use `getLatestByType`. On cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
 
 ```kotlin
 mesh.awaitReady()
 val channel = mesh.getChannel(teamChannelIdHex)
-val latestSchedule: HawkNetRecord? = channel?.getLatestByType(RecordTypes.SCHEDULE)
+val latestAssignment: HawkNetRecord? = channel?.getLatestByType(RecordTypes.ASSIGNMENT)
 ```
+
+For large TBA schedules automatically split into multiple `<= 32 KB` `SCHEDULE` Records by `HawkNetDownlinkBridge`, observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays rather than calling `getLatestByType`.

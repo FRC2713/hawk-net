@@ -3,13 +3,13 @@ title: Integration recipes
 description: Copy-pasteable Kotlin, Jetpack Compose, and cross-platform patterns for real FRC scouting apps.
 ---
 
-import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 These self-contained recipes cover the patterns most FRC teams need beyond the quickstart.
 
 ## 1. Multi-record scouting schema with latest-wins corrections
 
-Records are immutable. When a scout corrects a match report or a lead scout updates the rotation schedule, publish a new Record with a new UUID and resolve the latest version by `createdAtMs`.
+Records are immutable. When a scout corrects a match report or a lead scout updates the rotation schedule, publish a new Record with a new UUID and resolve the latest version by `createdAtMs` (breaking ties deterministically by `recordUuid`). Note that `createdAtMs` comes from each tablet's local clock, so make sure team tablets have accurate time before the event.
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -85,7 +85,7 @@ fun RelayModeSettings(
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Lead Scout Backbone mode")
+            Text("Lead scout Backbone mode")
             Text(
                 "Expands Relay Buffer to 16 MB and keeps BLE relaying while screen is off.",
                 style = MaterialTheme.typography.bodySmall,
@@ -107,6 +107,9 @@ fun RelayModeSettings(
                 } else {
                     HawkNetService.stop(context)
                     mesh.setRelayRole(HawkNetRelayRole.AUTO)
+                    // HawkNetService.stop() also stops the client; restart it while in the foreground
+                    // (see background-relay-service lifecycle ownership table).
+                    mesh.start()
                 }
             },
         )
@@ -130,23 +133,23 @@ val config = HawkNetConfig(
 )
 ```
 
-<Aside type="caution">
-Always ship production builds with `HawkNetConfig.DEFAULT_SERVICE_UUID` (`27130001-7268-7220-7363-6f7574696e67`) so your tablets participate in the shared venue Mesh.
-</Aside>
-
 ## 4. Implementing a non-Android Peer (Python / iOS / Raspberry Pi)
 
-Any device with BLE Peripheral and Central support can join the v1 Mesh. Start by implementing the five primitives covered in [Conformance test vectors](/hawk-net/reference/conformance/):
+Any BLE-capable host with Peripheral and Central support can join the v1 Mesh. Start by implementing the primitives verified by the six vector files in [Conformance test vectors](/hawk-net/reference/conformance/):
 
 <Tabs>
   <TabItem label="Python: State Digest & Tie-break">
 ```python
 import hashlib
 
+def sorted_uuid_hash(uuids: list[str], n: int) -> bytes:
+    """Common sortedUuidHash(uuids, n) helper (PROTOCOL.md)."""
+    joined = "\n".join(sorted(set(uuids))).encode("utf-8")
+    return hashlib.sha256(joined).digest()[:n]
+
 def state_digest(uuids: list[str]) -> bytes:
     """7-byte State Digest (PROTOCOL.md section 2)."""
-    joined = "\n".join(sorted(uuids)).encode("utf-8")
-    return hashlib.sha256(joined).digest()[:7]
+    return sorted_uuid_hash(uuids, 7)
 
 def should_initiate(local_peer_id: bytes, remote_peer_id: bytes) -> bool:
     """Deterministic Pairwise-Hash tie-breaking (PROTOCOL.md section 2)."""

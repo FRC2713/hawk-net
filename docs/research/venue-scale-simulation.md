@@ -20,8 +20,8 @@ If any of these exist, we want to find them in a test, not in front of 500 scout
 No existing tool covers this. Packet-level BLE simulators can't reach thousands of Peers or can't run our Kotlin code. Real hardware can't reach thousands of Peers on our budget. So the plan is layered, and each layer proves something the others can't.
 
 | Layer | What runs | Scale | Proves | Can't prove |
-|---|---|---|---|---|
-| 1. Deterministic simulation | Real `MeshEngine` code against a simulated radio, on virtual time, in one JVM | Thousands of Peers | Convergence, anti-loop termination, Relay Buffer caps, TTL and hop limits, routing behaviour, latency and overhead | Anything about real RF. Results are only as good as the radio parameters |
+| --- | --- | --- | --- | --- |
+| 1. Deterministic simulation | Real `MeshEngine` code against a simulated radio, on virtual time, in one JVM | Thousands of Peers | Convergence, anti-loop termination, Relay Buffer caps, TTL and hop limits, routing behavior, latency and overhead | Anything about real RF. Results are only as good as the channel parameters |
 | 2. Android Emulator and netsim | The real APK and Android BLE stack on a shared virtual radio | Tens of Peers per host | Android BLE and GATT integration bugs | Collisions, contention, interference, scale |
 | 3. Physical bench | 10 to 30 tablets or nRF boards | Tens of Peers | Real Android stack limits and real RF numbers, which Layer 1 needs | Scale |
 | 4. Field tests | Every HawkNet tablet at an event, with logging | Whatever shows up | Whether Layer 1's predictions hold at a real venue | Repeatability |
@@ -30,7 +30,7 @@ Layer 1 is the only layer that reaches venue scale, so most of the work goes the
 
 ## What the research found
 
-Each finding below survived three-vote adversarial verification. A claim needed two of three verifiers to refute it before it was dropped. Confidence reflects source quality and how directly the source supports the claim.
+Each finding below survived three-vote adversarial verification. Votes are reported as confirm–refute (e.g., `3-0` = 3 confirmed, 0 refuted); a claim was dropped when at least two of three verifiers refuted it. Confidence reflects source quality and how directly the source supports the claim.
 
 ### 1. Build Layer 1 the way TigerBeetle and FoundationDB test their systems
 
@@ -41,7 +41,7 @@ Deterministic simulation testing puts every source of non-determinism behind an 
 - TigerBeetle's VOPR stubs out the clock, network and disk. One seed plus a Git commit replays a run exactly, and the seed also picks the fault mix of drops, reordering, partitions and corruption.
 - FoundationDB simulates a whole cluster inside one single-threaded process. A small piece of code decides when each packet gets delivered.
 
-For HawkNet, that piece of code is a simulated transport. It decides whether each advertisement, scan response and GATT write or notify gets through, and when.
+For HawkNet, that piece of code is a simulated transport. It decides whether each advertisement, Scan Response and GATT write or notify gets through, and when.
 
 The verifiers judged this mapping to HawkNet sound, but it is our inference, not a claim the sources make. Deterministic simulation also says nothing about RF accuracy on its own.
 
@@ -65,15 +65,15 @@ Source: [kotlinx-coroutines-test API docs](https://kotlinlang.org/api/kotlinx.co
 
 ### 3. Calibrate the radio model with measured dense-advertising data
 
-**Confidence: medium. Votes 3-0 and 2-1.**
+**Confidence: medium. Votes: 3-0 (reception-rate measurements) and 2-1 (analytical collision-model fit).**
 
-An ideal radio hides the problems we care about, so the simulated radio needs loss that grows with density. The best measured data found comes from one study. About 210 BLE advertisers sat in roughly 21 square metres, advertising 30-byte payloads every 250 ms at 0 dBm. A passive BlueZ scanner received:
+An ideal channel hides the problems we care about, so the simulated radio needs loss that grows with density. The best measured data found comes from one study. About 210 BLE advertisers sat in roughly 21 square meters, advertising 30-byte payloads every 250 ms at 0 dBm. A passive BlueZ scanner received:
 
 - about 64% of one tag's packets with 2 tags present;
-- about 43% with all tags present;
-- about 26 to 29% when it was recording 52 tags at once.
+- about 43% of one target tag's packets with all ~210 tags present;
+- about 26 to 29% per tag when the scanner simultaneously logged 52 tags at once (higher host-CPU load).
 
-The authors inferred an advertising collision probability of about 0.22 to 0.33, depending on interval. That roughly matches analytical estimates for about 200 nodes, which were about 0.51, 0.4, 0.22 and 0.15 at 200, 300, 700 and 1000 ms intervals. So a closed-form collision model is a reasonable starting point for setting drop probability from density and interval.
+From those measurements (and analytical estimates across 200–1000 ms intervals), the authors inferred an advertising collision probability of about 0.22 to 0.33, roughly matching analytical estimates for ~200 nodes (about 0.51, 0.4, 0.22 and 0.15 at 200, 300, 700 and 1000 ms intervals). So a closed-form collision model is a reasonable starting point for setting drop probability from density and interval.
 
 Why this is only medium confidence:
 
@@ -120,7 +120,7 @@ Sources: [Android Emulator advanced networking](https://developer.android.com/st
 
 **Confidence: medium. Vote 3-0 across three merged claims.**
 
-A 2024 study simulated a static concert audience in The ONE with Spray-and-Focus and PRoPHETv2 at 101 to 1001 nodes. It used a generic classic-Bluetooth interface: 10 m range, 250 kB/s, 1 Kb messages, a 1 Mb buffer, a 10-minute TTL and 10 m grid spacing. It modelled no advertising, collisions or interference. A 10,000-node run was too slow to finish.
+A 2024 study simulated a static concert audience in The ONE with Spray-and-Focus and PRoPHETv2 at 101 to 1001 nodes. It used a generic classic-Bluetooth interface: 10 m range, 250 KB/s, 1 KB messages, a 1 MB buffer, a 10-minute TTL and 10 m grid spacing. It modeled no advertising, collisions or interference. A 10,000-node run was too slow to finish.
 
 The results were bad. PRoPHETv2 delivered nothing above 100 audience nodes. Spray-and-Focus only reached nodes in direct range of the source. The authors could not say whether the protocols failed or the simulator was misconfigured, and all-zero results do suggest a setup problem. Other papers back up that The ONE tops out around 1,000 nodes and is the slowest of the simulators they compared.
 
@@ -132,7 +132,7 @@ Sources: [static concert-crowd DTN study](https://arxiv.org/pdf/2406.02694), [DS
 
 **Confidence: medium. Vote 3-0.**
 
-A representative Bluetooth Mesh evaluation used 20 nRF52840 boards across about 600 square metres and two floors. It had at most 4 hops, people walking through and Wi-Fi interference. Those results say little directly about thousands of devices, and that study used Bluetooth SIG Mesh advertising floods, not GATT Sync Sessions. Layers 3 and 4 should calibrate and check Layer 1, not replace it.
+A representative Bluetooth Mesh evaluation used 20 nRF52840 boards across about 600 square meters and two floors. It had at most 4 hops, people walking through and Wi-Fi interference. Those results say little directly about thousands of devices, and that study used Bluetooth SIG Mesh advertising floods, not GATT Sync Sessions. Layers 3 and 4 should calibrate and check Layer 1, not replace it.
 
 Source: [Toshiba BRIL Bluetooth Mesh testbed, 2021](https://arxiv.org/pdf/2106.04230).
 
@@ -163,10 +163,10 @@ Other limits:
 
 ## Open questions
 
-1. What are the real per-device Android limits on the tablets teams bring to FRC events? That means concurrent GATT connections, scan-start throttling, scan behaviour in balanced and low-latency modes, and how many scan results get dropped with 1,000 or more advertisers nearby. The Layer 3 bench should measure these first.
-2. How much worse do advertising and scan-response delivery get between about 200 and 1,000 to 3,000 phones, once Wi-Fi interference and bodies in the stands are added? Exposure Notification calibration studies might have usable data.
-3. Does PRoPHET Spray-and-Focus routing converge or collapse in a nearly static dense crowd? How do digest-triggered Sync Sessions and Merkle Manifests interact with it under contention?
-4. Could device farms, or a rack of USB BLE dongles running BlueZ or Bumble, give us an affordable middle layer of 50 to 200 real radios? What proximity limits would those setups impose?
+1. What are the real per-device Android BLE limits (see Gaps above) on the tablets teams bring to FRC events, and how many scan results get dropped with 1,000+ advertisers nearby? The Layer 3 bench should measure these first.
+2. How much worse do advertising and Scan Response delivery get between ~200 and 1,000–3,000 phones once Wi-Fi interference and bodies in the stands are added? Exposure Notification calibration studies might have usable data.
+3. Does PRoPHET Spray-and-Focus routing converge or collapse in a nearly static dense crowd? How do digest-triggered Sync Sessions and Bucketed Manifests interact with it under contention?
+4. Could device farms or a BlueZ/Bumble USB dongle rack (see Gaps above) provide an affordable 50–200 radio middle layer, and what proximity limits would they impose?
 
 ## How this applies to the codebase
 
@@ -189,33 +189,16 @@ The gaps:
 
 The research ran as a multi-agent pipeline:
 
-1. Five search angles: BLE simulators, deterministic simulation of gossip code, emulation and hardware in the loop, dense-crowd channel behaviour and Android limits, and how other BLE mesh projects tested scale.
+1. Five search angles: BLE simulators, deterministic simulation of gossip code, emulation and hardware in the loop, dense-crowd channel behavior and Android limits, and how other BLE mesh projects tested scale.
 2. 23 sources fetched, and 109 claims extracted from them.
 3. The strongest 25 claims went through three-vote adversarial verification. 23 survived and 2 were refuted.
 4. Duplicate claims were merged into the 8 findings above.
 
 The other 84 extracted claims were never verified, including six dropped for budget. That is why several research angles appear under gaps rather than findings.
 
-## Sources
+## Additional sources consulted
 
-Primary:
-
-- Zephyr BabbleSim: https://docs.zephyrproject.org/latest/develop/test/bsim.html
-- SimBle: https://ar5iv.labs.arxiv.org/html/2101.11728
-- Fast collision simulation for cyclic protocols: https://arxiv.org/pdf/1807.01645
-- Nikodem and Bawiec, dense BLE advertising: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6983080/
-- Bluetooth Mesh testbed, Toshiba BRIL: https://arxiv.org/pdf/2106.04230
-- TigerBeetle VOPR: https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/internals/vopr.md
-- FoundationDB simulation testing: https://apple.github.io/foundationdb/testing.html
-- kotlinx-coroutines-test: https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-test/
-- Static concert-crowd DTN study: https://arxiv.org/pdf/2406.02694
-- DSNS simulator: https://arxiv.org/pdf/2508.04317
-- Opportunistic network simulator survey: https://arxiv.org/pdf/1712.01905
-- Android Emulator advanced networking: https://developer.android.com/studio/run/emulator-networking-advanced
-- netsim Mobly tests: https://android.googlesource.com/platform/tools/netsim/+/8ca34b8a/testing/mobly/
-- Bumble: https://google.github.io/bumble and https://google.github.io/bumble/platforms/android.html
-
-Fetched and used for claim extraction, but none of their claims reached the verified findings:
+Primary sources are linked inline under each finding above. These additional sources were fetched for claim extraction, though none of their claims reached the verified findings:
 
 - https://par.nsf.gov/servlets/purl/10275622
 - https://zaguan.unizar.es/record/61539/files/texto_completo.pdf

@@ -1,63 +1,78 @@
 # HawkNet
 
-An open, offline peer-to-peer BLE gossip mesh library for FRC teams to sync scouting and event data across nearby devices without Wi-Fi or cellular infrastructure.
+An open, offline peer-to-peer BLE gossip Mesh library for FRC teams to sync scouting and event data across nearby Peers without Wi-Fi or cellular infrastructure.
 
-## Language
+## Canonical vocabulary
+
+Use these terms consistently across code, specs, docs, and UI. The **Avoid** list names synonyms to stay away from in prose so engineers and AI agents do not confuse concepts. (API/BLE role identifiers such as `HawkNetClient` or GATT Client are exempt when naming those specific interfaces.)
 
 ### Network & Peers
 
 **Mesh**:
-The shared peer-to-peer BLE gossip network through which all HawkNet Peers discover one another, reconcile missing Records, and relay them across multiple hops.
+The shared peer-to-peer BLE gossip network (not Bluetooth SIG Mesh) through which all HawkNet Peers discover one another, reconcile missing Records, and relay them across multiple hops.
 _Avoid_: Bluetooth SIG Mesh, swarm, cluster
 
 **Peer**:
-Any device running an app built on HawkNet that participates in the Mesh over BLE.
+Any Android tablet, phone, or other BLE-capable host running a HawkNet app that participates in the Mesh.
 _Avoid_: Node, device, neighbor, client
 
 **Relay Peer**:
-A Peer subscribed to no Channels that participates in the Mesh solely to hold and forward opaque Records in its Relay Buffer.
+A Peer subscribed to no Channels that participates in the Mesh solely to hold and forward opaque Envelopes in its Relay Buffer.
 _Avoid_: Repeater, relay node, dumb node, bridge
 
 **Peer ID**:
 A persistent random 4-byte identifier generated on first launch to distinguish Peers without relying on randomized Bluetooth MAC addresses.
 _Avoid_: Device ID, MAC address
 
+**Relay Willingness**:
+A 2-bit level (`MINIMAL`, `NORMAL`, `PREFERRED`, `BACKBONE`) advertised in the Scan Response so dense venues can steer foreign Relay Buffer traffic toward plugged-in or dedicated Peers.
+_Avoid_: Priority level, relay tier
+
 ### Channels & Storage
 
 **Channel**:
-An encrypted logical data stream within the shared Mesh whose Record payloads can only be read by Peers holding its shared key, while non-member Peers can still relay the opaque Records.
+An encrypted logical set of Records within the shared Mesh whose payloads can only be read by Peers holding its 256-bit key, while non-member Peers relay the opaque Envelopes.
 _Avoid_: Topic, room, namespace, group, team
 
+**Subscribed Channel / Foreign Channel**:
+A **Subscribed Channel** (also called *joined* or *member* in API/prose) is a Channel whose 256-bit key this Peer holds; its Records are decrypted and stored durably. A **Foreign Channel** is any other Channel whose opaque Envelopes this Peer relays without the key.
+
+**Channel ID (`channelId`)**:
+An opaque 8-byte hash (`SHA-256("hawknet-v1-channel-id:" || keyBytes)[0..8]`) used inside Sync Sessions for per-Channel deduplication and quotas without revealing team numbers or Channel names.
+
 **Channel Invite**:
-A shareable link or QR payload containing a Channel's key and optional label so another Peer can join the Channel.
+A shareable URI or QR payload (`hawknet://v1/channel?...`) containing a Channel's key and optional label so another Peer can join the Channel.
 _Avoid_: Join code, invite link, pairing token
 
 **Relay Buffer**:
-A bounded, short-lived cache on a Peer that temporarily holds and forwards Records belonging to Channels the Peer is not subscribed to.
+A bounded, short-lived cache on a Peer that temporarily holds and forwards Envelopes belonging to Foreign Channels.
 _Avoid_: Foreign cache, transit queue, spillover store
 
 ### Records & Sync
 
-**Envelope**:
-The unencrypted metadata wrapper around a Record's payload (such as identity, Channel reference, expiration, and hop count) that lets non-member Peers deduplicate, enforce quotas, and relay the Record without reading its contents.
-_Avoid_: Header, frame, wrapper, metadata
-
 **Record**:
-An immutable, UUID-keyed unit of data published to a Channel, carrying an encrypted payload and Record Type. Corrections publish a new Record with a new UUID rather than modifying an existing one.
+An immutable, UUID-keyed logical unit of data published to a Channel, with a Record Type and UTF-8 JSON payload. On the wire, a Record travels compressed and encrypted inside an Envelope. Corrections publish a new Record with a new UUID rather than modifying an existing one. (Plain-language docs may refer to a `match_report` Record as a "scouting report".)
 _Avoid_: Document, report, message, item, packet
 
 **Record Type**:
-A short string tag on a Record (such as `match_report`, `schedule`, `assignment`, `heartbeat`, or `super_scout_note`) that tells consumers how to interpret its payload while keeping the Mesh transport generic.
+A short UTF-8 string tag (1..64 bytes, such as `match_report`, `schedule`, `assignment`, `heartbeat`, `super_scout_note`, or `pit_report`) that tells consumers how to interpret a Record's payload while keeping the Mesh transport generic.
 _Avoid_: Schema, kind, category
 
+**Envelope**:
+The binary wire unit for one Record: cleartext routing fields (authenticated as Additional Authenticated Data, except `hopCount`) plus the sealed AES-256-GCM payload, letting non-member Peers deduplicate, enforce quotas, and relay the Record without reading it.
+_Avoid_: Header, frame, wrapper, metadata
+
 **State Digest**:
-A compact fingerprint of a Peer's current Record set, advertised over BLE so Peers only open a Sync Session when their Record sets differ.
+A compact 7-byte fingerprint of all distinct Record UUIDs a Peer currently holds (across both Subscribed Channels and non-expired Relay Buffer entries), advertised over BLE so Peers only open a Sync Session when their Record sets differ.
 _Avoid_: Checksum, version, hash
 
 **Manifest**:
-The per-Channel lists of known Record UUIDs and subscription status exchanged at the start of a Sync Session so each Peer can prioritize subscribed Channels and pull within-quota foreign Records.
+The per-Channel summaries (subscription status, 8-byte `channelDigest`, routing gradient, and either inline Record UUIDs or 16 bucket hashes) exchanged at the start of a Sync Session so each Peer can prioritize Subscribed Channels and pull within-quota foreign Records.
 _Avoid_: Index, inventory, catalog
 
+**Pairwise-Hash tie-breaking**:
+The deterministic `SHA-256(minId || maxId)` bit-0 rule over two 4-byte Peer IDs that picks a single GATT initiator for any pair of Peers without extra packets.
+
 **Sync Session**:
-A single BLE GATT connection between two Peers, initiated by the Peer selected via deterministic Pairwise-Hash tie-breaking, that exchanges Manifests and streams missing Records before disconnecting.
+A single BLE GATT connection between two Peers, initiated by the Peer selected via Pairwise-Hash tie-breaking, that exchanges Manifests and streams missing Records before disconnecting.
 _Avoid_: Handshake, sync job, transfer

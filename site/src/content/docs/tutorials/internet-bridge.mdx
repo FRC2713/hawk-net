@@ -5,7 +5,7 @@ description: Use :hawk-net-bridge on a lead tablet or mentor phone to upload sco
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-`:hawk-net-bridge` connects the offline BLE Mesh to HTTP services whenever even a single tablet or mentor phone briefly regains cellular or Wi-Fi. All other tablets stay completely offline.
+`:hawk-net-bridge` connects the offline BLE Mesh to HTTP services whenever even a single tablet or mentor phone briefly regains cellular or Wi-Fi. All other tablets stay completely offline. First add `:hawk-net-bridge` from [Modules overview](/hawk-net/getting-started/modules/).
 
 ## Security defaults in `UrlConnectionBridgeHttpClient`
 
@@ -20,16 +20,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
 
 <Steps>
 
-1. **Add `:hawk-net-bridge` to `app/build.gradle.kts`.**
-
-   ```kotlin
-   dependencies {
-       implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")
-       implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.2")
-   }
-   ```
-
-2. **Create a `HawkNetUplinkBridge` with persistent UUID deduplication.**
+1. **Create a `HawkNetUplinkBridge` with persistent UUID deduplication.**
 
    `SharedPreferencesUploadedRecordStore` tracks which Record UUIDs have already been acknowledged by each endpoint URL, so restarting the app never re-uploads the same reports.
 
@@ -44,7 +35,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
    )
    ```
 
-3. **Start Mode A (decrypted team Records) or Mode B (blind encrypted Envelopes).**
+2. **Start Mode A (decrypted team Records) or Mode B (blind encrypted Envelopes).**
 
    **Mode A: Decrypted team Records** (best for uploading your team's own scouting reports to your analytics server; automatically retries failures with exponential backoff and exposes `UplinkResult.lastError`, `lastErrorStatusCode`, and `lastErrorBody` via `onResult` / `onError`):
 
@@ -61,7 +52,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
    )
    ```
 
-   **Mode B: Blind encrypted Envelopes** (zero decryption; works for both subscribed Channels and foreign Relay Buffer Envelopes):
+   **Mode B: Blind encrypted Envelopes** (zero decryption; works for both Subscribed Channels and foreign Relay Buffer Envelopes):
 
    ```kotlin
    uplink.startBlindEnvelopeUplink(
@@ -74,14 +65,14 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
    ```
 
    <Aside type="note" title="Decrypting blind Envelopes on a server">
-   If your backend later decrypts raw Envelopes exported by `startBlindEnvelopeUplink`, check `envelope.flags & 0x01`. When bit 0 is set, the AES-256-GCM plaintext is raw DEFLATE compressed (RFC 1951) and must be inflated before parsing `recordType`, `originPeerId`, and `jsonPayload` (see [Wire protocol v1](/hawk-net/reference/wire-protocol/)).
+   If your backend later decrypts raw Envelopes exported by `startBlindEnvelopeUplink`, check `envelope.flags & 0x01` (maps to wire `envelopeFlags`). When bit 0 is set, the AES-256-GCM plaintext is raw DEFLATE compressed (RFC 1951) and must be inflated before parsing `recordType`, `originPeerId`, and `jsonPayload` (see [Wire protocol v1](/hawk-net/reference/wire-protocol/)).
    </Aside>
 
 </Steps>
 
 ## Pull The Blue Alliance schedules into the Mesh (Downlink)
 
-`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and content deduplication. Because a full 100-match TBA schedule is ~55 KB (above the 32 KB per-Record limit), `HawkNetDownlinkBridge` automatically chunks JSON arrays into `<= 32,768`-byte Records (or you can pass `HawkNetDownlinkBridge.tbaMatchesParser()` or `chunkedJsonArrayParser()` explicitly). Non-cancellation failures are delivered to `onError` without killing the polling coroutine.
+`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and in-process content deduplication (note: downlink content deduplication resets across process restarts). Because a full 100-match TBA schedule is ~55 KB (above the 32 KB per-Record limit), `HawkNetDownlinkBridge` splits JSON arrays into multiple valid JSON-array `SCHEDULE` Records, each `<= 32,768` bytes (`tbaMatchesParser()` / `chunkedJsonArrayParser()`). Consumers should observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the parsed match arrays by match key rather than calling `getLatestByType`. Non-cancellation failures are delivered to `onError` without killing the polling coroutine.
 
 ```kotlin
 import org.frc2713.hawknet.bridge.DownlinkConfig

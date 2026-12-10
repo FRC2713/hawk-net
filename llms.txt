@@ -1,6 +1,6 @@
 # HawkNet v1.0.0-alpha.2 integration guide for AI coding assistants
 
-HawkNet (`FRC2713/hawk-net`) is an open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android (`minSdk 31`, Android 12+). All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels. Non-member Peers automatically relay opaque Records through a bounded Relay Buffer.
+HawkNet (`FRC2713/hawk-net`) is an open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android (`minSdk 31`, Android 12+). All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels. Non-member Peers automatically relay opaque Envelopes through a bounded Relay Buffer.
 
 ## 1. Gradle setup (JitPack)
 
@@ -25,12 +25,12 @@ dependencies {
     // Optional Jetpack Compose status badge, inspector sheet, and QR Channel Invite dialogs
     implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2")
 
-    // Optional opportunistic HTTP uplink and TBA/Nexus downlink bridge
+    // Optional opportunistic HTTPS uplink and HTTP / The Blue Alliance (TBA) downlink bridge
     implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.2")
 }
 ```
 
-Android 12+ BLE permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`) are merged automatically from `:hawk-net`. `:hawk-net-ui` merges `android.permission.CAMERA` for `ChannelInviteQrScannerDialog`; apps that only use `HawkNetStatusBadge` / `HawkNetInspectorSheet` can remove it in `AndroidManifest.xml` via `<uses-permission android:name="android.permission.CAMERA" tools:node="remove" />`. `:hawk-net-bridge` merges `INTERNET`.
+Android 12+ BLE permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`) are merged automatically from `:hawk-net`. `:hawk-net-ui` merges `android.permission.CAMERA` (camera hardware optional) for `ChannelInviteQrScannerDialog`; apps that only use `HawkNetStatusBadge` / `HawkNetInspectorSheet` can remove it in `AndroidManifest.xml` via `<uses-permission android:name="android.permission.CAMERA" tools:node="remove" />`. `:hawk-net-bridge` merges `INTERNET`.
 
 ## 2. Core setup: permissions, lifecycle, Channels, publish, observe
 
@@ -45,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.frc2713.hawknet.HawkNetChannel
 import org.frc2713.hawknet.HawkNetClient
+import org.frc2713.hawknet.HawkNetService
 import org.frc2713.hawknet.HawkNetStartResult
 import org.frc2713.hawknet.RecordTypes
 
@@ -61,7 +62,10 @@ class ScoutingActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
         if (results.values.all { it }) {
-            mesh.start()
+            when (val res = mesh.start()) {
+                is HawkNetStartResult.Failure -> Log.w("HawkNet", "${res.reason}: ${res.message}")
+                HawkNetStartResult.Started, HawkNetStartResult.AlreadyRunning -> Unit
+            }
         }
     }
 
@@ -69,13 +73,22 @@ class ScoutingActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         lifecycleScope.launch(Dispatchers.IO) {
-            // Pick one way to join or create a Channel (persisted across restarts):
-            // 1. Recommended: random 256-bit key (lead tablet creates, then shares via QR/URI):
-            teamChannel = mesh.createChannel(name = "Team 2713 - Worcester")
-            // 2. Scanned Channel Invite URI:
-            //    teamChannel = mesh.joinFromUri("hawknet://v1/channel?k=...&name=Team%202713")
-            // 3. Shared passphrase (PBKDF2-HMAC-SHA256, 600k iterations, min 12 non-padded chars):
-            //    teamChannel = mesh.joinChannel(passphrase = "replace-with-team-secret", name = "Team 2713 - Worcester")
+            // Channels are persisted in Room across restarts.
+            // Restore an existing Channel first; never call createChannel() unconditionally in onCreate().
+            mesh.awaitReady()
+            teamChannel = mesh.joinedChannels.value.firstOrNull()
+        }
+    }
+
+    // Trigger from an explicit user action (e.g., lead scout taps "Create Event Channel"):
+    fun createEventChannel(name: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            // Random 256-bit key (recommended; share via ChannelInviteQrDialog / channel.toInviteUri()):
+            teamChannel = mesh.createChannel(name = name)
+            // Or join from a scanned Channel Invite URI (idempotent):
+            //   teamChannel = mesh.joinFromUri(scannedUri)
+            // Or join from a user-entered passphrase (idempotent; >= 12 trimmed chars, >= 4 distinct non-whitespace chars):
+            //   teamChannel = mesh.joinChannel(passphrase = userEnteredPassphrase, name = name)
         }
     }
 
@@ -93,16 +106,21 @@ class ScoutingActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        mesh.stop()
+        if (!HawkNetService.isRunning.value) {
+            mesh.stop()
+        }
     }
 
     fun submitMatchReport(reportJson: String) {
-        val channel = teamChannel ?: return
         lifecycleScope.launch(Dispatchers.IO) {
+            mesh.awaitReady()
+            val channel = teamChannel ?: mesh.joinedChannels.value.firstOrNull() ?: return@launch
             channel.publish(
                 recordType = RecordTypes.MATCH_REPORT,
                 jsonPayload = reportJson,
-                // Optional: override default 7200s (2h) Relay Buffer TTL, e.g. ttlSec = 43_200 (12h)
+                // Optional: ttlSec sets Envelope TTL (default 7200 s). Can only shorten foreign Relay Buffer
+                // retention (relays clamp to RelayBufferConfig.foreignTtlSec, default 7200 s).
+                // Subscribed Channel Records never expire.
             )
         }
     }
@@ -112,7 +130,10 @@ class ScoutingActivity : ComponentActivity() {
 Observe Records in Jetpack Compose (lifecycle-aware):
 
 ```kotlin
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.flowOf
 
 val joinedChannels by mesh.joinedChannels.collectAsStateWithLifecycle()
 val channel = joinedChannels.firstOrNull()
@@ -121,11 +142,27 @@ val matchReports by remember(channel) {
 }.collectAsStateWithLifecycle(initialValue = emptyList())
 ```
 
-Read the latest schedule or assignment from a coroutine (call `mesh.awaitReady()` before `mesh.getChannel(id)` on cold start):
+Read a persisted Channel and the newest single-Record entry (such as a scout assignment or a small `<= 32 KB` schedule) from a coroutine. (`joinedChannels` is ordered by `joinedAtMs` ascending; persist the active `channelIdHex` and look it up with `getChannel(...)` if your app supports multiple Channels. For TBA schedules chunked into multiple `SCHEDULE` Records by `HawkNetDownlinkBridge`, observe all `SCHEDULE` Records via `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays instead of calling `getLatestByType`.)
 
 ```kotlin
-val latestSchedule = channel?.getLatestByType(RecordTypes.SCHEDULE)
+mesh.awaitReady()
+val channel = mesh.getChannel(teamChannelIdHex)
+val latestAssignment = channel?.getLatestByType(RecordTypes.ASSIGNMENT)
 ```
+
+### API errors, persistence, and threading
+
+After `mesh.close()`, only `mesh.start()` fails (`HawkNetStartResult.Failure(CLIENT_CLOSED)`); do not use Channel handles after `close()`, and only call `HawkNetClient.create(...)` again for the same `serviceUuid` after `close()`.
+
+| Call | `suspend`? | Persistence / Idempotency | Throws |
+| --- | --- | --- | --- |
+| `HawkNetClient.create(context, config)` | No | Process singleton per `serviceUuid` (re-creatable only after `close()`) | `IllegalStateException` if another live client holds the same `serviceUuid`. |
+| `mesh.createChannel(name)` | Yes | **Not idempotent** — generates a fresh 256-bit key and persists a new Channel each call. | — |
+| `mesh.joinChannel(passphrase, name)` / `joinChannel(keyBytes, name)` | Yes | **Idempotent** by `channelIdHex` (updates non-blank `name`, returns an equal handle). | `IllegalArgumentException` if passphrase `< 12` trimmed chars or `< 4` distinct non-whitespace chars, or `keyBytes.size != 32`. |
+| `mesh.joinFromUri(uri)` | Yes | **Idempotent** by `channelIdHex` (returns an equal handle). | `IllegalArgumentException` on malformed `hawknet://v1/channel?...` URI. |
+| `channel.publish(recordType, jsonPayload, uuid, ttlSec)` | Yes | Immutable once stored; works even while BLE is stopped (syncs on next `start()`). | `IllegalArgumentException` if `recordType` blank / `> 64` UTF-8 bytes, `jsonPayload > 32,768` UTF-8 bytes, or `ttlSec < 0`; `DuplicateRecordException` (`IllegalStateException`) if `uuid` already exists; `IllegalStateException` after `leave()`. |
+| `channel.getLatestByType(recordType)` / `clearLocalRecords()` / `leave()` | Yes | `leave()` deletes the Channel key and its local Records; `clearLocalRecords()` clears local Records only. | — |
+| `channel.toInviteUri()` | No | Returns `hawknet://v1/channel?k=...&name=...`. | `IllegalStateException` after `leave()`. |
 
 ## 3. Optional Compose UI (`:hawk-net-ui`)
 
@@ -173,7 +210,7 @@ fun MeshControls(client: HawkNetClient) {
 }
 ```
 
-`ChannelInviteJoinDialog` includes a built-in CameraX QR scanner (`ChannelInviteQrScannerDialog`) when tapping **Scan QR Code** (and requests `CAMERA` permission automatically). For custom camera pipelines, pass `onScanQrClick` and decode Y-plane frames with `ChannelInviteQrCodec.decodeLuminance(yBytes, width, height)`, or pass the padded plane as-is with `decodeLuminance(yBytes, width, height, rowStride)` so you don't have to repack each row.
+`ChannelInviteJoinDialog` includes a built-in CameraX QR scanner (`ChannelInviteQrScannerDialog`) when tapping **Scan QR Code** (and requests `CAMERA` permission automatically). For custom camera pipelines, pass `onScanQrClick` and decode Y-plane frames with `ChannelInviteQrCodec.decodeLuminance(yBytes, width, height, rowStride)` — it returns a validated `ChannelInviteValidationResult?` directly.
 
 To check a pasted invite yourself, call `ChannelInviteValidationResult.of(uri)` (or `HawkNetChannelInvite.parseMetadata(uri)` from core). Screens that lay out their own Peer list or telemetry can reuse `HawkNetPeerRow(peer)` and `HawkNetMetricTile(label, value, subtitle = ...)`.
 
@@ -194,7 +231,7 @@ Foreground-only apps do not need this. To keep syncing while the screen is off (
 </application>
 ```
 
-Start and stop from Kotlin:
+Start and stop from Kotlin (`HawkNetService.start` starts the managed `HawkNetClient` automatically; `HawkNetService.stop` stops both the service and the client):
 
 ```kotlin
 import org.frc2713.hawknet.HawkNetNotificationConfig
@@ -210,11 +247,11 @@ HawkNetService.start(
     ),
 )
 
-// Stop background relay
+// Stop background relay (also stops the managed HawkNetClient)
 HawkNetService.stop(this)
 ```
 
-Do not call `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true` (`isRunning` turns `true` synchronously when `start()` is called; observe `HawkNetService.state` or `HawkNetService.lastError` to detect Android 14+ foreground-start failures).
+Observe `HawkNetService.state` or `HawkNetService.lastError` to detect Android 14+ foreground-start failures (on failure, `HawkNetService.isRunning` resets to `false`, `state` becomes `Failed`, and `lastError` holds the exception). Register `HawkNetService.setClientProvider { ctx -> ... }` in `Application.onCreate()` if the OS may restart the service after process death (`START_STICKY`).
 
 ## 5. Optional Internet Bridge (`:hawk-net-bridge`)
 
@@ -228,11 +265,11 @@ val uplink = HawkNetUplinkBridge(
     uploadedStore = SharedPreferencesUploadedRecordStore(context),
 )
 
-// Mode A: Decrypted team Records to your team's backend (auto-retries failures with exponential backoff;
-// inspect UplinkResult.lastError / lastErrorStatusCode / lastErrorBody via onResult / onError)
+// Mode A: Decrypted team Records to your team's backend (auto-retries with exponential backoff)
+val activeChannel = requireNotNull(teamChannel)
 uplink.startDecryptedUplink(
     scope = appScope,
-    channel = teamChannel,
+    channel = activeChannel,
     config = UplinkConfig(
         endpointUrl = "https://scouting.example.org/api/records",
         headers = mapOf("Authorization" to "Bearer $token"),
@@ -242,19 +279,18 @@ uplink.startDecryptedUplink(
 )
 
 // Mode B: Blind encrypted Envelopes (zero decryption, works for Relay Buffer too).
-// Servers that later decrypt these must inflate the plaintext (raw DEFLATE) when `flags & 0x01` is set (PROTOCOL.md §4).
+// Servers that later decrypt these must inflate raw DEFLATE plaintext when `flags & 0x01` is set (PROTOCOL.md §4).
 uplink.startBlindEnvelopeUplink(
     scope = appScope,
     client = mesh,
     config = UplinkConfig(endpointUrl = "https://relay.example.org/api/envelopes"),
 )
 
-// Downlink: Poll The Blue Alliance v3 schedule with ETag caching and automatic 32 KB JSON array chunking
-// (or pass HawkNetDownlinkBridge.tbaMatchesParser() / chunkedJsonArrayParser() explicitly).
+// Downlink: Poll The Blue Alliance v3 schedule with ETag caching and automatic <= 32 KB JSON array chunking
 val downlink = HawkNetDownlinkBridge()
 downlink.startPolling(
     scope = appScope,
-    channel = teamChannel,
+    channel = activeChannel,
     config = DownlinkConfig.forTba(eventKey = "2026mawor", apiKey = tbaApiKey),
     intervalMs = 60_000L,
     onError = { err -> Log.w("HawkNet", "Downlink poll failed: ${err.message}") },
@@ -263,12 +299,15 @@ downlink.startPolling(
 
 ## 6. Guardrails for AI agents
 
-1. **Keep `HawkNetConfig.DEFAULT_SERVICE_UUID` in production.** Never change `serviceUuid` per team. Every team uses `27130001-7268-7220-7363-6f7574696e67` so all Peers form one venue-wide Mesh while Channels stay encrypted. Only override `serviceUuid` in isolated tests.
-2. **Respect payload limits.** Each Record's `jsonPayload` must be valid UTF-8 under `32 KB` (`32,768` bytes). Each `recordType` must be non-blank and at most `64` UTF-8 bytes.
-3. **Records are immutable.** Never try to mutate or delete a Record across the Mesh. Publishing with a duplicate `uuid` throws `DuplicateRecordException`. Publish a new Record with a new UUID for corrections (e.g., match re-scouts), and resolve latest-wins in app code using `createdAtMs`.
+1. **Keep `HawkNetConfig.DEFAULT_SERVICE_UUID` in production.** Never change `serviceUuid` per team (`27130001-7268-7220-7363-6f7574696e67`). Override it only in isolated tests.
+2. **Respect payload limits.** `jsonPayload` must be at most `32,768` UTF-8 bytes (`32 KB`; byte length is validated, not JSON syntax). `recordType` must be non-blank and at most `64` UTF-8 bytes.
+3. **Records are immutable.** Never mutate or delete a Record across the Mesh. Publishing with a duplicate `uuid` throws `DuplicateRecordException`. Publish a new Record with a new UUID for corrections and resolve latest-wins by `createdAtMs`.
 4. **Never publish inside a tight loop or Compose recomposition.** Trigger `channel.publish(...)` only from explicit user actions or throttled background jobs (such as `HawkNetDownlinkBridge`).
 5. **Never hardcode real Channel keys or passphrases in public git repos.** Generate keys at runtime via `createChannel()` and distribute via `ChannelInviteQrDialog` (`hawknet://v1/channel?...`), or prompt the lead scout for a passphrase.
-6. **Keep `HawkNetClient` singleton-scoped.** Create one `HawkNetClient` per process (in `Application` or a retained `ViewModel`) and pass it into `HawkNetService` if using screen-off relaying. `HawkNetClient.create(...)` rejects duplicate live clients for the same `serviceUuid`; call `close()` (`AutoCloseable`) if tearing down a client permanently. Observe `client.state` (`HawkNetState.Stopped` / `Running` / `Error`) or check the `HawkNetStartResult` returned by `start()`.
-7. **Tune radio power mode via `HawkNetConfig.powerMode`.** Defaults to `HawkNetPowerMode.ADAPTIVE` (3-tier Adaptive Trickle backoff: `ACTIVE` -> `QUIET` at 15s -> `IDLE` at 60s, exposed via `HawkNetStats.radioMode`). Use `HawkNetPowerMode.LOW_LATENCY` for peak throughput benchmarks or `HawkNetPowerMode.BATTERY_SAVER` for all-day pocket relays.
-8. **Configure Backbone relay role via `HawkNetConfig.relayRole`.** Defaults to `HawkNetRelayRole.AUTO`, which automatically advertises 2-bit `RelayWillingness` from battery/charging state (`charging` or `HawkNetService` -> `PREFERRED`, unplugged `< 20%` or `BATTERY_SAVER` -> `MINIMAL` with 16 foreign pulls/session, else `NORMAL`). Pin `HawkNetRelayRole.BACKBONE` on dedicated Lead Scout tablets or Relay Peers for a 16 MB total / 1 MB per-channel Relay Buffer (or switch live via `client.setRelayRole(...)` and clear foreign cache via `client.clearRelayBuffer()`); `NORMAL`/`MINIMAL` Peers steer foreign traffic through healthy `BACKBONE`/`PREFERRED` Peers first with an automatic `8s` fallback grace window while keeping Subscribed Channel syncs immediate. Observe live willingness on `HawkNetStats.localRelayWillingness` and `HawkNetPeer.relayWillingness`.
-9. **Use canonical domain names.** Refer to `Mesh`, `Peer`, `Relay Peer`, `Peer ID`, `Channel`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, and `Sync Session` (see `GLOSSARY.md`).
+6. **Keep `HawkNetClient` singleton-scoped and respect `HawkNetService`.** Create one `HawkNetClient` per process (in `Application` or a retained `ViewModel`) — `create(...)` throws `IllegalStateException` on duplicate live clients for the same `serviceUuid`. Call `close()` (`AutoCloseable`) only when tearing down permanently. Do not call `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true`. Observe `client.state` (`HawkNetState`) or the `HawkNetStartResult` returned by `start()`.
+7. **Tune radio power mode via `HawkNetConfig.powerMode`.** Leave at `HawkNetPowerMode.ADAPTIVE` by default (exposes live state on `HawkNetStats.radioMode`); use `BATTERY_SAVER` for all-day pocket relays or `LOW_LATENCY` for benchmarks / AC-powered kiosks (see `PROTOCOL.md` Appendix A).
+8. **Configure relay role via `HawkNetConfig.relayRole`.**
+   - Default `HawkNetRelayRole.AUTO` resolves 2-bit `RelayWillingness` in strict order: `HawkNetPowerMode.BATTERY_SAVER` → `MINIMAL`, charging → `PREFERRED`, unplugged `< 20%` → `MINIMAL`, `HawkNetService` running → `PREFERRED`, else `NORMAL`.
+   - Pin `HawkNetRelayRole.BACKBONE` on dedicated lead scout tablets or Relay Peers for a 16 MB total / 1 MB per Foreign Channel Relay Buffer (an explicit role replaces only `RelayWillingness` and role-scaled `RelayBufferConfig` defaults; `powerMode` still controls radio duty cycle). Switch live via `client.setRelayRole(...)` and empty the Relay Buffer via `client.clearRelayBuffer()`.
+   - Observe live willingness on `HawkNetStats.localRelayWillingness` and `HawkNetPeer.relayWillingness` (see `PROTOCOL.md` §2, §7, and Appendix A for suppression and buffer rules).
+9. **Use canonical domain names.** Follow all 17 terms in `GLOSSARY.md` (`Mesh`, `Peer`, `Relay Peer`, `Peer ID`, `Relay Willingness`, `Channel`, `Subscribed Channel` / `Foreign Channel`, `Channel ID`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Pairwise-Hash tie-breaking`, and `Sync Session`).

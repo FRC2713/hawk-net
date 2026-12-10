@@ -1,6 +1,6 @@
 ---
 title: Android API reference
-description: Public classes, methods, configuration types, and integration guardrails for :hawk-net, :hawk-net-ui, and :hawk-net-bridge.
+description: Public classes, methods, configuration types, error contracts, and integration guardrails for :hawk-net, :hawk-net-ui, and :hawk-net-bridge.
 ---
 
 All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `engine`, and `protocol` are `internal`. Depend only on the public types listed below.
@@ -9,45 +9,61 @@ All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `eng
 
 | Type | Key members and purpose |
 | --- | --- |
-| `HawkNetClient` | Process-wide entry point (`AutoCloseable`): `create(context, config)`, `start()` (returns `HawkNetStartResult`), `stop()`, `close()`, `awaitReady()`, `createChannel(name)`, `joinChannel(passphrase, name)`, `joinFromUri(uri)`, `getChannel(channelIdHex)`, `setRelayRole(role)`, `clearRelayBuffer()`, `observeRawEnvelopes()`, `peerIdHex`, `displayLabel`, `state` (`StateFlow<HawkNetState>`), `isRunning`, `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels`, `REQUIRED_PERMISSIONS` (defensive copy), `hasRequiredPermissions(context)`. |
-| `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish(recordType, jsonPayload, uuid, ttlSec)` (throws `DuplicateRecordException` on duplicate UUID), `observeRecords()`, `observeRecordsByType(recordType)`, `observeRawEnvelopes()`, `getLatestByType(recordType)`, `clearLocalRecords()`, `toInviteUri()`, `leave()`. |
+| `HawkNetClient` | Process-wide entry point (`AutoCloseable`): `create(context, config)`, `start()` (returns `HawkNetStartResult`), `stop()`, `close()`, `awaitReady()`, `createChannel(name)`, `joinChannel(passphrase, name)`, `joinChannel(keyBytes, name)`, `joinFromUri(uri)`, `getChannel(channelIdHex)`, `setRelayRole(role)`, `clearRelayBuffer()`, `observeRawEnvelopes()`, `observeRawEnvelopes(channelIdHex)`, `peerIdHex`, `displayLabel`, `state` (`StateFlow<HawkNetState>`), `isRunning` (`StateFlow<Boolean>` for BLE radio state), `localDigestHex`, `peers`, `stats`, `logs`, `joinedChannels` (ordered by `joinedAtMs` ascending), `REQUIRED_PERMISSIONS` (defensive copy), `hasRequiredPermissions(context)`. |
+| `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish(recordType, jsonPayload, uuid, ttlSec)` (`ttlSec` can only shorten foreign Relay Buffer retention; Subscribed Records never expire; throws `DuplicateRecordException` on duplicate UUID), `observeRecords()`, `observeRecordsByType(recordType)`, `observeRawEnvelopes()`, `getLatestByType(recordType)`, `clearLocalRecords()`, `toInviteUri()`, `leave()`. |
 | `HawkNetChannelInvite` | Public Channel Invite validator (`parseMetadata`, `isValid`, `HawkNetChannelInviteMetadata`) without exposing raw symmetric key bytes; parse errors and `toString()` redact secrets. |
 | `HawkNetRecord` | Decrypted immutable Record: `uuid`, `channelIdHex`, `recordType`, `jsonPayload`, `originPeerId`, `hopCount`, `createdAtMs`, `receivedAtMs`. |
-| `HawkNetEnvelope` | Raw encrypted wire Envelope exposed for blind export without decryption (`protocolVersion`, `flags`, `channelIdHex`, `uuid`, `createdAtMs`, `ttlSec`, `maxHops`, `hopCount`, `payloadBytes`). |
-| `HawkNetPeer` | Live neighbor snapshot: `peerIdHex`, `address`, `rssi`, `digestHex`, `relayWillingness`, `isInSync`, `isSyncing`, `weInitiate`, `lastSeenMs`. |
+| `HawkNetEnvelope` | Raw encrypted wire Envelope exposed for blind export without decryption (`protocolVersion`, `flags` — maps to wire `envelopeFlags`, `channelIdHex`, `uuid`, `createdAtMs`, `ttlSec`, `maxHops`, `hopCount`, `payloadBytes`, `receivedAtMs`, `isRelayBuffer`). |
+| `HawkNetPeer` | Live nearby-Peer snapshot: `peerIdHex`, `address`, `rssi`, `digestHex`, `relayWillingness`, `isInSync`, `isSyncing`, `weInitiate`, `lastSeenMs`. |
 | `HawkNetStats` | Privacy-preserving live Mesh telemetry: `nearbyPeersTotal`, `nearbySameChannelPeers`, `subscribedRecordCount`, `relayBufferRecordCount`, `relayBufferBytes`, `relayBufferMaxBytes`, `recordsRelayedForOthers`, `radioMode`, `localRelayWillingness`. |
-| `HawkNetConfig` | Configuration: `serviceUuid` (keep `DEFAULT_SERVICE_UUID` in production), `databaseName`, `relayBuffer`, `powerMode` (`ADAPTIVE`, `LOW_LATENCY`, `BATTERY_SAVER`), `relayRole` (`AUTO`, `BACKBONE`, `PREFERRED`, `NORMAL`, `MINIMAL`). |
-| `RelayBufferConfig` | Foreign Record caps: `maxTotalBytes` (`4 MB`, or `16 MB` on `BACKBONE`), `maxPerChannelBytes` (`512 KB`, or `1 MB` on `BACKBONE`), `foreignTtlSec` (`7200`), `maxHops` (`8`), `maxForeignPullPerSession` (`64`, or `16` on `MINIMAL`). |
+| `HawkNetConfig` | Configuration: `DEFAULT_SERVICE_UUID`, `serviceUuid` (keep default in production), `databaseName`, `relayBuffer`, `powerMode` (`HawkNetPowerMode`), `relayRole` (`HawkNetRelayRole`). |
+| `RelayBufferConfig` | Foreign Record caps: `maxTotalBytes` (`4 MB` default, `16 MB` on `BACKBONE`, max `32 MB`), `maxPerChannelBytes` (`512 KB` default, `1 MB` on `BACKBONE`, max `4 MB`), `foreignTtlSec` (`7,200` default, max `86,400`), `maxHops` (`8` default, max `32`), `maxForeignPullPerSession` (`64` default, `16` on `MINIMAL`, max `256`). |
+| `HawkNetStartResult` / `HawkNetState` / `HawkNetErrorReason` | Lifecycle status types returned by `start()` (`Started`, `AlreadyRunning`, `Failure`) and exposed on `client.state` (`Stopped`, `Running`, `Error`) with typed error reasons. |
+| `DuplicateRecordException` | `IllegalStateException` subclass thrown by `channel.publish(...)` when `uuid` already exists in that Channel. |
+| `HawkNetPowerMode` / `HawkNetRadioMode` | Radio duty-cycle config (`ADAPTIVE`, `LOW_LATENCY`, `BATTERY_SAVER`) and observed live radio state (`ACTIVE`, `QUIET`, `IDLE`). |
+| `HawkNetRelayRole` / `RelayWillingness` | Configured relay role (`AUTO`, `BACKBONE`, `PREFERRED`, `NORMAL`, `MINIMAL`) and advertised 2-bit wire willingness (`MINIMAL`, `NORMAL`, `PREFERRED`, `BACKBONE`). |
 | `RecordTypes` | Standard Record Type tags: `MATCH_REPORT`, `SCHEDULE`, `ASSIGNMENT`, `HEARTBEAT`, `SUPER_SCOUT_NOTE`, `PIT_REPORT`. Any non-blank UTF-8 string up to 64 bytes is accepted. |
-| `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `attachClient`, `detachClient`, `updateNotification`, `setClientProvider`, `isRunning`, `state`, `lastError`). |
+| `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `attachClient`, `detachClient`, `updateNotification`, `setClientProvider`, `createStartIntent`, `createStopIntent`, `createUpdateNotificationIntent`, `isRunning` — use this in `onStop()` guards, `state`, `lastError`). |
 | `HawkNetNotificationConfig` | Notification channel, title, text, icon, tap intent, and stop action label for `HawkNetService`. |
+
+### Errors, persistence, and threading
+
+After `mesh.close()`, only `mesh.start()` fails (`HawkNetStartResult.Failure(CLIENT_CLOSED)`); do not use Channel handles after `close()`, and only call `HawkNetClient.create(...)` again for the same `serviceUuid` after `close()`.
+
+| Call | `suspend`? | Persistence / Idempotency | Throws |
+| --- | --- | --- | --- |
+| `HawkNetClient.create(...)` | No | Process singleton per `serviceUuid` (re-creatable only after `close()`) | `IllegalStateException` if another live client holds the same `serviceUuid`. |
+| `mesh.createChannel(name)` | Yes | **Not idempotent** — generates a fresh 256-bit key and persists a new Channel each call. | — |
+| `mesh.joinChannel(...)` | Yes | **Idempotent** by `channelIdHex` (updates non-blank `name`, returns an equal handle). | `IllegalArgumentException` on weak passphrase (`< 12` trimmed chars or `< 4` distinct non-whitespace chars) or wrong key length (`!= 32` B). |
+| `mesh.joinFromUri(...)` | Yes | **Idempotent** by `channelIdHex` (returns an equal handle). | `IllegalArgumentException` on malformed `hawknet://v1/channel?...` URI. |
+| `channel.publish(...)` | Yes | Immutable once stored; works while BLE is stopped. | `IllegalArgumentException` on invalid `recordType`, `jsonPayload > 32,768` UTF-8 bytes, or `ttlSec < 0`; `DuplicateRecordException` on duplicate `uuid`; `IllegalStateException` after `leave()`. |
+| `channel.getLatestByType(...)` / `clearLocalRecords()` / `leave()` | Yes | `leave()` deletes the Channel key and its local Records; `clearLocalRecords()` clears local Records only. | — |
+| `channel.toInviteUri()` | No | Returns `hawknet://v1/channel?k=...&name=...`. | `IllegalStateException` after `leave()`. |
 
 ## `:hawk-net-ui` (`org.frc2713.hawknet.ui`)
 
 | Type | Key members and purpose |
 | --- | --- |
 | `HawkNetStatusBadge` | Compact status pill showing stopped, scanning, active, syncing, or error (`HawkNetBadgeStatus.ERROR` with reason-specific labels) and nearby Peer count. |
-| `HawkNetInspectorSheet` / `HawkNetInspectorContent` | Material 3 bottom sheet and embeddable body displaying `HawkNetStats`, Relay Buffer usage, subscribed Channels, and nearby Peers. |
+| `HawkNetInspectorSheet` / `HawkNetInspectorContent` | Material 3 bottom sheet and embeddable body displaying `HawkNetStats`, Relay Buffer usage, Subscribed Channels, and nearby Peers. |
 | `HawkNetPeerRow` / `HawkNetMetricTile` | Reusable Peer row and metric tile building blocks for custom diagnostics screens. |
 | `ChannelInviteQrDialog` / `ChannelInviteQrCard` / `ChannelInviteQrCode` | Vector QR code generator and shareable URI card for `hawknet://v1/channel?...` invites. |
 | `ChannelInviteJoinDialog` | Validated paste/scan dialog for joining a Channel Invite URI (opens the built-in CameraX QR scanner by default). |
 | `ChannelInviteQrScannerDialog` | Standalone live CameraX QR scanner dialog that requests `CAMERA` permission and decodes `hawknet://v1/channel?...` invites. |
-| `ChannelInviteQrCodec` / `ChannelInviteValidationResult` | Pure-JVM ZXing QR encoder/decoder (`encode`, `decodeLuminance` with optional `rowStride`, `decodeArgb`) and `ChannelInviteValidationResult.of(uri)`. |
+| `ChannelInviteQrCodec` / `ChannelInviteValidationResult` | Pure-JVM ZXing QR encoder/decoder (`encode`, `decodeLuminance` returning `ChannelInviteValidationResult?` with optional `rowStride`, `decodeArgb`) and `ChannelInviteValidationResult.of(uri)`. |
 
 ## `:hawk-net-bridge` (`org.frc2713.hawknet.bridge`)
 
 | Type | Key members and purpose |
 | --- | --- |
-| `HawkNetUplinkBridge` | Opportunistic HTTP POST uplink with per-endpoint UUID deduplication, exponential-backoff retries, and `onResult`/`onError` diagnostics (`startDecryptedUplink`, `startBlindEnvelopeUplink`, `uploadRecords`, `uploadEnvelopes`). |
-| `HawkNetDownlinkBridge` | Opportunistic HTTP GET poller with `ETag` / `If-None-Match` caching, automatic `<= 32 KB` JSON array chunking (`tbaMatchesParser`, `chunkedJsonArrayParser`), content deduplication, and `onResult`/`onError` callbacks (`pullOnce`, `startPolling`, `DownlinkConfig.forTba`). |
+| `HawkNetUplinkBridge` | Opportunistic HTTPS POST uplink with per-endpoint UUID deduplication, exponential-backoff retries, and `onResult`/`onError` diagnostics (`startDecryptedUplink`, `startBlindEnvelopeUplink`, `uploadRecords`, `uploadEnvelopes`). |
+| `HawkNetDownlinkBridge` | Opportunistic HTTP GET poller with `ETag` / `If-None-Match` caching, automatic `<= 32 KB` JSON array chunking (`tbaMatchesParser`, `chunkedJsonArrayParser`), in-process content deduplication (resets across process restarts), and `onResult`/`onError` callbacks (`pullOnce`, `startPolling`, `DownlinkConfig.forTba`). |
 | `BridgeHttpClient` / `UrlConnectionBridgeHttpClient` | Zero-dependency HTTP transport interface and JDK `HttpURLConnection` default (`https://` enforced, redirects disabled, 4 MB response cap). |
-| `UploadedRecordStore` / `SharedPreferencesUploadedRecordStore` | Local deduplication store preventing duplicate uploads across restarts. |
+| `UploadedRecordStore` / `SharedPreferencesUploadedRecordStore` / `InMemoryUploadedRecordStore` | Local deduplication stores preventing duplicate uploads across restarts (or in-memory for tests). |
 
 ## Production guardrails
 
-1. **Keep `HawkNetConfig.DEFAULT_SERVICE_UUID` in production.** Never change `serviceUuid` per team.
-2. **Respect payload limits.** `jsonPayload` must be valid UTF-8 under `32 KB` (`32,768` bytes); `recordType` must be non-blank and at most `64` UTF-8 bytes.
-3. **Treat Records as immutable.** Publishing with a duplicate `uuid` throws `DuplicateRecordException`. Publish a new Record with a new UUID for corrections and resolve latest-wins by `createdAtMs`.
-4. **Never publish in tight loops or Compose recomposition.** Trigger `publish()` only on explicit user actions or throttled background jobs.
-5. **Never hardcode real Channel keys or passphrases in public git repos.** Generate keys at runtime via `createChannel()` and share via QR.
-6. **Keep `HawkNetClient` singleton-scoped.** Create one instance per process (in `Application` or a retained `ViewModel`) and pass it to `HawkNetService` if using screen-off relaying. `HawkNetClient.create(...)` rejects duplicate live clients for the same `serviceUuid`; call `close()` (`AutoCloseable`) if tearing down permanently. Observe `client.state` (`HawkNetState.Stopped` / `Running` / `Error`) or check the `HawkNetStartResult` returned by `start()`.
+1. **Keep `HawkNetConfig.DEFAULT_SERVICE_UUID` in production** and one process-scoped `HawkNetClient` in `Application` (skip `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true`).
+2. **Respect Record limits and immutability:** `jsonPayload <= 32,768` UTF-8 bytes, `recordType` non-blank and `<= 64` UTF-8 bytes, never publish in tight loops or Compose recomposition, and resolve corrections with latest-wins (see [Integration recipes](/hawk-net/examples/recipes/#1-multi-record-scouting-schema-with-latest-wins-corrections)).
+3. **Never commit real Channel keys or passphrases.** Generate keys at runtime via `createChannel()` on a lead-scout action and distribute via QR.
+4. **Follow canonical vocabulary** ([Glossary](/hawk-net/reference/glossary/)). For the complete 9-item AI agent checklist (including `powerMode` and `relayRole` defaults), see [`llms.txt` §6](https://github.com/FRC2713/hawk-net/blob/main/llms.txt#L291-L307).

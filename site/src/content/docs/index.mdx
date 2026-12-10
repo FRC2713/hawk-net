@@ -4,7 +4,7 @@ description: Offline BLE peer-to-peer encrypted gossip Mesh library for Android,
 template: splash
 hero:
   title: Offline BLE Mesh for FRC Scouting
-  tagline: Sync immutable JSON Records across Android tablets over Bluetooth Low Energy alone. No Wi-Fi, no cell service, no per-match QR scanning.
+  tagline: Sync immutable JSON Records across Android tablets over Bluetooth Low Energy alone. No Wi-Fi, no cell service, no per-match QR data transfer.
   image:
     html: '<img src="/hawk-net/images/explainer/3-reports-hop-across-venue.gif" alt="A scouting report hopping tablet to tablet in the stands, then carried to the pits by a scout who walks over" width="760" height="440" />'
   actions:
@@ -20,18 +20,18 @@ hero:
       variant: minimal
 ---
 
-import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 <div class="hawk-metrics-grid">
   <div class="hawk-metric-card">
     <div class="hawk-metric-value">110.1 KB/s</div>
     <div class="hawk-metric-label">Peak BLE wire rate</div>
-    <p class="hawk-metric-sub">187 scouting reports (~375 KB raw JSON) pushed in 1.31 s on Galaxy Tab A11+.</p>
+    <p class="hawk-metric-sub">187 scouting reports (~375 KB raw JSON) pushed in 1.31 s on Galaxy Tab A11+ (<a href="/hawk-net/explainers/benchmarks/">benchmarks</a>).</p>
   </div>
   <div class="hawk-metric-card">
     <div class="hawk-metric-value">4 s</div>
     <div class="hawk-metric-label">1-to-N Mesh fan-out</div>
-    <p class="hawk-metric-sub">Across 7 tablets at -62 to -102 dBm across rooms, starting from the farthest tablet.</p>
+    <p class="hawk-metric-sub">Across 7 tablets at -62 to -102 dBm across rooms, starting from the farthest tablet (<a href="/hawk-net/explainers/benchmarks/">benchmarks</a>).</p>
   </div>
   <div class="hawk-metric-card">
     <div class="hawk-metric-value">AES-256-GCM</div>
@@ -47,67 +47,41 @@ import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/comp
 
 ## Why teams use HawkNet
 
-FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the stands, cellular reception drops during packed matches, and scanning QR codes after every match slows down scouters. HawkNet moves scouting Records over Bluetooth Low Energy with no central server.
+At FRC events, rogue Wi-Fi hotspots are banned, cellular drops during packed matches, and per-match QR scanning slows down scouters. HawkNet moves scouting Records over standard Bluetooth Low Energy (not Bluetooth SIG Mesh) with no central server.
 
 <CardGrid>
   <Card title="One shared venue Mesh" icon="random">
     Every Peer uses the same 128-bit Service UUID, so neighboring teams' tablets relay opaque Envelopes across the stands. More tablets in the building means more paths to the pits.
   </Card>
   <Card title="Encrypted Channels with AAD" icon="approve-check-circle">
-    Records are compressed with raw DEFLATE and encrypted with AES-256-GCM. Channel metadata is bound as AAD, so relays can increment `hopCount` without reading or tampering with Records.
+    Records are compressed with raw DEFLATE and encrypted with AES-256-GCM. Immutable Envelope fields are bound as Additional Authenticated Data (AAD), so relays can increment `hopCount` without reading or tampering with Records.
   </Card>
   <Card title="Bounded Relay Buffer" icon="setting">
-    Foreign Records live in a short-lived, quota-capped Relay Buffer (4 MB total, 512 KB per foreign Channel, 2-hour TTL, 8 max hops). Subscribed team Records are durable and never evicted.
+    Foreign Channel Records live in a bounded, short-lived, role-scaled Relay Buffer. Subscribed team Records are durable and never evicted.
   </Card>
   <Card title="Drop-in Compose UI and Bridge" icon="puzzle">
-    Add `:hawk-net-ui` for a status pill, live Mesh inspector, and CameraX QR Channel Invites. Add `:hawk-net-bridge` to sync with your backend or The Blue Alliance whenever one tablet gets signal.
+    Add `:hawk-net-ui` for a status pill, live Mesh inspector, and CameraX QR Channel Invites. Add `:hawk-net-bridge` to sync over HTTPS with your backend or The Blue Alliance whenever one tablet gets signal.
   </Card>
 </CardGrid>
 
 ## Add HawkNet in two minutes
 
-<Tabs>
-  <TabItem label="Gradle (JitPack)">
 ```kotlin
-// settings.gradle.kts
-dependencyResolutionManagement {
-    repositories {
-        google()
-        mavenCentral()
-        maven("https://jitpack.io")
-    }
-}
+// 1. Hold one process-scoped HawkNetClient in your Application class:
+val mesh: HawkNetClient by lazy { HawkNetClient.create(this) }
 
-// app/build.gradle.kts
-dependencies {
-    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")
+// 2. Inside a coroutine: restore a joined Channel (lead scout creates via createChannel(); others scan QR):
+mesh.awaitReady()
+val channel = mesh.joinedChannels.value.firstOrNull() ?: return@launch
+channel.publish(recordType = RecordTypes.MATCH_REPORT, jsonPayload = reportJson)
 
-    // Optional Compose status badge, inspector sheet, and QR dialogs
-    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2")
-
-    // Optional opportunistic HTTP uplink and TBA schedule downlink
-    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.2")
-}
-```
-  </TabItem>
-  <TabItem label="Kotlin">
-```kotlin
-val mesh = HawkNetClient.create(context)
-val channel = mesh.createChannel(name = "Team 2713 - Worcester")
-
-// Publish an immutable JSON Record (max 32 KB UTF-8)
-channel.publish(
-    recordType = RecordTypes.MATCH_REPORT,
-    jsonPayload = reportJson,
-)
-
-// Observe synced Records in Jetpack Compose as they arrive over BLE
+// 3. Inside a @Composable function:
 val matchReports by channel
     .observeRecordsByType(RecordTypes.MATCH_REPORT)
     .collectAsStateWithLifecycle(initialValue = emptyList())
 ```
-  </TabItem>
-</Tabs>
+
+See [Quickstart](/hawk-net/getting-started/quickstart/) for Gradle setup, runtime permissions, and the full Activity lifecycle.
 
 ## Explore the docs
 

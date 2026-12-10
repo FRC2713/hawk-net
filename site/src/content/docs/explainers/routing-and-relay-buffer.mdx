@@ -7,7 +7,7 @@ import MediaFigure from '../../../components/MediaFigure.astro';
 import PairwiseTiebreakDemo from '../../../components/PairwiseTiebreakDemo.astro';
 import SyncFlowDiagram from '../../../components/SyncFlowDiagram.astro';
 
-When dozens of tablets sit together in FRC stands, naive Bluetooth syncing collapses under simultaneous connection collisions, redundant transfers, and dead batteries. HawkNet solves each of those with deterministic, local rules that stay 100% wire-compatible with v1.
+When dozens of tablets sit together in FRC stands, naive Bluetooth syncing collapses under simultaneous connection collisions, redundant transfers, and dead batteries. HawkNet solves each of those with deterministic scheduling and bounded relay rules (see [Wire protocol v1](/hawk-net/reference/wire-protocol/) and `PROTOCOL.md` for normative details).
 
 ## Pairwise-Hash tie-breaking
 
@@ -21,22 +21,22 @@ Both Peers run the same deterministic tie-breaker on their 4-byte `Peer ID` valu
    - If `1`, the **higher** `Peer ID` initiates.
    - If `0`, the **lower** `Peer ID` initiates.
 
-Because `minId || maxId` is identical on both tablets, both agree on a single initiator with zero extra packets. Across a room of `N` tablets, every Peer initiates roughly half of its edges, giving parallel `O(log N)` fan-out instead of bottlenecks on the highest-ID tablet.
+Because `minId || maxId` is identical on both tablets, both agree on a single initiator with zero extra packets. Across a room of `N` tablets, every Peer initiates roughly half of its edges, spreading initiations evenly for parallel fan-out instead of bottlenecking on the highest-ID tablet.
 
 <PairwiseTiebreakDemo />
 
-## Sync Session flow and Bucketed Merkle Manifests
+## Sync Session flow and Bucketed Manifests
 
 Once the initiator connects (`MTU 517`, `CONNECTION_PRIORITY_HIGH`), both Peers run a two-round reconciliation:
 
 <SyncFlowDiagram />
 
 - **Inline mode (`<= 32` Records in a Channel):** The Peer sends all Record UUIDs directly inside `MANIFEST`, newest first. Round 2 is skipped completely.
-- **Bucketed mode (`> 32` Records in a Channel):** Instead of listing hundreds of UUIDs on every connection, the Peer sends an 8-byte `channelDigest` plus 16 fixed 4-byte bucket hashes (`64` bytes total). Each UUID maps deterministically to bucket `(SHA-256(uuid)[0] & 0xFF) >>> 4`. If `channelDigest` matches, the Channel is skipped in 0 bytes. Otherwise, `BUCKET_REQ` asks only for the differing buckets.
+- **Bucketed mode (`> 32` Records in a Channel):** Instead of listing hundreds of UUIDs on every connection, the Peer sends an 8-byte `channelDigest` plus 16 fixed 4-byte bucket hashes (`64` bytes total). Each UUID maps deterministically to bucket `(SHA-256(uuid)[0] & 0xFF) >>> 4`. If `channelDigest` matches, Round 2 and `WANT` traffic for that Channel are skipped (0 extra frames). Otherwise, `BUCKET_REQ` asks only for the differing buckets.
 
 Receivers then construct `WANT` in three priority tiers:
-1. **Mutually subscribed Channels** (uncapped, newest first).
-2. **Locally subscribed Channels relayed by the remote Peer** (uncapped, newest first).
+1. **Mutually Subscribed Channels** (uncapped, newest first).
+2. **Locally Subscribed Channels relayed by the remote Peer** (uncapped, newest first).
 3. **Foreign Channels** (ranked by descending `encounterScore`, capped at `maxForeignPullPerSession`).
 
 ## Two-tier storage and the Relay Buffer
@@ -47,41 +47,27 @@ Receivers then construct `WANT` in three priority tiers:
   caption="Subscribed Channel Records are durable and never evicted by Relay Buffer caps. Foreign Records live in a bounded cache isolated per Channel."
 />
 
-Every Peer separates its own team's data from relayed foreign data:
-
-| Guardrail | `NORMAL` / `PREFERRED` | `BACKBONE` / `MINIMAL` | Behavior |
-| --- | --- | --- | --- |
-| Total Relay Buffer cap | `4 MB` | `BACKBONE`: `16 MB` | Evicts lowest-`encounterScore` foreign Records first (LRU within the same score tier). |
-| Per-foreign-Channel cap | `512 KB` | `BACKBONE`: `1 MB` | Enforced before the total cap, isolating noisy Channels from other teams. |
-| Foreign TTL | `7,200 s` (2 h) | Same | Expired when age from `createdAtMs` or `receivedAtMs` reaches the effective TTL. |
-| Future clock skew | `+5 min` (`300,000 ms`) | Same | Foreign Envelopes with `createdAtMs > nowMs + 300_000` are rejected by the Relay Buffer; Manifest newest-first sorting also clamps foreign timestamps to `nowMs + 300_000` so spoofed future clocks cannot starve legitimate Records in `WANT`. |
-| Max hops | `8` | Same | Records with `hopCount >= effectiveMaxHops` are neither stored nor forwarded. |
-| Foreign pulls per session | `64` Records | `MINIMAL`: `16` Records | Caps Tier 3 of `WANT` so foreign sync never starves subscribed Channels. |
+Every Peer separates its own team's data from relayed foreign data. Subscribed Channel Records are stored durably and never expire. Foreign Channel Records live in a bounded, role-scaled **Relay Buffer** with per-Channel isolation, TTL and clock-skew limits, a hop limit, and encounter-score-ranked eviction (LRU within the same `encounterScore`, never evicting higher-score Records for a lower-score arrival) so a single noisy team cannot exhaust airtime or storage. See [`PROTOCOL.md` §7](https://github.com/FRC2713/hawk-net/blob/main/PROTOCOL.md#7-relay-buffer-guardrails-and-anti-loop-termination) for the exact normative caps and rules.
 
 ## PRoPHET Spray-and-Focus gradient routing
 
-At a large regional event, flooding every team's Records to every corner of the building wastes airtime. Inside Sync Session `MANIFEST` frames (never in BLE advertisements), each Peer tracks an in-memory encounter table of up to 128 foreign `channelId`s with a delivery predictability score (`encounterScore`, `0..255`) and `minHopsToSubscriber`.
+At a large regional event, flooding every team's Records to every corner of the building wastes airtime. Inside Sync Session `MANIFEST` frames (never in BLE advertisements), each Peer tracks an in-memory encounter table of up to 128 foreign `channelId`s with a PRoPHET (Probabilistic Routing Protocol using History of Encounters and Transitivity) delivery predictability score (`encounterScore`, `0..255`) and `minHopsToSubscriber`.
 
 - Scores decay exponentially with a **15-minute half-life** (`score * 0.5 ^ (elapsedMs / 900_000)`).
 - Meeting a direct subscriber sets `minHopsToSubscriber = 1` and boosts `P_new = P_old + (1 - P_old) * 0.75`.
 - Meeting a relay that has met a subscriber updates transitively: `P_new = P_old + (1 - P_old) * P_remote * 0.5`.
 - **Spray (`hopCount <= 2`):** Foreign Records may hop freely into spare Relay Buffer space even when `encounterScore == 0`, preserving cold-start 1 to 2 hop bridges.
-- **Focus (`hopCount >= 3`):** Foreign Records only hop toward Peers with a positive gradient (`encounterScore > 0`) for that Channel.
+- **Focus (`hopCount >= 3`):** Senders forward only to Peers whose `MANIFEST` shows `isSubscribed || encounterScore > 0 || minHopsToSubscriber < 255`; non-member receivers accept only when their local encounter table has `encounterScore > 0 && minHopsToSubscriber < 255`.
 
 ## Relay Willingness and Soft Backbone suppression
 
-Bits `0..1` of Scan Response byte 0 advertise a 2-bit `RelayWillingness` level at zero extra packet cost:
+Bits `0..1` of Scan Response byte 0 advertise a 2-bit `RelayWillingness` level (`MINIMAL`, `NORMAL`, `PREFERRED`, `BACKBONE`) at zero extra packet cost (see [Run a background or Backbone Relay Peer](/hawk-net/tutorials/background-relay-service/#pin-a-lead-scout-or-pit-tablet-as-backbone) for the exact `AUTO` precedence order).
 
-- `MINIMAL` (`0`): Unplugged under 20% battery or `BATTERY_SAVER` mode.
-- `NORMAL` (`1`): Standard battery-powered Peer.
-- `PREFERRED` (`2`): Plugged-in / charging Peer or opt-in `HawkNetService` relay.
-- `BACKBONE` (`3`): Explicitly pinned Lead Scout tablet, pit bridge, or dedicated Relay Peer (`HawkNetRelayRole.BACKBONE`).
-
-When a `NORMAL` or `MINIMAL` Peer sees a healthy (`consecutiveFailures == 0`) `BACKBONE` or `PREFERRED` Peer nearby, it defers initiating foreign-only Sync Sessions with other `NORMAL`/`MINIMAL` Peers for an `8 s` grace window. Subscribed Channel syncs are never deferred, and if the digest still differs after `8 s` (or the Backbone leaves), direct foreign syncing resumes automatically with zero single point of failure.
+When a `NORMAL` or `MINIMAL` Peer sees a healthy (`consecutiveFailures == 0`) `BACKBONE` or `PREFERRED` Peer nearby, it defers initiating foreign-only Sync Sessions with other `NORMAL`/`MINIMAL` Peers for an `8 s` grace window. Subscribed Channel syncs are never deferred, and if the digest still differs after `8 s` (or no healthy `BACKBONE`/`PREFERRED` Peer is present), direct foreign syncing resumes automatically.
 
 ## Adaptive Trickle power management
 
-Under the default `HawkNetPowerMode.ADAPTIVE`:
+Under the default `HawkNetPowerMode.ADAPTIVE` (inspired by Trickle timer backoff):
 
 1. **`ACTIVE`:** ~100 ms advertising, low-latency scanning. Snaps here immediately on local publish, Channel join/leave, incoming new Record, or newly seen mismatched Peer.
 2. **`QUIET` (after 15 s idle):** ~250 ms advertising, low-latency scanning.
@@ -91,4 +77,4 @@ Scan-mode restarts enforce a minimum `15 s` cooldown so HawkNet stays safely bel
 
 ## Anti-loop termination
 
-Because Relay Buffers are bounded and Peers subscribe to different Channels, two Peers can finish a clean Sync Session and still advertise different State Digests. To avoid reconnect loops, the initiator records `lastSyncedRemoteDigestHex` at the start of the session and skips reconnecting while the remote Peer's digest stays unchanged. As soon as either Peer stores a new Record, the digests diverge again and syncing resumes immediately.
+Because Relay Buffers are bounded and Peers subscribe to different Channels, two Peers can finish a clean Sync Session and still advertise different State Digests. To avoid reconnect loops, when a Sync Session completes cleanly (and no other source added local Records during it), the initiator records `lastSyncedRemoteDigestHex` (the digest the remote Peer advertised at the start of the session) and skips reconnecting while the remote Peer's digest stays unchanged. As soon as either Peer stores a new Record, syncing resumes on the next scheduler tick (subject to retry backoff).
