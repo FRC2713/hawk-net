@@ -10,17 +10,24 @@ import org.frc2713.hawknet.protocol.RecordEnvelope
 
 /**
  * The reusable invariant checks. Attach to any scenario via [MeshSimScenario.probes] or a registered
- * scenario's [SimScenarioSetup.invariants]. [standard] is the set every scenario should attach unless
+ * scenario's [RunnableSimScenario.invariants]. [all] is the set every scenario should attach unless
  * it documents why not.
  */
-internal object SimInvariants {
-    fun standard(): List<SimInvariant> = listOf(
-        NoSubscribedEviction(),
-        HopAndTtlLimits(),
-        BoundedConvergence(),
-        NoReconnectLoop(),
-        RecordIntegrity(),
-    )
+internal object StandardInvariants {
+    /**
+     * One of each check, with [BoundedConvergence] measured from the end of [faults]. Faults that never
+     * stop leave no quiet point to measure from, so [BoundedConvergence] is left out for them.
+     */
+    fun all(relayConfig: RelayBufferConfig = RelayBufferConfig(), faults: SimFaultSchedule = SimFaultSchedule.NONE): List<SimInvariant> =
+        listOfNotNull(
+            NoSubscribedEviction(),
+            HopAndTtlLimits(relayConfig),
+            faults.endMs?.let { BoundedConvergence(faultsEndMs = it) },
+            NoReconnectLoop(),
+            RecordIntegrity(),
+        )
+
+    fun all(faults: SimFaultSchedule): List<SimInvariant> = all(RelayBufferConfig(), faults)
 
     /**
      * Subscribed Records are never evicted. A subscribed (non-Relay-Buffer) row may only leave a store
@@ -111,6 +118,14 @@ internal object SimInvariants {
 
         override fun onSample(sim: MeshSim, plan: SimWorkloadPlan) {
             if (convergedAtMs == null && sim.nowMs >= quietAt(plan) && plan.isConverged(sim)) convergedAtMs = sim.nowMs
+        }
+
+        companion object {
+            /** Measured from the end of [faults]; rejects faults that never stop. */
+            fun after(faults: SimFaultSchedule, boundMs: Long = 120_000L): BoundedConvergence {
+                val end = requireNotNull(faults.endMs) { "Fault schedule never stops, so there is no point to measure convergence from" }
+                return BoundedConvergence(faultsEndMs = end, boundMs = boundMs)
+            }
         }
 
         override fun finish(sim: MeshSim, plan: SimWorkloadPlan) {

@@ -18,9 +18,9 @@ class VenueScenariosLargeTest {
         assumeTrue(System.getProperty("hawknet.sim.large") == "true")
     }
 
-    private fun run(scenario: VenueScenario, peerCount: Int, durationMs: Long? = null) =
-        scenario.run(VenueScenarioParams(seed = 2713L, peerCount = peerCount, durationMs = durationMs, sampleIntervalMs = 15_000L))
-            .also { println(it.summary()) }
+    private fun run(scenario: VenueScenario, peerCount: Int, durationMs: Long? = null, radio: SimRadioConfig = SimRadioConfig.Ideal) =
+        scenario.run(VenueScenarioParams(seed = 2713L, peerCount = peerCount, durationMs = durationMs, radio = radio, sampleIntervalMs = 15_000L))
+            .also { println("$scenario ${radio.name} ${it.summary()}") }
 
     @Test
     fun staticStand500() {
@@ -75,5 +75,18 @@ class VenueScenariosLargeTest {
     fun denseCrowdRouting1000() {
         val result = run(VenueScenario.DENSE_CROWD_ROUTING, peerCount = 1000)
         assertTrue(result.metrics.containsKey("gradientRoutingConverged"))
+    }
+
+    @Test
+    fun denseCrowdRouting200OnTheDenseRadio() {
+        val result = run(VenueScenario.DENSE_CROWD_ROUTING, peerCount = 200, radio = SimRadioConfig.Dense())
+        assertTrue(result.metrics["focusRouting"].toString(), result.metrics.containsKey("gradientRoutingConverged"))
+        assertEquals(0, result.subscribedRecordRemovals)
+    }
+
+    @Test
+    fun denseCrowdRouting1000OnTheDenseRadio() {
+        val result = run(VenueScenario.DENSE_CROWD_ROUTING, peerCount = 1000, radio = SimRadioConfig.Dense())
+        assertTrue(result.metrics["focusRouting"].toString(), result.metrics.containsKey("gradientRoutingConverged"))
     }
 }

@@ -16,6 +16,8 @@ internal data class MeshSimScenario(
     val durationMs: Long,
     val workload: SimWorkload = SimWorkload.SharedChannel(),
     val radioModel: SimRadioModel = IdealRadioModel(),
+    /** Seeded faults. WIPE churn is not supported here (nothing re-joins the Channel); use a venue scenario. */
+    val faults: SimFaultSchedule = SimFaultSchedule.NONE,
     val engineConfig: MeshEngineConfig = MeshEngineConfig(),
     /** How often (virtual ms) the run samples State Digests for convergence. */
     val sampleIntervalMs: Long = 1_000L,
@@ -26,10 +28,20 @@ internal data class MeshSimScenario(
 ) {
     fun run(): MeshSimResult {
         val wallStart = System.nanoTime()
-        MeshSim(seed, topology, radioModel).use { sim ->
+        val faultRuntime = SimFaultRuntime(faults, topology, radioModel)
+        val faulty = faults.faults.isNotEmpty()
+        val sim = if (faulty) MeshSim(seed, faultRuntime.topology, faultRuntime.radioModel) else MeshSim(seed, topology, radioModel)
+        sim.use {
             repeat(peerCount) { i -> sim.addPeer(config = engineConfig, store = SimProbe.wrapStore(probes, i)) }
             probes.forEach { it.attach(sim) }
             val plan = workload.install(sim)
+            if (faulty) {
+                faultRuntime.install(sim, object : SimFaultHooks {
+                    override fun freshStore(peer: SimPeer) = SimProbe.wrapStore(probes, peer.index)
+                    override fun onWiped(peer: SimPeer) =
+                        throw UnsupportedOperationException("WIPE churn needs a venue scenario that re-joins Channels")
+                })
+            }
             configure(sim)
             sim.peers.forEach { it.engine.start() }
 

@@ -5,6 +5,7 @@ import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.engine.DevicePowerState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -174,5 +175,23 @@ class SimFaultsTest {
         assertTrue(first.first.size >= 10)
         assertEquals(first, second)
         assertNotEquals(first.first, other.first)
+    }
+
+    @Test
+    fun aScheduleEndsWhenItsLastFaultCanStillBeActive() {
+        assertEquals(0L, SimFaultSchedule.NONE.endMs)
+        val schedule = SimFaultSchedule(
+            SimFault.Partition(SimTargets.Peers(0), SimWhen.At(20_000L), healAfterMs = 60_000L),
+            SimFault.Churn(SimFault.ChurnMode.RESTART, SimTargets.Random(1), SimWhen.Within(10_000L, 90_000L), downtimeMs = 5_000L),
+            SimFault.FrameLoss(dropProbability = 0.1, window = SimWindow(0L, 70_000L)),
+        )
+        // The churn may fire as late as 89,999 ms and stays down 5 s.
+        assertEquals(94_999L, schedule.endMs)
+    }
+
+    @Test
+    fun aScheduleWithAFaultThatNeverStopsHasNoEnd() {
+        assertNull(SimFaultSchedule(SimFault.FrameLoss(dropProbability = 0.01)).endMs)
+        assertNull(SimFaultSchedule(SimFault.MidSessionDisconnect(probability = 0.1)).endMs)
     }
 }

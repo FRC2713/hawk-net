@@ -12,7 +12,7 @@ internal data class SimViolation(
 
 /**
  * A reusable invariant check. Attach any number to any scenario through [MeshSimScenario.probes]
- * (or a registered scenario's [SimScenarioSetup.invariants]); a run with any violation fails.
+ * (or a registered scenario's [RunnableSimScenario.invariants]); a run with any violation fails.
  * Instances hold per-run state: create a new one per run.
  */
 internal abstract class SimInvariant(val name: String) : SimProbe {

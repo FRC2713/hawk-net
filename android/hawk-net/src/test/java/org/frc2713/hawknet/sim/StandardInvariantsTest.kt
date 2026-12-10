@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Each invariant check is shown to fire by violating it on purpose, and to stay quiet on a healthy run. */
-class SimInvariantsTest {
+class StandardInvariantsTest {
 
     private fun run(
         invariant: SimInvariant,
@@ -23,10 +23,12 @@ class SimInvariantsTest {
         durationMs: Long = 90_000L,
         engineConfig: MeshEngineConfig = MeshEngineConfig(),
         extraProbes: List<SimProbe> = emptyList(),
+        faults: SimFaultSchedule = SimFaultSchedule.NONE,
         configure: (MeshSim) -> Unit = {},
     ): SimInvariant {
         MeshSimScenario(
             seed = 7L,
+            faults = faults,
             peerCount = peers,
             durationMs = durationMs,
             workload = SimWorkload.SharedChannel(publishers = 2, recordsPerPublisher = 2),
@@ -48,7 +50,7 @@ class SimInvariantsTest {
 
     @Test
     fun noSubscribedEvictionFiresWhenASubscribedRecordIsDeletedByKey() {
-        val invariant = run(SimInvariants.NoSubscribedEviction()) { sim ->
+        val invariant = run(StandardInvariants.NoSubscribedEviction()) { sim ->
             val victim = sim.peers[3]
             sim.scheduleAt(60_000L, "evict subscribed") {
                 victim.scope.launch {
@@ -63,7 +65,7 @@ class SimInvariantsTest {
 
     @Test
     fun noSubscribedEvictionAllowsLeavingAChannel() {
-        val invariant = run(SimInvariants.NoSubscribedEviction()) { sim ->
+        val invariant = run(StandardInvariants.NoSubscribedEviction()) { sim ->
             val leaver = sim.peers[3]
             sim.scheduleAt(60_000L, "leave") {
                 leaver.launch { joinedChannels.value.forEach { leaveChannel(it.channelIdHex) } }
@@ -98,7 +100,7 @@ class SimInvariantsTest {
 
     @Test
     fun hopAndTtlLimitsFireOnARecordRelayedAtTheHopLimit() {
-        val invariant = run(SimInvariants.HopAndTtlLimits()) { sim ->
+        val invariant = run(StandardInvariants.HopAndTtlLimits()) { sim ->
             rogueSend(sim, 60_000L) { foreignEnvelope(createdAtMs = it.epochNowMs, hopCount = HawkNetProtocol.DEFAULT_MAX_HOPS) }
         }
         assertFired(invariant)
@@ -107,7 +109,7 @@ class SimInvariantsTest {
 
     @Test
     fun hopAndTtlLimitsFireOnAnExpiredForeignRecordRelayed() {
-        val invariant = run(SimInvariants.HopAndTtlLimits()) { sim ->
+        val invariant = run(StandardInvariants.HopAndTtlLimits()) { sim ->
             rogueSend(sim, 60_000L) {
                 foreignEnvelope(createdAtMs = it.epochNowMs - (HawkNetProtocol.DEFAULT_TTL_SEC + 1) * 1_000L, hopCount = 1)
             }
@@ -117,7 +119,7 @@ class SimInvariantsTest {
 
     @Test
     fun hopAndTtlLimitsAllowARecordBelowTheHopLimit() {
-        val invariant = run(SimInvariants.HopAndTtlLimits()) { sim ->
+        val invariant = run(StandardInvariants.HopAndTtlLimits()) { sim ->
             rogueSend(sim, 60_000L) { foreignEnvelope(createdAtMs = it.epochNowMs, hopCount = HawkNetProtocol.DEFAULT_MAX_HOPS - 1) }
         }
         assertQuiet(invariant)
@@ -132,18 +134,40 @@ class SimInvariantsTest {
 
     @Test
     fun boundedConvergenceFiresWhenRecordsNeverArrive() {
-        val invariant = run(SimInvariants.BoundedConvergence(boundMs = 30_000L)) { sim -> dropRecordFrames(sim) }
+        val invariant = run(StandardInvariants.BoundedConvergence(boundMs = 30_000L)) { sim -> dropRecordFrames(sim) }
         assertFired(invariant)
     }
 
     @Test
     fun boundedConvergenceMeasuresFromWhenFaultsStop() {
         // Every connection fails until 40 s; the Mesh must converge within 30 s after that.
-        val invariant = run(SimInvariants.BoundedConvergence(faultsEndMs = 40_000L, boundMs = 30_000L)) { sim ->
+        val invariant = run(StandardInvariants.BoundedConvergence(faultsEndMs = 40_000L, boundMs = 30_000L)) { sim ->
             setAllConnectFailures(sim, fail = true)
             sim.scheduleAt(40_000L, "heal") { setAllConnectFailures(sim, fail = false) }
         }
         assertQuiet(invariant)
+    }
+
+    /** Peer 0 (a publisher) is cut off from the rest from the start until 180 s. */
+    private val longPartition = SimFaultSchedule(SimFault.Partition(SimTargets.Peers(0), SimWhen.At(0L), healAfterMs = 180_000L))
+
+    @Test
+    fun boundedConvergenceForAFaultScheduleMeasuresFromItsLastFault() {
+        val fromSchedule = StandardInvariants.all(longPartition).filterIsInstance<StandardInvariants.BoundedConvergence>().single()
+        assertQuiet(run(fromSchedule, durationMs = 330_000L, faults = longPartition))
+
+        // Measured from the last publish instead, the same run misses the 120 s bound.
+        assertFired(run(StandardInvariants.BoundedConvergence(), durationMs = 330_000L, faults = longPartition))
+    }
+
+    @Test
+    fun faultsThatNeverStopLeaveBoundedConvergenceOutExplicitly() {
+        val endless = SimFaultSchedule(SimFault.FrameLoss(dropProbability = 0.01))
+
+        assertTrue(StandardInvariants.all(endless).none { it is StandardInvariants.BoundedConvergence })
+        assertEquals(5, StandardInvariants.all().size)
+        val error = runCatching { StandardInvariants.BoundedConvergence.after(endless) }.exceptionOrNull()
+        assertTrue(error.toString(), error is IllegalArgumentException)
     }
 
     private fun setAllConnectFailures(sim: MeshSim, fail: Boolean) {
@@ -162,7 +186,7 @@ class SimInvariantsTest {
         // Every link drops on its first frame, and the engine is mis-tuned with no retry backoff, so
         // Peers 0 and 1 reconnect every scheduler tick while their State Digests never change.
         val noBackoff = MeshEngineConfig(syncRetryCooldownMs = 100L, maxSyncRetryBackoffMs = 100L)
-        val invariant = run(SimInvariants.NoReconnectLoop(), peers = 2, engineConfig = noBackoff) { sim ->
+        val invariant = run(StandardInvariants.NoReconnectLoop(), peers = 2, engineConfig = noBackoff) { sim ->
             severLinksOnFirstFrame(sim)
         }
         assertFired(invariant)
@@ -171,7 +195,7 @@ class SimInvariantsTest {
     @Test
     fun noReconnectLoopAllowsRetryBackoffOnAPersistentlyFailingLink() {
         // Same dropped links with the production backoff (4 s doubling to 30 s): retries, not a loop.
-        val invariant = run(SimInvariants.NoReconnectLoop(), peers = 2, durationMs = 300_000L) { sim ->
+        val invariant = run(StandardInvariants.NoReconnectLoop(), peers = 2, durationMs = 300_000L) { sim ->
             severLinksOnFirstFrame(sim)
         }
         assertQuiet(invariant)
@@ -179,12 +203,12 @@ class SimInvariantsTest {
 
     @Test
     fun noReconnectLoopStaysQuietOnAHealthyRun() {
-        assertQuiet(run(SimInvariants.NoReconnectLoop(), peers = 8, durationMs = 300_000L))
+        assertQuiet(run(StandardInvariants.NoReconnectLoop(), peers = 8, durationMs = 300_000L))
     }
 
     @Test
     fun recordIntegrityFiresOnAnEnvelopeAChannelMemberCannotDecrypt() {
-        val invariant = run(SimInvariants.RecordIntegrity()) { sim ->
+        val invariant = run(StandardInvariants.RecordIntegrity()) { sim ->
             val member = sim.peers[2]
             sim.scheduleAt(60_000L, "corrupt store") {
                 member.scope.launch {
@@ -222,13 +246,13 @@ class SimInvariantsTest {
                 }
             }
         }
-        val invariant = run(SimInvariants.RecordIntegrity(), extraProbes = listOf(duplicatingStore))
+        val invariant = run(StandardInvariants.RecordIntegrity(), extraProbes = listOf(duplicatingStore))
         assertFired(invariant)
         assertTrue(invariant.violations.all { it.peer == 1 })
     }
 
     @Test
     fun recordIntegrityStaysQuietOnAHealthyRun() {
-        assertQuiet(run(SimInvariants.RecordIntegrity()))
+        assertQuiet(run(StandardInvariants.RecordIntegrity()))
     }
 }

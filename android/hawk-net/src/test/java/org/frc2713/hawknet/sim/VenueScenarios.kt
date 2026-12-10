@@ -10,15 +10,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/**
- * Inputs every venue scenario takes. [durationMs] null = the scenario's own default.
- * [radioModel] is a factory because a model attaches to one [MeshSim]; pass #67's dense model here.
- */
+/** Inputs every venue scenario takes. [durationMs] null = the scenario's [VenueScenario.defaultDurationMs]. */
 internal data class VenueScenarioParams(
     val seed: Long,
     val peerCount: Int,
     val durationMs: Long? = null,
-    val radioModel: () -> SimRadioModel = { IdealRadioModel() },
+    /** The radio; each run builds a fresh model from it. */
+    val radio: SimRadioConfig = SimRadioConfig.Ideal,
     val faults: SimFaultSchedule = SimFaultSchedule.NONE,
     /** How often (virtual ms) the run samples delivery for [VenueScenarioResult.convergedAtMs]. */
     val sampleIntervalMs: Long = 5_000L,
@@ -26,12 +24,10 @@ internal data class VenueScenarioParams(
     val probes: List<SimProbe> = emptyList(),
 )
 
+/** What a venue run measured. The run's identity and wall time belong to the caller ([SimRunReport] for runner runs). */
 internal data class VenueScenarioResult(
-    val scenario: String,
-    val seed: Long,
+    /** Peers actually placed (a seating grid can round the requested count up). */
     val peerCount: Int,
-    val virtualMs: Long,
-    val wallMs: Long,
     val traceHash: String,
     val eventCount: Long,
     /** Delivered (member, Record) pairs over expected pairs, across every Channel, at the end of the run. */
@@ -44,64 +40,77 @@ internal data class VenueScenarioResult(
     /** Scenario-specific measurements, documented on each [VenueScenario]. */
     val metrics: Map<String, Any?>,
 ) {
+    /** Everything above except the trace, for the runner's `scenarioMetrics`. */
+    fun toMap(): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "peerCount" to peerCount,
+        "deliveryRatio" to deliveryRatio,
+        "convergedAtMs" to convergedAtMs,
+        "subscribedRecordRemovals" to subscribedRecordRemovals,
+    ) + metrics + ("faultTimeline" to faultTimeline)
+
     fun summary(): String =
-        "$scenario seed=$seed peers=$peerCount virtual=${virtualMs}ms wall=${wallMs}ms events=$eventCount " +
-            "delivery=${"%.3f".format(deliveryRatio)} converged@$convergedAtMs subscribedRemovals=$subscribedRecordRemovals " +
-            "faults=${faultTimeline.size} metrics=$metrics"
+        "peers=$peerCount events=$eventCount delivery=${"%.3f".format(deliveryRatio)} converged@$convergedAtMs " +
+            "subscribedRemovals=$subscribedRecordRemovals faults=${faultTimeline.size} metrics=$metrics"
 }
 
 /**
  * The six venue scenarios from #64. Each is parameterized by Peer count and seed ([VenueScenarioParams]),
- * says what it stresses and which invariants its tests check. Metrics keys are listed per scenario.
+ * says what it stresses, which [SimInvariant]s a registered run checks ([invariants]) and which seeded
+ * faults it runs with `-Pfaults=true` ([defaultFaults]). Each scenario's KDoc lists its metrics keys and
+ * the scenario-specific checks its tests make. Default sizes are the small-N unit-test sizes.
  */
-internal enum class VenueScenario(val stresses: String, val invariants: List<String>) {
+internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, private val defaultMinutes: Int) {
     /**
      * A stand seating grid (each Peer hears Peers up to 3 seats away). One team (10% of Peers) sits in a near-square block
      * and two of its scouts publish a match Record every match (7 min cadence). Everyone else is a Relay Peer.
+     * Tests check delivery ratio 1.0 to team members and convergence after the last publish.
+     * Default faults: two seeded restarts and one interference burst in the first half of the run.
      * Metrics: `teamSize`, `records`.
      */
-    STATIC_STAND(
-        stresses = "delivery to every subscribed Peer of one Channel inside a dense, static stand",
-        invariants = listOf("delivery ratio 1.0 to team members", "convergence after the last publish", "no subscribed eviction"),
-    ) {
-        override fun run(params: VenueScenarioParams) = params.execute(this, defaultDurationMs = 30 * MINUTE) { venue, duration ->
+    STATIC_STAND("delivery to every subscribed Peer of one Channel inside a dense, static stand", 30, defaultMinutes = 30) {
+        override fun run(params: VenueScenarioParams): VenueScenarioResult {
             val grid = SimSeatingGrid.forPeerCount(params.peerCount, rangeSeats = 3)
-            venue.useTopology(grid)
-            val peers = venue.addPeers(params.peerCount)
-            // The team sits together in a near-square block of seats at a seeded spot in the stand.
-            val teamSize = max(3, params.peerCount / 10)
-            val blockWidth = minOf(grid.columns, ceil(sqrt(teamSize.toDouble())).toInt())
-            val blockRows = minOf(grid.rows, ceil(teamSize.toDouble() / blockWidth).toInt())
-            val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/team")
-            val left = random.nextInt(grid.columns - blockWidth + 1)
-            val top = random.nextInt(grid.rows - blockRows + 1)
-            val team = (0 until blockRows).flatMap { r -> (0 until blockWidth).map { c -> grid.indexOf(left + c, top + r) } }
-                .filter { it < peers.size }
-                .take(teamSize)
-                .map { peers[it] }
-            val channel = venue.channel("team")
-            team.forEach { venue.join(it, channel) }
-            val scouts = team.take(2)
-            var matchAt = MINUTE
-            while (matchAt <= duration - 3 * MINUTE) {
-                scouts.forEach { venue.publish(it, channel, atMs = matchAt + 1_000L * it.index % 30_000L) }
-                matchAt += MATCH_CADENCE_MS
+            return params.execute(this, grid) { venue, duration ->
+                val peers = venue.addPeers(params.peerCount, engineConfig)
+                // The team sits together in a near-square block of seats at a seeded spot in the stand.
+                val teamSize = max(3, params.peerCount / 10)
+                val blockWidth = minOf(grid.columns, ceil(sqrt(teamSize.toDouble())).toInt())
+                val blockRows = minOf(grid.rows, ceil(teamSize.toDouble() / blockWidth).toInt())
+                val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/team")
+                val left = random.nextInt(grid.columns - blockWidth + 1)
+                val top = random.nextInt(grid.rows - blockRows + 1)
+                val team = (0 until blockRows).flatMap { r -> (0 until blockWidth).map { c -> grid.indexOf(left + c, top + r) } }
+                    .filter { it < peers.size }
+                    .take(teamSize)
+                    .map { peers[it] }
+                val channel = venue.channel("team")
+                team.forEach { venue.join(it, channel) }
+                val scouts = team.take(2)
+                var matchAt = MINUTE
+                while (matchAt <= duration - 3 * MINUTE) {
+                    scouts.forEach { venue.publish(it, channel, atMs = matchAt + 1_000L * it.index % 30_000L) }
+                    matchAt += MATCH_CADENCE_MS
+                }
+                VenueScenarioHooks(eligible = { it !in scouts }) { mapOf("teamSize" to teamSize, "records" to channel.expectedUuids.size) }
             }
-            ScenarioSetup(eligible = { it !in scouts }) { mapOf("teamSize" to teamSize, "records" to channel.expectedUuids.size) }
         }
+
+        override fun defaultFaults(peers: Int, durationMs: Long) = SimFaultSchedule(
+            SimFault.Churn(SimFault.ChurnMode.RESTART, SimTargets.Random(2), firstHalf(durationMs), downtimeMs = 30_000L),
+            SimFault.InterferenceBurst(firstHalf(durationMs), durationMs = 20_000L, lossProbability = 0.5),
+        )
     },
 
     /**
      * One section (full mesh) with up to 40 teams, each on its own Channel, each with one publisher posting at
      * match cadence with a seeded phase. Use `durationMs = 8 h` for a full event day.
+     * Tests check delivery ratio 1.0 on every Channel. Default faults: 2% frame loss and mid-session
+     * disconnects in the first half of the run.
      * Metrics: `teams`, `records`, `minChannelDelivery`, `wireBytes`.
      */
-    MANY_PUBLISHERS(
-        stresses = "steady-state load from many Channels publishing at match cadence",
-        invariants = listOf("delivery ratio 1.0 on every Channel", "convergence after the last publish", "no subscribed eviction"),
-    ) {
-        override fun run(params: VenueScenarioParams) = params.execute(this, defaultDurationMs = 30 * MINUTE) { venue, duration ->
-            val peers = venue.addPeers(params.peerCount)
+    MANY_PUBLISHERS("steady-state load from many Channels publishing at match cadence", 12, defaultMinutes = 30) {
+        override fun run(params: VenueScenarioParams) = params.execute(this) { venue, duration ->
+            val peers = venue.addPeers(params.peerCount, engineConfig)
             val teams = (params.peerCount / 3).coerceIn(2, 40)
             val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/phase")
             val channels = (0 until teams).map { t ->
@@ -116,7 +125,7 @@ internal enum class VenueScenario(val stresses: String, val invariants: List<Str
                 channel
             }
             val wire = SimFrameCounter().also { venue.sim.addObserver(it) }
-            ScenarioSetup {
+            VenueScenarioHooks {
                 mapOf(
                     "teams" to teams,
                     "records" to channels.sumOf { it.expectedUuids.size },
@@ -125,23 +134,26 @@ internal enum class VenueScenario(val stresses: String, val invariants: List<Str
                 )
             }
         }
+
+        override fun defaultFaults(peers: Int, durationMs: Long) = SimFaultSchedule(
+            SimFault.FrameLoss(dropProbability = 0.02, window = SimWindow(0L, durationMs / 2)),
+            SimFault.MidSessionDisconnect(probability = 0.1, maxDelayMs = 2_000L, window = SimWindow(0L, durationMs / 2)),
+        )
     },
 
     /**
      * Full mesh with a small Relay Buffer (16 KB total, 8 KB per Channel). Half the Peers share a home Channel;
      * the other half are publishers on four foreign Channels pushing 1 KB Records far past the caps.
-     * Metrics: `relayBufferCapBytes`, `maxRelayBufferBytes`, `relayEvictions`.
+     * Tests check that Relay Buffer bytes never exceed the cap and home Channel delivery is 1.0.
+     * Default faults: frame loss and reordering in the first half of the run.
+     * Metrics: `relayBufferCapBytes`, `maxRelayBufferBytes`, `relayEvictions`, `homeDelivery`.
      */
-    RELAY_BUFFER_PRESSURE(
-        stresses = "Relay Buffer eviction when foreign traffic exceeds the caps",
-        invariants = listOf("no subscribed eviction", "Relay Buffer bytes never exceed the cap", "home Channel delivery 1.0"),
-    ) {
-        override fun run(params: VenueScenarioParams) = params.execute(
-            this,
-            defaultDurationMs = 10 * MINUTE,
-            engineConfig = MeshEngineConfig(relayBuffer = RelayBufferConfig(maxTotalBytes = 16 * 1024L, maxPerChannelBytes = 8 * 1024L)),
-        ) { venue, _ ->
-            val peers = venue.addPeers(params.peerCount)
+    RELAY_BUFFER_PRESSURE("Relay Buffer eviction when foreign traffic exceeds the caps", 10, defaultMinutes = 10) {
+        override val engineConfig: MeshEngineConfig
+            get() = MeshEngineConfig(relayBuffer = RelayBufferConfig(maxTotalBytes = RELAY_CAP_BYTES, maxPerChannelBytes = RELAY_CAP_BYTES / 2))
+
+        override fun run(params: VenueScenarioParams) = params.execute(this) { venue, _ ->
+            val peers = venue.addPeers(params.peerCount, engineConfig)
             val home = venue.channel("home")
             val (homeMembers, others) = peers.partition { it.index % 2 == 0 }
             homeMembers.forEach { venue.join(it, home) }
@@ -153,34 +165,37 @@ internal enum class VenueScenario(val stresses: String, val invariants: List<Str
                 repeat(20) { n -> venue.publish(p, ch, atMs = 10_000L + n * 5_000L + p.index, payloadBytes = 1024) }
             }
             var maxRelayBytes = 0L
-            ScenarioSetup(
+            VenueScenarioHooks(
                 sample = { maxRelayBytes = max(maxRelayBytes, venue.peers.maxOf { it.engine.stats.value.relayBufferBytes }) },
             ) {
                 mapOf(
-                    "relayBufferCapBytes" to 16 * 1024L,
+                    "relayBufferCapBytes" to RELAY_CAP_BYTES,
                     "maxRelayBufferBytes" to maxRelayBytes,
                     "relayEvictions" to venue.relayRecordRemovals,
                     "homeDelivery" to venue.deliveryRatio(home),
                 )
             }
         }
+
+        override fun defaultFaults(peers: Int, durationMs: Long) = SimFaultSchedule(
+            SimFault.FrameLoss(dropProbability = 0.02, reorderProbability = 0.02, window = SimWindow(0L, durationMs / 2)),
+        )
     },
 
     /**
      * Full mesh on one Channel builds hours of history (default 20 virtual minutes, 3 Records per minute,
      * well over the inline Manifest threshold), then one more Peer starts.
+     * Tests check that the late joiner catches up within the run. Default faults: mid-session
+     * disconnects during the first two minutes of catch-up.
      * Metrics: `historyRecords`, `catchUpMs` (late start to holding every Record), `bucketRequests`.
      */
-    LATE_JOINER(
-        stresses = "catch-up through bucketed Manifests after a long history",
-        invariants = listOf("late joiner catches up within the run", "delivery ratio 1.0", "no subscribed eviction"),
-    ) {
-        override fun run(params: VenueScenarioParams) = params.execute(this, defaultDurationMs = 25 * MINUTE) { venue, duration ->
-            val peers = venue.addPeers(params.peerCount)
+    LATE_JOINER("catch-up through bucketed Manifests after a long history", 6, defaultMinutes = 25) {
+        override fun run(params: VenueScenarioParams) = params.execute(this) { venue, duration ->
+            val peers = venue.addPeers(params.peerCount, engineConfig)
             val late = peers.last()
             val channel = venue.channel("event")
             peers.forEach { venue.join(it, channel) }
-            val historyMs = duration - 5 * MINUTE
+            val historyMs = historyMs(duration)
             val publishers = peers.dropLast(1).take(3)
             var at = 1_000L
             var n = 0
@@ -190,7 +205,7 @@ internal enum class VenueScenario(val stresses: String, val invariants: List<Str
             }
             val wire = SimFrameCounter().also { venue.sim.addObserver(it) }
             var caughtUpAt: Long? = null
-            ScenarioSetup(
+            VenueScenarioHooks(
                 eligible = { it !== late },
                 deferredStarts = mapOf(late to historyMs),
                 sample = {
@@ -208,6 +223,15 @@ internal enum class VenueScenario(val stresses: String, val invariants: List<Str
                 )
             }
         }
+
+        override fun defaultFaults(peers: Int, durationMs: Long): SimFaultSchedule {
+            val history = historyMs(durationMs)
+            return SimFaultSchedule(
+                SimFault.MidSessionDisconnect(probability = 0.1, maxDelayMs = 2_000L, window = SimWindow(history, history + 2 * MINUTE)),
+            )
+        }
+
+        private fun historyMs(durationMs: Long) = max(MINUTE, durationMs - 5 * MINUTE)
     },
 
     /**
@@ -216,36 +240,48 @@ internal enum class VenueScenario(val stresses: String, val invariants: List<Str
      * takes a detour inside cluster A arrives at exactly the default hop limit (8). (With a five-Peer
      * corridor, such detours leave part of cluster B without some Records: hop count is the first arrival's
      * path length, not the shortest path.)
+     * Tests check delivery ratio 1.0 across the bridge with no Envelope stored past the hop limit.
+     * Default faults: cluster A is partitioned from the corridor from 35 s to 75 s, after the first Records have
+     * crossed and while it keeps publishing. (A partition from 20 s, before any Record has crossed, leaves
+     * cluster B without Records for the rest of the run: after the heal, Relay Peers spray a Record only 2
+     * hops into the corridor and no gradient towards cluster B has formed.)
      * Metrics: `corridorLength`, `maxStoredHopCount`, `hopLimit`.
      */
-    SPARSE_BRIDGE(
-        stresses = "multi-hop relay through a thin corridor and the hop limit",
-        invariants = listOf("delivery ratio 1.0 across the bridge", "no Envelope stored past the hop limit", "no subscribed eviction"),
-    ) {
-        override fun run(params: VenueScenarioParams) = params.execute(this, defaultDurationMs = 10 * MINUTE) { venue, _ ->
-            val corridorLength = 4
-            val clusterSize = max(2, (params.peerCount - corridorLength) / 2)
+    SPARSE_BRIDGE("multi-hop relay through a thin corridor and the hop limit", 11, defaultMinutes = 10) {
+        override fun run(params: VenueScenarioParams): VenueScenarioResult {
             val topology = SimTopology.Explicit()
-            venue.useTopology(topology)
-            val peers = venue.addPeers(clusterSize * 2 + corridorLength)
-            val a = peers.subList(0, clusterSize)
-            val corridor = peers.subList(clusterSize, clusterSize + corridorLength)
-            val b = peers.subList(clusterSize + corridorLength, peers.size)
-            for (cluster in listOf(a, b)) for (i in cluster.indices) for (j in i + 1 until cluster.size) topology.setLink(cluster[i], cluster[j], rssi = -50)
-            val chain = listOf(a.last()) + corridor + listOf(b.first())
-            chain.zipWithNext().forEach { (x, y) -> topology.setLink(x, y, rssi = -80) }
-            val channel = venue.channel("team")
-            (a + b).forEach { venue.join(it, channel) }
-            repeat(5) { n -> venue.publish(a.first(), channel, atMs = 10_000L + n * 10_000L) }
-            ScenarioSetup(eligible = { it !== a.first() }) {
-                val maxHop = venue.peers.maxOf { p -> venue.sim.call(p) { observeRawEnvelopes().first().maxOfOrNull { it.hopCount } ?: 0 } }
-                mapOf(
-                    "corridorLength" to corridorLength,
-                    "maxStoredHopCount" to maxHop,
-                    "hopLimit" to HawkNetProtocol.DEFAULT_MAX_HOPS,
-                )
+            return params.execute(this, topology) { venue, _ ->
+                val clusterSize = bridgeClusterSize(params.peerCount)
+                val peers = venue.addPeers(clusterSize * 2 + CORRIDOR_LENGTH, engineConfig)
+                val a = peers.subList(0, clusterSize)
+                val corridor = peers.subList(clusterSize, clusterSize + CORRIDOR_LENGTH)
+                val b = peers.subList(clusterSize + CORRIDOR_LENGTH, peers.size)
+                for (cluster in listOf(a, b)) for (i in cluster.indices) for (j in i + 1 until cluster.size) topology.setLink(cluster[i], cluster[j], rssi = -50)
+                val chain = listOf(a.last()) + corridor + listOf(b.first())
+                chain.zipWithNext().forEach { (x, y) -> topology.setLink(x, y, rssi = -80) }
+                val channel = venue.channel("team")
+                (a + b).forEach { venue.join(it, channel) }
+                repeat(5) { n -> venue.publish(a.first(), channel, atMs = 10_000L + n * 10_000L) }
+                VenueScenarioHooks(eligible = { it !== a.first() }) {
+                    val maxHop = venue.peers.maxOf { p -> venue.sim.call(p) { observeRawEnvelopes().first().maxOfOrNull { it.hopCount } ?: 0 } }
+                    mapOf(
+                        "corridorLength" to CORRIDOR_LENGTH,
+                        "maxStoredHopCount" to maxHop,
+                        "hopLimit" to HawkNetProtocol.DEFAULT_MAX_HOPS,
+                    )
+                }
             }
         }
+
+        override fun defaultFaults(peers: Int, durationMs: Long) = SimFaultSchedule(
+            SimFault.Partition(
+                sideA = SimTargets.Peers(*IntArray(bridgeClusterSize(peers)) { it }),
+                at = SimWhen.At(35_000L),
+                healAfterMs = 40_000L,
+            ),
+        )
+
+        private fun bridgeClusterSize(peers: Int) = max(2, (peers - CORRIDOR_LENGTH) / 2)
     },
 
     /**
@@ -254,69 +290,103 @@ internal enum class VenueScenario(val stresses: String, val invariants: List<Str
      * 8 neighbours; one publisher at the left edge; subscribers placed at every hop distance 1..7 (inside the
      * default hop limit); every other Peer is a Relay Peer. Spray carries foreign Records 2 hops, so
      * subscribers beyond hop distance [SPRAY_REACH] need gradient (focus) routing.
-     * Metrics: `deliveryByHopDistance` (Map<Int, Double>), `gradientRoutingConverged` (every subscriber
-     * beyond spray reach got every Record), `beyondSprayDelivery`, `firstBeyondSprayDeliveryMs`,
+     *
+     * Whether focus routing converges is what this scenario measures, so [invariants] leaves out bounded
+     * convergence. Tests check that spray-range subscribers get every Record.
+     * Default faults: a 30 s interference burst at 60 s.
+     * Metrics: `focusRouting` ("converged: ..." or "not converged: ..." with the beyond-spray delivery count),
+     * `deliveryByHopDistance` (Map<Int, Double>), `gradientRoutingConverged` (every subscriber beyond spray
+     * reach got every Record), `beyondSprayDelivery`, `firstBeyondSprayDeliveryMs`,
      * `maxHopCountByHopDistance` (path stretch: stored hop count vs seat distance).
      */
-    DENSE_CROWD_ROUTING(
-        stresses = "PRoPHET Spray-and-Focus gradient convergence in a static dense crowd",
-        invariants = listOf("spray-range subscribers get every Record", "reports whether focus routing converges", "no subscribed eviction"),
-    ) {
-        override fun run(params: VenueScenarioParams) = params.execute(this, defaultDurationMs = 15 * MINUTE) { venue, _ ->
+    DENSE_CROWD_ROUTING("PRoPHET Spray-and-Focus gradient convergence in a static dense crowd", 24, defaultMinutes = 15) {
+        override fun invariants(faults: SimFaultSchedule) =
+            super.invariants(faults).filterNot { it is StandardInvariants.BoundedConvergence }
+
+        override fun run(params: VenueScenarioParams): VenueScenarioResult {
             val grid = SimSeatingGrid.forPeerCount(params.peerCount, rangeSeats = 1)
-            venue.useTopology(grid)
-            val peers = venue.addPeers(grid.seats)
-            val publisher = peers[grid.indexOf(column = 0, row = grid.rows / 2)]
-            val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/subscribers")
-            val maxDistance = minOf(grid.columns - 1, HawkNetProtocol.DEFAULT_MAX_HOPS - 1)
-            val perDistance = max(1, grid.rows / 6)
-            val subscribersByDistance = (1..maxDistance).associateWith { d ->
-                // Column d, any row within d of the publisher's row: Chebyshev (hop) distance is exactly d.
-                val rows = (0 until grid.rows).filter { abs(it - grid.rows / 2) <= d }
-                SimTargets.pick(rows.map { peers[grid.indexOf(d, it)] }, perDistance, random)
-            }
-            val channel = venue.channel("team")
-            venue.join(publisher, channel)
-            subscribersByDistance.values.flatten().forEach { venue.join(it, channel) }
-            repeat(5) { n -> venue.publish(publisher, channel, atMs = 30_000L + n * 30_000L) }
-            var firstBeyond: Long? = null
-            val beyond = subscribersByDistance.filterKeys { it > SPRAY_REACH }.values.flatten()
-            ScenarioSetup(
-                eligible = { it !== publisher },
-                sample = {
-                    if (firstBeyond == null && beyond.any { venue.recordUuids(it, channel).isNotEmpty() }) firstBeyond = venue.sim.nowMs
-                },
-            ) {
-                val expected = channel.expectedUuids.toSet()
-                fun ratio(subs: List<SimPeer>) =
-                    subs.sumOf { s -> venue.recordUuids(s, channel).count { it in expected } }.toDouble() / (subs.size * expected.size)
-                mapOf(
-                    "grid" to "${grid.columns}x${grid.rows}",
-                    "deliveryByHopDistance" to subscribersByDistance.mapValues { (_, subs) -> ratio(subs) },
-                    "beyondSprayDelivery" to if (beyond.isEmpty()) null else ratio(beyond),
-                    "gradientRoutingConverged" to (beyond.isNotEmpty() && ratio(beyond) == 1.0),
-                    "firstBeyondSprayDeliveryMs" to firstBeyond,
-                    "maxHopCountByHopDistance" to subscribersByDistance.mapValues { (_, subs) ->
-                        subs.maxOf { s -> venue.sim.call(s) { observeRecords(channel.requireId()).first().maxOfOrNull { it.hopCount } ?: 0 } }
+            return params.execute(this, grid) { venue, _ ->
+                val peers = venue.addPeers(grid.seats, engineConfig)
+                val publisher = peers[grid.indexOf(column = 0, row = grid.rows / 2)]
+                val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/subscribers")
+                val maxDistance = minOf(grid.columns - 1, HawkNetProtocol.DEFAULT_MAX_HOPS - 1)
+                val perDistance = max(1, grid.rows / 6)
+                val subscribersByDistance = (1..maxDistance).associateWith { d ->
+                    // Column d, any row within d of the publisher's row: Chebyshev (hop) distance is exactly d.
+                    val rows = (0 until grid.rows).filter { abs(it - grid.rows / 2) <= d }
+                    SimTargets.pick(rows.map { peers[grid.indexOf(d, it)] }, perDistance, random)
+                }
+                val channel = venue.channel("team")
+                venue.join(publisher, channel)
+                subscribersByDistance.values.flatten().forEach { venue.join(it, channel) }
+                repeat(5) { n -> venue.publish(publisher, channel, atMs = 30_000L + n * 30_000L) }
+                var firstBeyond: Long? = null
+                val beyond = subscribersByDistance.filterKeys { it > SPRAY_REACH }.values.flatten()
+                VenueScenarioHooks(
+                    eligible = { it !== publisher },
+                    sample = {
+                        if (firstBeyond == null && beyond.any { venue.recordUuids(it, channel).isNotEmpty() }) firstBeyond = venue.sim.nowMs
                     },
-                )
+                ) {
+                    val expected = channel.expectedUuids.toSet()
+                    fun delivered(subs: List<SimPeer>) = subs.sumOf { s -> venue.recordUuids(s, channel).count { it in expected } }
+                    fun ratio(subs: List<SimPeer>) = delivered(subs).toDouble() / (subs.size * expected.size)
+                    val beyondDelivered = delivered(beyond)
+                    val beyondPairs = beyond.size * expected.size
+                    val converged = beyond.isNotEmpty() && beyondDelivered == beyondPairs
+                    mapOf(
+                        "grid" to "${grid.columns}x${grid.rows}",
+                        "focusRouting" to when {
+                            beyond.isEmpty() -> "not measured: no subscriber beyond spray reach $SPRAY_REACH on a ${grid.columns}-column grid"
+                            else -> "${if (converged) "converged" else "not converged"}: $beyondDelivered/$beyondPairs " +
+                                "beyond-spray deliveries to ${beyond.size} subscribers, first at ${firstBeyond?.let { "${it}ms" } ?: "never"}"
+                        },
+                        "deliveryByHopDistance" to subscribersByDistance.mapValues { (_, subs) -> ratio(subs) },
+                        "beyondSprayDelivery" to if (beyond.isEmpty()) null else ratio(beyond),
+                        "gradientRoutingConverged" to converged,
+                        "firstBeyondSprayDeliveryMs" to firstBeyond,
+                        "maxHopCountByHopDistance" to subscribersByDistance.mapValues { (_, subs) ->
+                            subs.maxOf { s -> venue.sim.call(s) { observeRecords(channel.requireId()).first().maxOfOrNull { it.hopCount } ?: 0 } }
+                        },
+                    )
+                }
             }
         }
+
+        override fun defaultFaults(peers: Int, durationMs: Long) = SimFaultSchedule(
+            SimFault.InterferenceBurst(SimWhen.At(60_000L), durationMs = 30_000L, lossProbability = 0.3),
+        )
     };
 
     abstract fun run(params: VenueScenarioParams): VenueScenarioResult
 
+    val defaultDurationMs: Long get() = defaultMinutes * MINUTE
+
+    /** Engine config every Peer runs with. */
+    open val engineConfig: MeshEngineConfig get() = MeshEngineConfig()
+
+    /** The invariants a registered run checks: the standard set, bounded convergence measured from the end of [faults]. */
+    open fun invariants(faults: SimFaultSchedule): List<SimInvariant> = StandardInvariants.all(engineConfig.relayBuffer, faults)
+
+    /** Seeded faults for a run of [peers] Peers over [durationMs]. They stop before the run ends. */
+    abstract fun defaultFaults(peers: Int, durationMs: Long): SimFaultSchedule
+
     companion object {
         const val MINUTE = 60_000L
         const val MATCH_CADENCE_MS = 7 * MINUTE
+        const val RELAY_CAP_BYTES = 16 * 1024L
+        const val CORRIDOR_LENGTH = 4
 
         /** Hop distance reachable without a gradient: foreign hops 0..2 spray, and a member always accepts. */
         const val SPRAY_REACH = HawkNetProtocol.SPRAY_MAX_HOPS + 2
+
+        /** A seeded time in the first half of the run, after its first tenth. */
+        private fun firstHalf(durationMs: Long) = SimWhen.Within(durationMs / 10, durationMs / 2)
     }
 }
 
-/** What a scenario's set-up hands back to the shared runner. */
-internal class ScenarioSetup(
+/** Hooks a venue scenario's set-up hands back to the shared run loop. */
+internal class VenueScenarioHooks(
     /** Peers seeded fault targets may pick. */
     val eligible: (SimPeer) -> Boolean = { true },
     /** Peers that start later than t=0, with their start time. */
@@ -327,28 +397,25 @@ internal class ScenarioSetup(
     val metrics: () -> Map<String, Any?>,
 )
 
+/** Builds the venue on [topology], lets the scenario set it up, then runs it to the end and measures. */
 private fun VenueScenarioParams.execute(
     scenario: VenueScenario,
-    defaultDurationMs: Long,
-    engineConfig: MeshEngineConfig = MeshEngineConfig(),
-    setUp: (ScenarioVenue, Long) -> ScenarioSetup,
+    topology: SimTopology = SimTopology.FullMesh(),
+    setUp: (SimVenue, durationMs: Long) -> VenueScenarioHooks,
 ): VenueScenarioResult {
-    val wallStart = System.nanoTime()
-    val duration = durationMs ?: defaultDurationMs
-    val builder = ScenarioVenue(this, engineConfig)
-    val setup = setUp(builder, duration)
-    val venue = builder.venue
-    venue.use {
-        venue.installFaults(setup.eligible)
-        venue.peers.forEach { if (it !in setup.deferredStarts) it.engine.start() }
-        setup.deferredStarts.forEach { (peer, at) -> venue.startAt(peer, at) }
+    val duration = durationMs ?: scenario.defaultDurationMs
+    SimVenue(seed, topology, radio.build(), faults, probes).use { venue ->
+        val hooks = setUp(venue, duration)
+        venue.installFaults(hooks.eligible)
+        venue.peers.forEach { if (it !in hooks.deferredStarts) it.engine.start() }
+        hooks.deferredStarts.forEach { (peer, at) -> venue.startAt(peer, at) }
         val lastPublish = venue.channels.flatMap { it.publishedAtMs.values }.maxOrNull() ?: 0L
         val plan = VenuePlan(venue, lastPublish)
         probes.forEach { it.attach(venue.sim) }
         var convergedAtMs: Long? = null
         while (venue.sim.nowMs < duration) {
             venue.sim.runFor(minOf(sampleIntervalMs, duration - venue.sim.nowMs))
-            setup.sample()
+            hooks.sample()
             if (convergedAtMs == null && plan.isConverged(venue.sim)) convergedAtMs = venue.sim.nowMs
             probes.forEach { it.onSample(venue.sim, plan) }
         }
@@ -358,20 +425,15 @@ private fun VenueScenarioParams.execute(
             val expected = ch.expectedUuids.toSet()
             ch.members.sumOf { m -> venue.recordUuids(m, ch).count { it in expected } }
         }
-        val metrics = setup.metrics()
         return VenueScenarioResult(
-            scenario = scenario.name,
-            seed = seed,
             peerCount = venue.peers.size,
-            virtualMs = venue.sim.nowMs,
-            wallMs = (System.nanoTime() - wallStart) / 1_000_000L,
             traceHash = venue.sim.traceHash,
             eventCount = venue.sim.eventCount,
             deliveryRatio = if (pairs == 0) 1.0 else delivered.toDouble() / pairs,
             convergedAtMs = convergedAtMs,
             subscribedRecordRemovals = venue.subscribedRecordRemovals,
             faultTimeline = venue.faultRuntime.timeline.toList(),
-            metrics = metrics,
+            metrics = hooks.metrics(),
         )
     }
 }
@@ -394,37 +456,9 @@ private class VenuePlan(private val venue: SimVenue, override val quietAfterMs: 
 }
 
 /**
- * Lets a scenario pick its topology before the [SimVenue] (and its [MeshSim]) exists; the venue is built
- * on first use. Delegates the venue API scenarios use.
- */
-internal class ScenarioVenue(private val params: VenueScenarioParams, private val engineConfig: MeshEngineConfig) {
-    private var topology: SimTopology = SimTopology.FullMesh()
-    private var built: SimVenue? = null
-
-    val venue: SimVenue
-        get() = built ?: SimVenue(params.seed, topology, params.radioModel(), params.faults, params.probes).also { built = it }
-
-    fun useTopology(topology: SimTopology) {
-        check(built == null) { "Pick the topology before adding Peers" }
-        this.topology = topology
-    }
-
-    val sim: MeshSim get() = venue.sim
-    val peers: List<SimPeer> get() = venue.peers
-    val relayRecordRemovals: Int get() = venue.relayRecordRemovals
-
-    fun addPeers(count: Int) = venue.addPeers(count, engineConfig)
-    fun channel(name: String) = venue.channel(name)
-    fun join(peer: SimPeer, channel: SimVenueChannel) = venue.join(peer, channel)
-    fun publish(peer: SimPeer, channel: SimVenueChannel, atMs: Long, payloadBytes: Int = 0) = venue.publish(peer, channel, atMs, payloadBytes)
-    fun recordUuids(peer: SimPeer, channel: SimVenueChannel) = venue.recordUuids(peer, channel)
-    fun deliveryRatio(channel: SimVenueChannel) = venue.deliveryRatio(channel)
-}
-
-/**
  * Stand seating: Peer i sits at column `i % columns`, row `i / columns`, one seat apart. A Peer hears every
  * Peer within [rangeSeats] seats in both directions (Chebyshev distance), so hop distance = seat distance
- * when [rangeSeats] is 1. RSSI falls 4 dB per seat from -50 dBm (placeholder until #67's path-loss model).
+ * when [rangeSeats] is 1. RSSI falls 4 dB per seat from -50 dBm (a placeholder; [PlacedTopology] is the path-loss model).
  */
 internal class SimSeatingGrid(val columns: Int, val rows: Int, private val rangeSeats: Int) : SimTopology {
     val seats: Int get() = columns * rows

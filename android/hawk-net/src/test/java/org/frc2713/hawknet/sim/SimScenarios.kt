@@ -2,40 +2,57 @@ package org.frc2713.hawknet.sim
 
 import org.frc2713.hawknet.RelayBufferConfig
 
-/** Inputs every registered scenario is built from. */
+/**
+ * Inputs every registered scenario is built from. A run replays from its scenario name, these and the
+ * commit; [SimRunner.replayCommand] prints all of them.
+ */
 internal data class SimRunParams(
     val seed: Long,
     val peers: Int,
     val durationMs: Long,
+    val radio: SimRadioConfig = SimRadioConfig.Ideal,
+    /** Run the scenario's default seeded fault schedule ([SimScenarioSpec.faultsFor]). */
+    val faults: Boolean = false,
+)
+
+/** What one run of a scenario hands back to the runner. */
+internal data class SimScenarioOutcome(
+    val traceHash: String,
+    /** Scenario-specific results, written as `scenarioMetrics` in the metrics JSON. */
+    val metrics: Map<String, Any?> = emptyMap(),
 )
 
 /**
- * A built scenario plus the invariants its runs must hold. [runWith] runs it once with the given probes
- * (metrics and invariants) attached and returns the run's trace hash.
+ * A scenario built for one run, plus the invariants that run must hold. [runWith] runs it once with the
+ * given probes (metrics and invariants) attached.
  */
-internal class SimScenarioSetup(
+internal class RunnableSimScenario(
     val invariants: List<SimInvariant>,
     /** Relay Buffer config the Peers run with (tells Relay Buffer evictions from TTL expiries in metrics). */
     val relayConfig: RelayBufferConfig = RelayBufferConfig(),
-    val runWith: (probes: List<SimProbe>) -> String,
+    val runWith: (probes: List<SimProbe>) -> SimScenarioOutcome,
 ) {
     /** A [MeshSimScenario]; probes are appended to its own. */
     constructor(scenario: MeshSimScenario, invariants: List<SimInvariant>) : this(
         invariants = invariants,
         relayConfig = scenario.engineConfig.relayBuffer,
-        runWith = { probes -> scenario.copy(probes = scenario.probes + probes).run().traceHash },
+        runWith = { probes -> SimScenarioOutcome(scenario.copy(probes = scenario.probes + probes).run().traceHash) },
     )
 
-    /** A #68 venue scenario. */
-    constructor(scenario: VenueScenario, params: VenueScenarioParams, invariants: List<SimInvariant>) : this(
-        invariants = invariants,
-        runWith = { probes -> scenario.run(params.copy(probes = params.probes + probes)).traceHash },
+    /** A venue scenario with its own invariants ([VenueScenario.invariants]) for [params]' faults. */
+    constructor(scenario: VenueScenario, params: VenueScenarioParams) : this(
+        invariants = scenario.invariants(params.faults),
+        relayConfig = scenario.engineConfig.relayBuffer,
+        runWith = { probes ->
+            val result = scenario.run(params.copy(probes = params.probes + probes))
+            SimScenarioOutcome(result.traceHash, result.toMap())
+        },
     )
 }
 
 /**
- * A named scenario the runner can look up. [build] must derive everything from [SimRunParams]
- * (all randomness from the seed) so a run replays from `scenario + peers + seed + durationMs + commit`.
+ * A named scenario the runner can look up. [build] must derive everything from [SimRunParams] and the
+ * fault schedule (all randomness from the seed) so a run replays from its replay command and commit.
  */
 internal class SimScenarioSpec(
     val name: String,
@@ -43,12 +60,23 @@ internal class SimScenarioSpec(
     val description: String,
     val defaultPeers: Int,
     val defaultDurationMs: Long,
-    val build: (SimRunParams) -> SimScenarioSetup,
-)
+    /** The seeded faults a run with [SimRunParams.faults] gets. They must stop, so convergence has a bound. */
+    private val defaultFaults: (SimRunParams) -> SimFaultSchedule = { SimFaultSchedule.NONE },
+    private val build: (SimRunParams, SimFaultSchedule) -> RunnableSimScenario,
+) {
+    fun faultsFor(params: SimRunParams): SimFaultSchedule = if (params.faults) defaultFaults(params) else SimFaultSchedule.NONE
+
+    fun build(params: SimRunParams): RunnableSimScenario {
+        val faults = faultsFor(params)
+        require(!params.faults || faults.faults.isNotEmpty()) { "Scenario '$name' has no default fault schedule" }
+        return build(params, faults)
+    }
+}
 
 /**
  * Registry of scenarios by name, used by [SimRunner] (`./gradlew :hawk-net:simRun -Pscenario=<name>`).
- * Built-in scenarios register in `init`; venue scenarios (#68) add a `register(...)` line there.
+ * `init` registers [fullyConnected] and one [venue] spec per [VenueScenario] entry, so a new venue
+ * scenario registers itself; any other scenario needs its own `register(...)` line in `init`.
  */
 internal object SimScenarios {
     private val specs = LinkedHashMap<String, SimScenarioSpec>()
@@ -71,65 +99,52 @@ internal object SimScenarios {
     /** Registry name of a venue scenario: `STATIC_STAND` -> `static-stand`. */
     fun nameOf(scenario: VenueScenario) = scenario.name.lowercase().replace('_', '-')
 
-    /**
-     * A #68 venue scenario with the standard invariants, bounded convergence measured from its last
-     * publish. Dense-crowd routing drops bounded convergence: whether focus routing converges there is
-     * what the scenario measures, not an invariant. Default sizes are small enough for a sweep.
-     */
+    /** A venue scenario with its own defaults, invariants and fault schedule. */
     fun venue(scenario: VenueScenario) = SimScenarioSpec(
         name = nameOf(scenario),
-        description = "${scenario.stresses}. Scenario checks: ${scenario.invariants.joinToString("; ")}.",
-        defaultPeers = VENUE_DEFAULT_PEERS.getValue(scenario),
-        defaultDurationMs = VENUE_DEFAULT_DURATION_MS.getValue(scenario),
-    ) { p ->
-        val invariants = SimInvariants.standard().let { all ->
-            if (scenario == VenueScenario.DENSE_CROWD_ROUTING) all.filterNot { it is SimInvariants.BoundedConvergence } else all
-        }
-        SimScenarioSetup(scenario, VenueScenarioParams(seed = p.seed, peerCount = p.peers, durationMs = p.durationMs), invariants)
+        description = "${scenario.stresses}. Invariants: ${scenario.invariants(SimFaultSchedule.NONE).joinToString { it.name }}.",
+        defaultPeers = scenario.defaultPeers,
+        defaultDurationMs = scenario.defaultDurationMs,
+        defaultFaults = { p -> scenario.defaultFaults(p.peers, p.durationMs) },
+    ) { p, faults ->
+        RunnableSimScenario(
+            scenario,
+            VenueScenarioParams(seed = p.seed, peerCount = p.peers, durationMs = p.durationMs, radio = p.radio, faults = faults),
+        )
     }
 
-    private val VENUE_DEFAULT_PEERS = mapOf(
-        VenueScenario.STATIC_STAND to 30,
-        VenueScenario.MANY_PUBLISHERS to 12,
-        VenueScenario.RELAY_BUFFER_PRESSURE to 10,
-        VenueScenario.LATE_JOINER to 6,
-        VenueScenario.SPARSE_BRIDGE to 11,
-        VenueScenario.DENSE_CROWD_ROUTING to 24,
-    )
-
-    private val VENUE_DEFAULT_DURATION_MS = mapOf(
-        VenueScenario.STATIC_STAND to 30 * 60_000L,
-        VenueScenario.MANY_PUBLISHERS to 30 * 60_000L,
-        VenueScenario.RELAY_BUFFER_PRESSURE to 10 * 60_000L,
-        VenueScenario.LATE_JOINER to 25 * 60_000L,
-        VenueScenario.SPARSE_BRIDGE to 10 * 60_000L,
-        VenueScenario.DENSE_CROWD_ROUTING to 15 * 60_000L,
-    )
-
     /**
-     * The simulator's baseline: every Peer hears every other on an ideal radio and joins one Channel;
-     * 10% of Peers (at least 1, at most 20) each publish 2 Records in the first 10 s.
+     * The simulator's baseline: every Peer hears every other and joins one Channel; 10% of Peers (at
+     * least 1, at most 20) each publish 2 Records in the first 10 s. Default faults: frame loss,
+     * reordering and mid-session disconnects for the first 30 s.
      */
     fun fullyConnected() = SimScenarioSpec(
         name = "fully-connected",
-        description = "Full mesh, ideal radio, one shared Channel, publishes in the first 10 s. " +
+        description = "Full mesh, one shared Channel, publishes in the first 10 s. " +
             "Stresses Sync Session scheduling and digest convergence at density. Checks all standard invariants.",
         defaultPeers = 50,
         defaultDurationMs = 3 * 60_000L,
-    ) { p ->
-        SimScenarioSetup(
+        defaultFaults = {
+            SimFaultSchedule(
+                SimFault.FrameLoss(dropProbability = 0.05, reorderProbability = 0.05, window = SimWindow(0L, 30_000L)),
+                SimFault.MidSessionDisconnect(probability = 0.2, maxDelayMs = 1_000L, window = SimWindow(0L, 30_000L)),
+            )
+        },
+    ) { p, faults ->
+        RunnableSimScenario(
             scenario = MeshSimScenario(
                 seed = p.seed,
                 peerCount = p.peers,
                 topology = SimTopology.FullMesh(),
                 durationMs = p.durationMs,
                 workload = SimWorkload.SharedChannel(publishers = (p.peers / 10).coerceIn(1, 20), recordsPerPublisher = 2),
+                radioModel = p.radio.build(),
+                faults = faults,
             ),
-            invariants = SimInvariants.standard(),
+            invariants = StandardInvariants.all(faults = faults),
         )
     }
 
-    // Last, so the default maps above are initialised before scenarios register.
     init {
         register(fullyConnected())
         VenueScenario.entries.forEach { register(venue(it)) }

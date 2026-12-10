@@ -17,7 +17,7 @@ import org.frc2713.hawknet.protocol.HawkNetProtocol
  * and delivery checks. Every check reads Peers through [org.frc2713.hawknet.engine.MeshEngine]'s
  * external API (`observeRecords`, `stats`) or the store seam.
  *
- * [radioModel] defaults to the ideal radio; pass #67's dense model here to rerun a scenario on it.
+ * [radioModel] defaults to the ideal radio; pass a [DenseRadioModel] to rerun a scenario on the dense radio.
  */
 internal class SimVenue(
     seed: Long,

@@ -19,6 +19,17 @@ internal class SimFaultSchedule(val faults: List<SimFault>) {
 
     operator fun plus(other: SimFaultSchedule) = SimFaultSchedule(faults + other.faults)
 
+    /**
+     * Latest virtual ms at which any fault can still be active (seeded times count at their upper bound),
+     * 0 for no faults, or null when a fault never stops (an open-ended [SimWindow]).
+     */
+    val endMs: Long?
+        get() {
+            var end = 0L
+            for (fault in faults) end = maxOf(end, fault.endMs ?: return null)
+            return end
+        }
+
     companion object {
         val NONE = SimFaultSchedule(emptyList())
     }
@@ -28,8 +39,12 @@ internal class SimFaultSchedule(val faults: List<SimFault>) {
 internal sealed interface SimWhen {
     fun resolve(random: SplittableRandom): Long
 
+    /** The latest time [resolve] can return. */
+    val latestMs: Long
+
     data class At(val ms: Long) : SimWhen {
         override fun resolve(random: SplittableRandom) = ms
+        override val latestMs get() = ms
     }
 
     data class Within(val fromMs: Long, val untilMs: Long) : SimWhen {
@@ -38,12 +53,16 @@ internal sealed interface SimWhen {
         }
 
         override fun resolve(random: SplittableRandom) = fromMs + random.nextLong(untilMs - fromMs)
+        override val latestMs get() = untilMs - 1
     }
 }
 
 /** A virtual-time window `[fromMs, untilMs)`. */
 internal data class SimWindow(val fromMs: Long = 0L, val untilMs: Long = Long.MAX_VALUE) {
     operator fun contains(ms: Long) = ms >= fromMs && ms < untilMs
+
+    /** [untilMs], or null for a window that never closes. */
+    val endMs: Long? get() = untilMs.takeIf { it != Long.MAX_VALUE }
 
     companion object {
         val ALWAYS = SimWindow()
@@ -90,6 +109,9 @@ internal sealed interface SimFault {
     /** Seed sub-stream label prefix and trace label prefix. */
     val kind: String
 
+    /** Latest virtual ms at which this fault can still be active, or null if it never stops. */
+    val endMs: Long?
+
     enum class ChurnMode {
         /** `engine.stop()`, then `engine.start()` after the downtime. */
         STOP_START,
@@ -112,6 +134,7 @@ internal sealed interface SimFault {
         val window: SimWindow = SimWindow.ALWAYS,
     ) : SimFault {
         override val kind = "frames"
+        override val endMs get() = window.endMs
     }
 
     /** Each link opened during [window] is severed with [probability], a seeded `0..maxDelayMs` after it opens. */
@@ -121,6 +144,7 @@ internal sealed interface SimFault {
         val window: SimWindow = SimWindow.ALWAYS,
     ) : SimFault {
         override val kind = "disconnect"
+        override val endMs get() = window.endMs
     }
 
     /**
@@ -133,6 +157,7 @@ internal sealed interface SimFault {
         val healAfterMs: Long,
     ) : SimFault {
         override val kind = "partition"
+        override val endMs get() = at.latestMs + healAfterMs
     }
 
     /**
@@ -145,6 +170,7 @@ internal sealed interface SimFault {
         val lossProbability: Double,
     ) : SimFault {
         override val kind = "interference"
+        override val endMs get() = at.latestMs + durationMs
     }
 
     /** Pushes [state] (battery, charging) through each target's power-state provider at [at]. */
@@ -154,6 +180,7 @@ internal sealed interface SimFault {
         val state: DevicePowerState,
     ) : SimFault {
         override val kind = "power"
+        override val endMs get() = at.latestMs
     }
 
     /** Calls `setRelayRole(role)` on each target at [at]. */
@@ -163,6 +190,7 @@ internal sealed interface SimFault {
         val role: HawkNetRelayRole,
     ) : SimFault {
         override val kind = "role"
+        override val endMs get() = at.latestMs
     }
 
     /** Peer churn: each target goes down at its own seeded time and comes back [downtimeMs] later. */
@@ -173,6 +201,7 @@ internal sealed interface SimFault {
         val downtimeMs: Long,
     ) : SimFault {
         override val kind = "churn"
+        override val endMs get() = at.latestMs + downtimeMs
     }
 }
 
