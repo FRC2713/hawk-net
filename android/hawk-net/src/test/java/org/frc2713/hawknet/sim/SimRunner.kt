@@ -13,6 +13,8 @@ internal data class SimRunRequest(
     val radio: String = SimRadioConfig.Ideal.name,
     /** Run the scenario's default fault schedule (`-Pfaults=true`). */
     val faults: Boolean = false,
+    /** Attach a [SimPathTracer] and write `routingTrace` (`-Ptrace=false` leaves it out of large runs). */
+    val trace: Boolean = true,
 )
 
 internal data class SimRunReport(
@@ -76,7 +78,8 @@ internal data class SimSweepReport(val runs: List<SimRunReport>) {
 /**
  * Runs registered scenarios with metrics and invariant checks. Entry point for
  * `./gradlew :hawk-net:simRun -Pscenario=<name> [-Ppeers=N] -Pseed=S | -Pseeds=A..B [-PdurationMs=D]
- * [-Pradio=ideal|dense] [-Pfaults=true] [-Pout=dir]`.
+ * [-Pradio=ideal|dense] [-Pfaults=true] [-Ptrace=false] [-Pjson=all] [-Pout=dir]`. A sweep writes JSON for
+ * failing seeds only, or for every seed with `-Pjson=all`.
  */
 internal object SimRunner {
 
@@ -92,7 +95,8 @@ internal object SimRunner {
         val wallStart = System.nanoTime()
         val scenario = spec.build(params)
         val metrics = SimMetrics(relayConfig = scenario.relayConfig)
-        val outcome = runCatching { scenario.runWith(listOf(metrics) + scenario.invariants) }
+        val tracer = if (request.trace) SimPathTracer() else null
+        val outcome = runCatching { scenario.runWith(listOfNotNull(metrics, tracer) + scenario.invariants) }
         val wallMs = (System.nanoTime() - wallStart) / 1_000_000L
         val commit = gitCommit
         val violations = scenario.invariants.flatMap { it.violations }
@@ -112,7 +116,10 @@ internal object SimRunner {
                 "violations" to scenario.invariants.associate { it.name to it.violationCount },
                 "replay" to replayCommand(spec.name, params),
             )
-            SimJson.write(metrics.toMap(run) + ("scenarioMetrics" to scenarioMetrics))
+            SimJson.write(
+                metrics.toMap(run) + ("scenarioMetrics" to scenarioMetrics) +
+                    (tracer?.let { mapOf("routingTrace" to it.toMap()) } ?: emptyMap()),
+            )
         } else {
             null
         }
@@ -145,6 +152,7 @@ internal object SimRunner {
         durationMs = args["durationMs"]?.toLong(),
         radio = args["radio"] ?: SimRadioConfig.Ideal.name,
         faults = args["faults"]?.toBooleanStrict() ?: false,
+        trace = args["trace"]?.toBooleanStrict() ?: true,
     )
 
     /** `-Pname=value` (or `name=value`) tokens of a command line, keyed by name. */
@@ -187,7 +195,7 @@ internal object SimRunner {
             System.err.println(
                 "${it.message}\n" +
                     "usage: simRun -Pscenario=<name> [-Ppeers=N] (-Pseed=S | -Pseeds=A..B) [-PdurationMs=D] " +
-                    "[-Pradio=${SimRadioConfig.NAMES.joinToString("|")}] [-Pfaults=true] [-Pout=dir]\n" +
+                    "[-Pradio=${SimRadioConfig.NAMES.joinToString("|")}] [-Pfaults=true] [-Ptrace=false] [-Pjson=all] [-Pout=dir]\n" +
                     "scenarios: ${SimScenarios.names.joinToString()}",
             )
             exitProcess(2)
@@ -195,7 +203,7 @@ internal object SimRunner {
         val ok = if (args["seeds"] != null) {
             val report = sweep(request, parseSeeds(args.getValue("seeds"))) {
                 println(it.summary())
-                if (!it.passed) writeJson(outDir, it)
+                if (!it.passed || args["json"] == "all") writeJson(outDir, it)
             }
             println(report.summary())
             report.passed

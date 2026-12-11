@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesh propagation report</title>
+<style>
+:root {
+  color-scheme: light;
+  --surface-0: #f7f7f5;
+  --surface-1: #ffffff;
+  --border: #dedede;
+  --grid: #ececec;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --unreached: #c9c9c9;
+  --spray: #257de0;       /* categorical slot 1 */
+  --focus: #f47230;       /* categorical slot 2 */
+  --member: #00b894;      /* categorical slot 3 */
+  --run-a: #257de0;
+  --run-b: #f47230;
+  --critical: #d03b3b;
+  --path: #191919;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #333333;
+    --grid: #2a2a2a;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --unreached: #4a4a4a;
+    --spray: #338ced;
+    --focus: #e76624;
+    --member: #00a888;
+    --run-a: #338ced;
+    --run-b: #e76624;
+    --critical: #f06a6a;
+    --path: #efefef;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #111111;
+  --surface-1: #191919;
+  --border: #333333;
+  --grid: #2a2a2a;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --unreached: #4a4a4a;
+  --spray: #338ced;
+  --focus: #e76624;
+  --member: #00a888;
+  --run-a: #338ced;
+  --run-b: #e76624;
+  --critical: #f06a6a;
+  --path: #efefef;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface-0); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 22px; margin: 4px 0 12px; }
+h2 { font-size: 16px; margin: 0 0 8px; }
+section { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin: 0 0 16px; }
+.muted { color: var(--text-secondary); }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 500; }
+.scroll { overflow-x: auto; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.tile { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .k { color: var(--text-secondary); font-size: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 10px; }
+.controls label { display: flex; gap: 6px; align-items: center; }
+select, button, input[type=range] { font: inherit; color: inherit; }
+select, button { background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
+input[type=range] { width: min(420px, 60vw); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--text-secondary); font-size: 12px; margin: 6px 0; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.sw.sq { border-radius: 2px; }
+.sw.ring { background: transparent !important; border: 2px solid var(--critical); }
+canvas { width: 100%; display: block; background: var(--surface-1); border: 1px solid var(--grid); border-radius: 6px; touch-action: none; }
+.pane h3 { font-size: 13px; margin: 0 0 6px; color: var(--text-secondary); font-weight: 500; }
+svg text { fill: var(--text-secondary); font-size: 13px; }
+svg .axis { stroke: var(--border); }
+svg .gridline { stroke: var(--grid); }
+#tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none; z-index: 10; max-width: 320px; }
+details { margin-top: 6px; }
+summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; }
+.err { color: var(--critical); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mesh propagation report</h1>
+  <p class="muted" id="subtitle"></p>
+  <section><h2>Run parameters</h2><div class="scroll" id="params"></div></section>
+  <section><h2>Summary</h2><div class="tiles" id="tiles"></div></section>
+  <section>
+    <h2>Propagation playback</h2>
+    <div class="controls">
+      <label>Record <select id="record"></select></label>
+      <button id="play" type="button">Play</button>
+      <label><input id="time" type="range" min="0" max="1000" value="1000"> <span id="clock"></span></label>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--spray)"></i>Spray</span>
+      <span><i class="sw" style="background:var(--focus)"></i>Focus</span>
+      <span><i class="sw" style="background:var(--member)"></i>Member Sync</span>
+      <span><i class="sw" style="background:var(--unreached)"></i>Not reached yet</span>
+      <span><i class="sw sq" style="background:var(--text-primary)"></i>Publisher</span>
+      <span><i class="sw" style="background:transparent;border:2px solid var(--text-secondary)"></i>Subscriber</span>
+      <span><i class="sw ring"></i>Subscriber missed at end of run</span>
+    </div>
+    <div class="grid2" id="panes"></div>
+    <p class="muted" id="playnote"></p>
+    <div id="diff"></div>
+  </section>
+  <section>
+    <h2>Path view</h2>
+    <div class="controls"><label>Subscriber copy <select id="copy"></select></label></div>
+    <p class="muted">The chosen copy's path is drawn on the playback map. Gradients are the Manifest values each side advertised on the link (hops to subscriber / encounter score).</p>
+    <div class="grid2" id="paths"></div>
+  </section>
+  <section>
+    <h2>By hop distance</h2>
+    <p class="muted">Hop distance is the shortest path on the topology when the Record was published. "none" means no path existed then (for example the pit before a walker crossed).</p>
+    <div class="grid2" id="charts-hop"></div>
+  </section>
+  <section>
+    <h2>Relay Buffer over time</h2>
+    <div class="grid2" id="charts-time"></div>
+  </section>
+</main>
+<div id="tip" role="tooltip"></div>
+<!--RUN-DATA-->
+<script>
+"use strict";
+const KIND_NAMES = ["origin", "memberSync", "spray", "focus", "promoted", "unknown"];
+const KIND_LABEL = { origin: "Publisher", memberSync: "Member Sync", spray: "Spray", focus: "Focus", promoted: "Promoted on join", unknown: "Unknown" };
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const kindColor = (k) => ({ memberSync: css("--member"), spray: css("--spray"), focus: css("--focus") }[k] || css("--text-secondary"));
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) (k === "text" ? (n.textContent = v) : n.setAttribute(k, v));
+  kids.forEach((c) => n.append(c));
+  return n;
+};
+const fmt = (v, digits = 3) => v == null ? "–" : typeof v === "number" ? (Number.isInteger(v) ? v.toLocaleString() : Number(v.toPrecision(digits)).toLocaleString()) : String(v);
+const compact = (v) => { const a = Math.abs(v); return a >= 1e9 ? (v / 1e9).toFixed(1) + "G" : a >= 1e6 ? (v / 1e6).toFixed(1) + "M" : a >= 1e4 ? (v / 1e3).toFixed(0) + "k" : fmt(Math.round(v)); };
+const secs = (ms) => ms == null ? "–" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " s";
+
+function load(id) {
+  const node = document.getElementById(id);
+  return node ? JSON.parse(node.textContent) : null;
+}
+const runA = load("run-a");
+const runB = load("run-b");
+const runs = runB ? [runA, runB] : [runA];
+const labels = runB ? ["Baseline", "Run"] : ["Run"];
+const runColors = () => runB ? [css("--run-a"), css("--run-b")] : [css("--run-a")];
+
+// ---------- derived data ----------
+function prepare(run) {
+  const trace = run.routingTrace || { channels: [], copies: [], records: [], kinds: KIND_NAMES };
+  const kinds = trace.kinds || KIND_NAMES;
+  const members = new Map(trace.channels.map((c) => [c.channelIdHex, c.members]));
+  const layout = (run.scenarioMetrics || {}).layout;
+  const peers = run.run.peers;
+  const n = layout ? layout.x.length : Math.max(peers, 1);
+  let xs, ys;
+  if (layout) { xs = layout.x; ys = layout.y; } else {
+    const cols = Math.ceil(Math.sqrt(n));
+    xs = Array.from({ length: n }, (_, i) => i % cols);
+    ys = Array.from({ length: n }, (_, i) => Math.floor(i / cols));
+  }
+  const walkers = new Map(((layout && layout.walkers) || []).map((w) => [w.peer, w]));
+  const perChannel = new Map();
+  const records = trace.records.map((r) => {
+    const i = perChannel.get(r.channelIdHex) || 0;
+    perChannel.set(r.channelIdHex, i + 1);
+    const a = r.arrivals;
+    const firstAt = new Float64Array(n).fill(Infinity);
+    const firstKind = new Array(n).fill(null);
+    const firstHop = new Int32Array(n);
+    const deliveredAt = new Float64Array(n).fill(Infinity);
+    for (let j = 0; j < a.peer.length; j++) {
+      const p = a.peer[j];
+      if (a.atMs[j] < firstAt[p]) { firstAt[p] = a.atMs[j]; firstKind[p] = kinds[a.kind[j]]; firstHop[p] = a.hopCount[j]; }
+      if (!a.relay[j] && a.atMs[j] < deliveredAt[p]) deliveredAt[p] = a.atMs[j];
+    }
+    const subs = (members.get(r.channelIdHex) || []).filter((m) => m !== r.origin);
+    return { ...r, key: r.channelIdHex + "#" + i, label: `Channel ${r.channelIdHex.slice(0, 6)} #${i + 1}, published ${secs(r.publishedAtMs)} by Peer ${r.origin}`, firstAt, firstKind, firstHop, deliveredAt, subs };
+  });
+  const byKey = new Map(records.map((r) => [r.key, r]));
+  const copies = trace.copies.map((c) => ({ ...c, record: records.find((r) => r.uuid === c.uuid && r.channelIdHex === c.channelIdHex) }));
+  const role = layout && layout.role;
+  // An empty band of the venue (the stands-to-pit gap) is drawn GAP_DRAWN units tall instead of to scale.
+  const gap = layout && layout.gapY;
+  const GAP_DRAWN = 12;
+  const mapY = !gap ? (y) => y : (y) => y <= gap[0] ? y : y >= gap[1] ? y - (gap[1] - gap[0]) + GAP_DRAWN : gap[0] + (y - gap[0]) / (gap[1] - gap[0]) * GAP_DRAWN;
+  return { run, trace, records, byKey, copies, xs, ys, walkers, n, role, gap, mapY, endMs: run.run.virtualMs || run.run.durationMs };
+}
+const data = runs.map(prepare);
+
+function positionAt(d, p, t) {
+  const w = d.walkers.get(p);
+  if (!w) return [d.xs[p], d.mapY(d.ys[p])];
+  let i = 0;
+  while (i + 1 < w.atMs.length && w.atMs[i + 1] <= t) i++;
+  if (i + 1 >= w.atMs.length || t <= w.atMs[0]) return [w.x[Math.min(i, w.x.length - 1)], d.mapY(w.y[Math.min(i, w.y.length - 1)])];
+  const f = (t - w.atMs[i]) / (w.atMs[i + 1] - w.atMs[i]);
+  return [w.x[i] + (w.x[i + 1] - w.x[i]) * f, d.mapY(w.y[i] + (w.y[i + 1] - w.y[i]) * f)];
+}
+
+// ---------- tooltip ----------
+const tip = document.getElementById("tip");
+function showTip(e, html) {
+  tip.innerHTML = html;
+  tip.style.display = "block";
+  const x = Math.min(e.clientX + 12, window.innerWidth - tip.offsetWidth - 8);
+  const y = Math.min(e.clientY + 12, window.innerHeight - tip.offsetHeight - 8);
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+const hideTip = () => (tip.style.display = "none");
+
+// ---------- parameters ----------
+function renderParams() {
+  const rows = [
+    ["Scenario", (r) => r.scenario], ["Peers", (r) => r.peers], ["Seed", (r) => r.seed], ["Radio", (r) => r.radio],
+    ["Commit", (r) => r.commit || "unknown"],
+    ["Options", (r) => `durationMs=${r.durationMs} faults=${r.faults}` + (r.options ? " " + Object.entries(r.options).map(([k, v]) => `${k}=${v}`).join(" ") : "")],
+    ["Replay", (r) => r.replay], ["Trace hash", (r) => (r.traceHash || "").slice(0, 16)],
+  ];
+  const t = el("table");
+  const head = el("tr", {}, el("th", { text: "" }));
+  labels.forEach((l) => head.append(el("th", { text: l })));
+  t.append(head);
+  rows.forEach(([name, f]) => {
+    const tr = el("tr", {}, el("th", { text: name }));
+    runs.forEach((r) => tr.append(el("td", { text: String(f(r.run)) })));
+    t.append(tr);
+  });
+  document.getElementById("params").append(t);
+  document.getElementById("subtitle").textContent = runB
+    ? `Compare mode: ${runA.run.scenario}, seed ${runA.run.seed}, ${runA.run.peers} Peers. Baseline vs run.`
+    : `${runA.run.scenario}, seed ${runA.run.seed}, ${runA.run.peers} Peers.`;
+}
+
+// ---------- summary ----------
+function renderTiles() {
+  const metrics = [
+    ["Delivery ratio", (r) => r.delivery.deliveryRatio],
+    ["Bytes per delivered Record", (r) => r.wire.bytesPerDeliveredRecord],
+    ["Relay Buffer p95 per Peer (bytes)", (r) => r.relayBuffer.peerBytes && r.relayBuffer.peerBytes.p95],
+    ["Propagation latency p50", (r) => r.latency.propagationMs.p50, secs],
+    ["Copies traced", (r) => (r.routingTrace ? r.routingTrace.copies.length : null)],
+  ];
+  const near = runA.scenarioMetrics && runA.scenarioMetrics.near;
+  if (near) {
+    metrics.push(["In-group delivery", (r) => r.scenarioMetrics.near.deliveryRatio]);
+    metrics.push(["Pit delivery", (r) => r.scenarioMetrics.far.deliveryRatio]);
+    metrics.push(["Pit delivery within deadline", (r) => r.scenarioMetrics.far.deliveredWithinDeadlineRatio]);
+  }
+  const host = document.getElementById("tiles");
+  metrics.forEach(([name, f, show = fmt]) => {
+    const vals = runs.map((r) => { try { return f(r); } catch (_) { return null; } });
+    const v = el("div", { class: "v", text: vals.map((x) => show(x)).join(" → ") });
+    host.append(el("div", { class: "tile" }, v, el("div", { class: "k", text: name + (runB ? " (baseline → run)" : "") })));
+  });
+}
+
+// ---------- playback ----------
+const panes = [];
+const recordSel = document.getElementById("record");
+const timeInput = document.getElementById("time");
+let current = { key: null, copyIndex: -1 };
+
+function renderPlaybackShell() {
+  const keys = data[0].records.map((r) => r.key);
+  data[0].records.forEach((r) => recordSel.append(el("option", { value: r.key, text: r.label })));
+  if (!keys.length) document.getElementById("playnote").textContent = "This run has no traced Records (run simRun without -Ptrace=false).";
+  data.forEach((d, i) => {
+    const canvas = el("canvas", { role: "img", "aria-label": `${labels[i]}: Peers coloured by how they first got the Record` });
+    const pane = el("div", { class: "pane" }, el("h3", { text: labels[i] }), canvas);
+    document.getElementById("panes").append(pane);
+    const state = { d, canvas, bounds: bounds(d), hit: [] };
+    panes.push(state);
+    canvas.addEventListener("mousemove", (e) => hover(state, e));
+    canvas.addEventListener("mouseleave", hideTip);
+  });
+  current.key = keys[0] || null;
+  recordSel.addEventListener("change", () => { current.key = recordSel.value; fillCopies(); draw(); });
+  timeInput.addEventListener("input", draw);
+  let timer = null;
+  const play = document.getElementById("play");
+  play.addEventListener("click", () => {
+    if (timer) { clearInterval(timer); timer = null; play.textContent = "Play"; return; }
+    if (+timeInput.value >= 1000) timeInput.value = 0;
+    play.textContent = "Pause";
+    timer = setInterval(() => {
+      timeInput.value = Math.min(1000, +timeInput.value + 4);
+      draw();
+      if (+timeInput.value >= 1000) { clearInterval(timer); timer = null; play.textContent = "Play"; }
+    }, 40);
+  });
+  new ResizeObserver(draw).observe(document.getElementById("panes"));
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { draw(); renderCharts(); });
+}
+
+function bounds(d) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const take = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+  for (let p = 0; p < d.n; p++) take(d.xs[p], d.mapY(d.ys[p]));
+  d.walkers.forEach((w) => w.x.forEach((x, i) => take(x, d.mapY(w.y[i]))));
+  return { x0, x1: Math.max(x1, x0 + 1), y0, y1: Math.max(y1, y0 + 1) };
+}
+
+function timeNow() {
+  const end = Math.max(...data.map((d) => d.endMs));
+  return (+timeInput.value / 1000) * end;
+}
+
+function draw() {
+  const t = timeNow();
+  document.getElementById("clock").textContent = secs(t);
+  panes.forEach(drawPane);
+  renderDiff(t);
+}
+
+function drawPane(pane) {
+  const { d, canvas } = pane;
+  const r = current.key ? d.byKey.get(current.key) : null;
+  const t = timeNow();
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const b = pane.bounds;
+  const pad = 14;
+  const scale = Math.min((w - 2 * pad) / (b.x1 - b.x0), 520 / (b.y1 - b.y0));
+  const h = Math.max(160, (b.y1 - b.y0) * scale + 2 * pad);
+  canvas.width = w * dpr; canvas.height = h * dpr; canvas.style.height = h + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const px = (x, y) => [pad + (x - b.x0) * scale, pad + (y - b.y0) * scale];
+  const radius = Math.max(2, Math.min(5, scale * 0.35));
+  const subs = new Set(r ? r.subs : []);
+  if (d.gap) {
+    const [, ya] = px(0, d.mapY(d.gap[0])), [, yb] = px(0, d.mapY(d.gap[1]));
+    ctx.strokeStyle = css("--border"); ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+    [ya, yb].forEach((yy) => { ctx.beginPath(); ctx.moveTo(pad, yy); ctx.lineTo(w - pad, yy); ctx.stroke(); });
+    ctx.setLineDash([]);
+    ctx.fillStyle = css("--text-secondary"); ctx.font = "12px system-ui, sans-serif";
+    ctx.fillText(`${Math.round(d.gap[1] - d.gap[0])} m gap, not to scale (stands above, pit below)`, pad + 4, (ya + yb) / 2 + 4);
+  }
+  pane.hit = [];
+  for (let p = 0; p < d.n; p++) {
+    const [x, y] = px(...positionAt(d, p, t));
+    let color = css("--unreached");
+    let how = "not reached yet";
+    if (r && r.firstAt[p] <= t) { color = kindColor(r.firstKind[p]); how = `${KIND_LABEL[r.firstKind[p]] || r.firstKind[p]} at ${secs(r.firstAt[p])}, hop count ${r.firstHop[p]}`; }
+    ctx.fillStyle = color;
+    if (r && p === r.origin) {
+      ctx.fillStyle = css("--text-primary");
+      ctx.fillRect(x - radius - 1, y - radius - 1, 2 * radius + 2, 2 * radius + 2);
+      how = "publisher";
+    } else {
+      ctx.beginPath(); ctx.arc(x, y, radius, 0, 2 * Math.PI); ctx.fill();
+    }
+    if (subs.has(p)) {
+      const missed = !(r.deliveredAt[p] < Infinity);
+      ctx.lineWidth = missed ? 2 : 1.25;
+      ctx.strokeStyle = missed ? css("--critical") : css("--text-secondary");
+      ctx.beginPath(); ctx.arc(x, y, radius + 2.5, 0, 2 * Math.PI); ctx.stroke();
+      if (missed) how += " · subscriber, missed by end of run";
+      else how += ` · subscriber, delivered at ${secs(r.deliveredAt[p])}`;
+    }
+    pane.hit.push([x, y, p, how]);
+  }
+  // Path of the selected copy, drawn over the dots.
+  const copy = selectedCopy(d);
+  if (copy) {
+    ctx.strokeStyle = css("--path"); ctx.lineWidth = 2;
+    ctx.beginPath();
+    copy.hops.forEach((hop, i) => {
+      const [x0, y0] = px(...positionAt(d, hop.from, hop.atMs));
+      const [x1, y1] = px(...positionAt(d, hop.to, hop.atMs));
+      if (i === 0) ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+    });
+    ctx.stroke();
+  }
+}
+
+function hover(pane, e) {
+  const rect = pane.canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  let best = null, bestD = 100;
+  for (const h of pane.hit) {
+    const dd = (h[0] - mx) ** 2 + (h[1] - my) ** 2;
+    if (dd < bestD) { bestD = dd; best = h; }
+  }
+  if (!best) return hideTip();
+  const role = pane.d.role ? ` (${pane.d.role[best[2]]})` : "";
+  showTip(e, `<b>Peer ${best[2]}</b>${role}<br>${best[3]}`);
+}
+
+function renderDiff(t) {
+  const host = document.getElementById("diff");
+  host.innerHTML = "";
+  if (!runB || !current.key) return;
+  const [ra, rb] = data.map((d) => d.byKey.get(current.key));
+  if (!ra || !rb) { host.append(el("p", { class: "muted", text: "This Record has no counterpart in the other run." })); return; }
+  const rows = [];
+  ra.subs.forEach((p) => {
+    const a = ra.deliveredAt[p], b = rb.deliveredAt[p];
+    if (a === b) return;
+    rows.push([p, a, b]);
+  });
+  const reachedA = ra.firstAt.filter((x) => x <= t).length, reachedB = rb.firstAt.filter((x) => x <= t).length;
+  host.append(el("p", { class: "muted", text: `At ${secs(t)}: ${reachedA} Peers hold a copy in the baseline, ${reachedB} in the run. Subscribers whose delivery differs: ${rows.length}.` }));
+  if (!rows.length) return;
+  const tbl = el("table");
+  tbl.append(el("tr", {}, el("th", { text: "Subscriber" }), el("th", { text: "Baseline" }), el("th", { text: "Run" }), el("th", { text: "Change" })));
+  const show = (x) => (x < Infinity ? secs(x) : "missed");
+  rows.forEach(([p, a, b]) => {
+    const change = a === Infinity ? "reached only in run" : b === Infinity ? "reached only in baseline" : `${b < a ? "−" : "+"}${secs(Math.abs(b - a))}`;
+    tbl.append(el("tr", {}, el("td", { text: "Peer " + p }), el("td", { text: show(a) }), el("td", { text: show(b) }), el("td", { text: change })));
+  });
+  host.append(el("div", { class: "scroll" }, tbl));
+}
+
+// ---------- path view ----------
+const copySel = document.getElementById("copy");
+copySel.addEventListener("change", () => { current.copyIndex = +copySel.value; renderPaths(); draw(); });
+
+function fillCopies() {
+  copySel.innerHTML = "";
+  const r = data[0].byKey.get(current.key);
+  const opts = r ? data[0].copies.filter((c) => c.record === r) : [];
+  copySel.append(el("option", { value: "-1", text: opts.length ? "None" : "No delivered copies of this Record" }));
+  opts.forEach((c) => copySel.append(el("option", { value: String(c.to), text: `Peer ${c.to}: distance ${c.hopDistance ?? "none"}, path ${c.pathLength} hops, +${c.stretch ?? "?"} extra, ${secs(c.latencyMs)}` })));
+  current.copyIndex = -1;
+  renderPaths();
+}
+
+function selectedCopy(d) {
+  if (current.copyIndex < 0 || !current.key) return null;
+  const r = d.byKey.get(current.key);
+  return r ? d.copies.find((c) => c.record === r && c.to === current.copyIndex) : null;
+}
+
+function renderPaths() {
+  const host = document.getElementById("paths");
+  host.innerHTML = "";
+  if (current.copyIndex < 0) return;
+  data.forEach((d, i) => {
+    const c = selectedCopy(d);
+    const pane = el("div", { class: "pane" }, el("h3", { text: labels[i] }));
+    if (!c) { pane.append(el("p", { class: "muted", text: "Not delivered in this run." })); host.append(pane); return; }
+    pane.append(el("p", { text: `Shortest hop distance ${c.hopDistance ?? "none"}; path ${c.pathLength} hops (${c.stretch == null ? "no shortest path at publish" : "+" + c.stretch + " extra"}); delivered after ${secs(c.latencyMs)}.` }));
+    const tbl = el("table");
+    tbl.append(el("tr", {}, ...["#", "From", "To", "At", "Mode", "Hop count", "Sender gradient", "Receiver gradient"].map((h) => el("th", { text: h }))));
+    const g = (x) => (x ? `${x.minHopsToSubscriber === 255 ? "unknown" : x.minHopsToSubscriber} / ${x.encounterScore}` : "–");
+    c.hops.forEach((h, j) => {
+      const mode = el("td");
+      mode.append(el("i", { class: "sw", style: `background:${kindColor(h.kind)};margin-right:6px` }), KIND_LABEL[h.kind] || h.kind);
+      tbl.append(el("tr", {}, el("td", { text: j + 1 }), el("td", { text: h.from }), el("td", { text: h.to }), el("td", { text: secs(h.atMs) }), mode, el("td", { text: h.hopCount }), el("td", { text: g(h.sender) }), el("td", { text: g(h.receiver) })));
+    });
+    pane.append(el("div", { class: "scroll" }, tbl));
+    host.append(pane);
+  });
+}
+
+// ---------- charts ----------
+function byHopDistance(d) {
+  const rows = new Map();
+  const row = (k) => rows.get(k) || rows.set(k, { expected: 0, delivered: 0, latency: [], stretch: [] }).get(k);
+  d.records.forEach((r) => r.subs.forEach((p) => {
+    const dist = r.hopDistance[p];
+    const k = dist >= 0 ? String(dist) : "none";
+    const x = row(k);
+    x.expected++;
+    if (r.deliveredAt[p] < Infinity) x.delivered++;
+  }));
+  d.copies.forEach((c) => {
+    const x = row(c.hopDistance == null ? "none" : String(c.hopDistance));
+    x.latency.push(c.latencyMs);
+    if (c.stretch != null) x.stretch.push(c.stretch);
+  });
+  return rows;
+}
+const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.ceil(s.length / 2) - 1]; };
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+function barChart(host, title, categories, series, format) {
+  // series: [{label, color, values: [..per category]}]
+  const W = 560, H = 220, L = 52, B = 28, T = 12, R = 8;
+  const max = Math.max(1e-9, ...series.flatMap((s) => s.values.filter((v) => v != null)));
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", "100%"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", title);
+  const add = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); if (text != null) n.textContent = text; svg.append(n); return n; };
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  for (let i = 0; i <= 4; i++) {
+    const v = (max * i) / 4;
+    add("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: "gridline" });
+    add("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, format(v));
+  }
+  const band = (W - L - R) / Math.max(1, categories.length);
+  const bw = Math.min(28, (band - 8) / series.length - 2);
+  categories.forEach((c, i) => {
+    const cx = L + band * i + band / 2;
+    add("text", { x: cx, y: H - 10, "text-anchor": "middle" }, c);
+    series.forEach((s, j) => {
+      const v = s.values[i];
+      if (v == null) return;
+      const x = cx - (series.length * (bw + 2)) / 2 + j * (bw + 2);
+      const top = y(v), base = y(0), hgt = Math.max(1, base - top);
+      const rr = Math.min(4, bw / 2, hgt);
+      add("path", { d: `M${x},${base}V${top + rr}Q${x},${top} ${x + rr},${top}H${x + bw - rr}Q${x + bw},${top} ${x + bw},${top + rr}V${base}Z`, fill: s.color });
+      const hit = add("rect", { x: cx - band / 2, y: T, width: band, height: H - T - B, fill: "transparent" });
+      hit.addEventListener("mousemove", (e) => showTip(e, `<b>${title}</b><br>Hop distance ${c}<br>` + series.map((q) => `${q.label}: ${q.values[i] == null ? "–" : format(q.values[i])}`).join("<br>")));
+      hit.addEventListener("mouseleave", hideTip);
+    });
+  });
+  add("line", { x1: L, x2: W - R, y1: y(0), y2: y(0), class: "axis" });
+  const box = el("div", { class: "pane" }, el("h3", { text: title }));
+  if (series.length > 1) {
+    const lg = el("div", { class: "legend" });
+    series.forEach((s) => lg.append(el("span", {}, el("i", { class: "sw sq", style: `background:${s.color}` }), s.label)));
+    box.append(lg);
+  }
+  box.append(svg);
+  const tbl = el("table");
+  tbl.append(el("tr", {}, el("th", { text: "Hop distance" }), ...series.map((s) => el("th", { text: s.label }))));
+  categories.forEach((c, i) => tbl.append(el("tr", {}, el("td", { text: c }), ...series.map((s) => el("td", { text: s.values[i] == null ? "–" : format(s.values[i]) })))));
+  box.append(el("details", {}, el("summary", { text: "Table" }), el("div", { class: "scroll" }, tbl)));
+  host.append(box);
+}
+
+function lineChart(host, title, seriesList, format) {
+  const W = 560, H = 220, L = 60, B = 28, T = 12, R = 8;
+  const xMax = Math.max(1, ...seriesList.flatMap((s) => s.x));
+  const yMax = Math.max(1, ...seriesList.flatMap((s) => s.y));
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", "100%"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", title);
+  const add = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); if (text != null) n.textContent = text; svg.append(n); return n; };
+  const sx = (v) => L + (W - L - R) * (v / xMax), sy = (v) => T + (H - T - B) * (1 - v / yMax);
+  for (let i = 0; i <= 4; i++) {
+    add("line", { x1: L, x2: W - R, y1: sy((yMax * i) / 4), y2: sy((yMax * i) / 4), class: "gridline" });
+    add("text", { x: L - 6, y: sy((yMax * i) / 4) + 4, "text-anchor": "end" }, format((yMax * i) / 4));
+    add("text", { x: sx((xMax * i) / 4), y: H - 10, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle" }, secs((xMax * i) / 4));
+  }
+  add("line", { x1: L, x2: W - R, y1: sy(0), y2: sy(0), class: "axis" });
+  seriesList.forEach((s) => add("polyline", { points: s.x.map((x, i) => `${sx(x)},${sy(s.y[i])}`).join(" "), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }));
+  const cross = add("line", { y1: T, y2: H - B, class: "axis", visibility: "hidden" });
+  const hit = add("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" });
+  hit.addEventListener("mousemove", (e) => {
+    const box = svg.getBoundingClientRect();
+    const xv = ((e.clientX - box.left) / box.width * W - L) / (W - L - R) * xMax;
+    cross.setAttribute("x1", sx(xv)); cross.setAttribute("x2", sx(xv)); cross.setAttribute("visibility", "visible");
+    showTip(e, `<b>${secs(xv)}</b><br>` + seriesList.map((s) => {
+      let i = 0; while (i + 1 < s.x.length && s.x[i + 1] <= xv) i++;
+      return `${s.label}: ${format(s.y[i])}`;
+    }).join("<br>"));
+  });
+  hit.addEventListener("mouseleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); });
+  const box = el("div", { class: "pane" }, el("h3", { text: title }));
+  if (seriesList.length > 1) {
+    const lg = el("div", { class: "legend" });
+    seriesList.forEach((s) => lg.append(el("span", {}, el("i", { class: "sw sq", style: `background:${s.color}` }), s.label)));
+    box.append(lg);
+  }
+  box.append(svg);
+  const tbl = el("table");
+  tbl.append(el("tr", {}, el("th", { text: "Time" }), ...seriesList.map((s) => el("th", { text: s.label }))));
+  seriesList[0].x.forEach((x, i) => tbl.append(el("tr", {}, el("td", { text: secs(x) }), ...seriesList.map((s) => el("td", { text: s.y[i] == null ? "–" : format(s.y[i]) })))));
+  box.append(el("details", {}, el("summary", { text: "Table" }), el("div", { class: "scroll" }, tbl)));
+  host.append(box);
+}
+
+function renderCharts() {
+  const hopHost = document.getElementById("charts-hop");
+  const timeHost = document.getElementById("charts-time");
+  hopHost.innerHTML = ""; timeHost.innerHTML = "";
+  const colors = runColors();
+  const tables = data.map(byHopDistance);
+  const cats = [...new Set(tables.flatMap((t) => [...t.keys()]))].sort((a, b) => (a === "none") - (b === "none") || +a - +b);
+  const series = (f) => tables.map((t, i) => ({ label: labels[i], color: colors[i], values: cats.map((c) => (t.has(c) ? f(t.get(c)) : null)) }));
+  barChart(hopHost, "Delivery ratio", cats, series((x) => (x.expected ? x.delivered / x.expected : null)), (v) => v.toFixed(2));
+  barChart(hopHost, "Delivery latency p50", cats, series((x) => median(x.latency)), secs);
+  barChart(hopHost, "Mean extra hops (path stretch)", cats, series((x) => mean(x.stretch)), (v) => v.toFixed(1));
+  const tl = (r) => r.relayBuffer.timeline;
+  lineChart(timeHost, "Relay Buffer bytes, all Peers", runs.map((r, i) => ({ label: labels[i], color: colors[i], x: tl(r).atMs, y: tl(r).bytes })), compact);
+  lineChart(timeHost, "Most Relay Buffer Records on one Peer", runs.map((r, i) => ({ label: labels[i], color: colors[i], x: tl(r).atMs, y: tl(r).maxPeerRecords })), compact);
+}
+
+renderParams();
+renderTiles();
+renderPlaybackShell();
+fillCopies();
+renderCharts();
+draw();
+</script>
+</body>
+</html>
