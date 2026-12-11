@@ -1,6 +1,20 @@
 # Mesh simulator
 
-The Layer 1 Mesh simulator (`android/hawk-net/src/test/java/org/frc2713/hawknet/sim/`) runs real `MeshEngine` code for hundreds or thousands of Peers on one virtual clock, in one JVM. Every run is deterministic: the same scenario, Peer count, seed, duration, radio, fault flag and commit replay the same event trace. [simulation-metrics.md](simulation-metrics.md) is the reference for the runner flags, the invariants and the metrics JSON. [research/venue-scale-simulation.md](research/venue-scale-simulation.md) explains why the simulator exists.
+HawkNet ships two deterministic simulators on the same virtual-clock design:
+
+- **Fast propagation simulator** (`android/hawk-net/src/test/java/org/frc2713/hawknet/sim/fast/`, task `:hawk-net:fastSimRun`): separates propagation from payload crypto, compression, wire framing, and coroutines. It directly executes the real production propagation classes (`PeerTracker`, `ManifestReconciler`, `EncounterTable`, `SyncCandidateScorer`, `TrickleController`, `RelayWillingnessResolver`, and exact Relay Buffer eviction rules) on a single-threaded discrete-event queue with O(degree) neighbor topologies. Use it for rapid iteration on routing, candidate scoring, tie-breaking, and venue-scale parameter sweeps.
+- **Full-stack Layer 1 Mesh simulator** (`android/hawk-net/src/test/java/org/frc2713/hawknet/sim/`, task `:hawk-net:simRun`): runs full `MeshEngine` code (including DEFLATE, AES-256-GCM, GZIP/CRC32 framing, MTU chunking, coroutines, and fault injection) for hundreds or thousands of Peers on one virtual clock, in one JVM. Every run is deterministic: the same scenario, Peer count, seed, duration, radio, fault flag and commit replay the same event trace. [simulation-metrics.md](simulation-metrics.md) is the reference for the runner flags, the invariants and the metrics JSON. [research/venue-scale-simulation.md](research/venue-scale-simulation.md) explains why the simulator exists.
+
+## Rapid iteration with the fast propagation simulator
+
+```sh
+cd android
+./gradlew :hawk-net:fastSimRun -Pscenario=fully-connected -Ppeers=1000 -Pseed=1 -PdurationMs=60000
+./gradlew :hawk-net:fastSimRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..20 -Pradio=dense
+./gradlew :hawk-net:fastSimRun -Pscenario=static-stand -Ppeers=500 -Pseeds=1..10 -Pradio=dense
+```
+
+Available scenarios: `fully-connected`, `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing`. Metrics JSON is written to `android/hawk-net/build/sim-fast/` (override with `-Pout=dir`). Once an algorithm change looks good in `fastSimRun`, validate the full stack (wire framing, crypto, faults, and invariants) with `testDebugUnitTest` and `simRun` below.
 
 ## Validating a protocol change
 

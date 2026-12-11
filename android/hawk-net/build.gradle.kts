@@ -55,6 +55,24 @@ tasks.register<JavaExec>("simRun") {
     args(simArgs)
 }
 
+// Fast propagation simulator: runs real PeerTracker, ManifestReconciler, EncounterTable, SyncCandidateScorer,
+// TrickleController and Relay Buffer rules without AES-GCM, DEFLATE/GZIP, wire chunking, or coroutines.
+//   ./gradlew :hawk-net:fastSimRun -Pscenario=fully-connected -Ppeers=1000 -Pseed=1 -PdurationMs=60000
+//   ./gradlew :hawk-net:fastSimRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..20 -Pradio=dense
+tasks.register<JavaExec>("fastSimRun") {
+    group = "verification"
+    description = "Runs the fast propagation simulator (no crypto/compression/framing/coroutines) for rapid algorithm iteration."
+    dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac")
+    val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
+    classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
+    mainClass.set("org.frc2713.hawknet.sim.fast.FastSimRunner")
+    maxHeapSize = "4g"
+    workingDir = projectDir
+    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "radio", "out")
+        .mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } }
+    args(simArgs)
+}
+
 dependencies {
     implementation(libs.bundles.room)
     ksp(libs.androidx.room.compiler)
