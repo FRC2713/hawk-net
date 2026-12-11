@@ -190,6 +190,10 @@ internal object SimRunner {
     @JvmStatic
     fun main(argv: Array<String>) {
         val args = parseArgs(argv.toList())
+        if (args["json"] != null && args["json"] != "all") {
+            System.err.println("-Pjson takes only 'all' (write every seed's JSON in a sweep)")
+            exitProcess(2)
+        }
         val outDir = File(args["out"] ?: "build/sim")
         val request = runCatching { parseRequest(args).also { SimScenarios[it.scenario]; SimRadioConfig.named(it.radio) } }.getOrElse {
             System.err.println(

@@ -7,7 +7,12 @@ import org.frc2713.hawknet.protocol.FrameReassembler
 import org.frc2713.hawknet.protocol.HawkNetMessage
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 
-/** How a copy of a Record reached a Peer (vocabulary: `GLOSSARY.md`, Routing). */
+/**
+ * How a copy of a Record reached a Peer, classified by today's v1 rules. The names follow the routing vocabulary
+ * proposed for `GLOSSARY.md` in #76 (branch `docs/routing-glossary`), where Spray and Focus are defined for the
+ * redesign (Copy Tickets, per-Anchor gradients). Here they mean the v1 rules: Spray = sent within
+ * [HawkNetProtocol.SPRAY_MAX_HOPS], Focus = sent past it.
+ */
 internal enum class SimHopKind(val jsonName: String) {
     /** The publisher's own copy. */
     ORIGIN("origin"),
@@ -58,9 +63,16 @@ internal class SimArrival(
 ) {
     /** Hops from the publisher to this copy, oldest first (the origin itself is not a hop). */
     fun path(): List<SimArrival> = generateSequence(this) { it.prev }.takeWhile { it.from != null }.toList().reversed()
+
+    /** Whether [path] reaches back to the publisher's copy. */
+    fun reachesOrigin(): Boolean = generateSequence(this) { it.prev }.last().kind == SimHopKind.ORIGIN
 }
 
-/** A subscriber's delivered copy with its path. [hopDistance] is null when no path existed at publish time. */
+/**
+ * A subscriber's delivered copy with its path. [hopDistance] is null when no path existed at publish time.
+ * [complete] is false when the path could not be followed back to the publisher (a hop with no matching
+ * delivery, or a promoted copy whose Relay Buffer copy was gone); such copies have no [stretch].
+ */
 internal class SimCopyTrace(
     val key: RecordKey,
     val to: Int,
@@ -68,9 +80,10 @@ internal class SimCopyTrace(
     val latencyMs: Long,
     val hopDistance: Int?,
     val hops: List<SimArrival>,
+    val complete: Boolean,
 ) {
     val pathLength: Int get() = hops.size
-    val stretch: Int? get() = hopDistance?.let { pathLength - it }
+    val stretch: Int? get() = if (complete) hopDistance?.let { pathLength - it } else null
 }
 
 /**
@@ -86,7 +99,8 @@ internal class SimCopyTrace(
 internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
     private lateinit var sim: MeshSim
 
-    private class RecordTrace(val key: RecordKey, val origin: Int, val publishedAtMs: Long, val hopDistances: IntArray) {
+    private class RecordTrace(val key: RecordKey, val origin: Int, val publishedAtMs: Long, val shortest: ShortestPaths) {
+        val hopDistances: IntArray get() = shortest.distance
         val arrivals = ArrayList<SimArrival>()
         val current = HashMap<Int, SimArrival>()
     }
@@ -137,15 +151,23 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
         val key = RecordKey(envelope.channelIdHex, envelope.uuid)
         val now = sim.nowMs
         if (!promoted && envelope.hopCount == 0 && key !in records) {
-            val trace = RecordTrace(key, peerIndex, now, hopDistancesFrom(peerIndex))
+            val trace = RecordTrace(key, peerIndex, now, shortestPathsFrom(peerIndex))
             records[key] = trace
-            trace.add(SimArrival(peerIndex, now, null, SimHopKind.ORIGIN, 0, envelope.isRelayBuffer, null, null, null))
+            trace.add(
+                SimArrival(
+                    peer = peerIndex, atMs = now, from = null, kind = SimHopKind.ORIGIN, hopCount = 0, relay = envelope.isRelayBuffer,
+                    senderGradient = null, receiverGradient = null, prev = null,
+                ),
+            )
             return
         }
         val trace = records[key] ?: return
         val arrival = if (promoted) {
             val relayCopy = trace.current[peerIndex]
-            SimArrival(peerIndex, now, relayCopy?.from, SimHopKind.PROMOTED, envelope.hopCount, false, null, null, relayCopy?.prev)
+            SimArrival(
+                peer = peerIndex, atMs = now, from = relayCopy?.from, kind = SimHopKind.PROMOTED, hopCount = envelope.hopCount,
+                relay = false, senderGradient = null, receiverGradient = null, prev = relayCopy?.prev,
+            )
         } else {
             arrive(trace, peerIndex, envelope, now)
         }
@@ -153,14 +175,20 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
         if (!arrival.relay && peerIndex != trace.origin) {
             val distance = trace.hopDistances.getOrElse(peerIndex) { -1 }
             deliveredCopies.add(
-                SimCopyTrace(key, peerIndex, now, now - trace.publishedAtMs, distance.takeIf { it >= 0 }, arrival.path()),
+                SimCopyTrace(
+                    key = key, to = peerIndex, deliveredAtMs = now, latencyMs = now - trace.publishedAtMs,
+                    hopDistance = distance.takeIf { it >= 0 }, hops = arrival.path(), complete = arrival.reachesOrigin(),
+                ),
             )
         }
     }
 
     private fun arrive(trace: RecordTrace, peer: Int, envelope: StoredEnvelope, now: Long): SimArrival {
         val sent = pending.remove(peer to trace.key)
-            ?: return SimArrival(peer, now, null, SimHopKind.UNKNOWN, envelope.hopCount, envelope.isRelayBuffer, null, null, null)
+            ?: return SimArrival(
+                peer = peer, atMs = now, from = null, kind = SimHopKind.UNKNOWN, hopCount = envelope.hopCount,
+                relay = envelope.isRelayBuffer, senderGradient = null, receiverGradient = null, prev = null,
+            )
         val channel = trace.key.channelIdHex
         val kind = when {
             isMember(sent.from, channel) && isMember(peer, channel) -> SimHopKind.MEMBER_SYNC
@@ -209,20 +237,25 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
 
     // ---- topology ----
 
-    /** Shortest hop distance from [origin] to every Peer on the topology now (-1 = unreachable). */
-    private fun hopDistancesFrom(origin: Int): IntArray {
+    /** BFS tree from one publisher: hop [distance] (-1 = unreachable) and the [parent] on one shortest path (-1 = none). */
+    private class ShortestPaths(val distance: IntArray, val parent: IntArray)
+
+    /** Shortest paths from [origin] to every Peer on the topology now. Neighbours are visited in index order. */
+    private fun shortestPathsFrom(origin: Int): ShortestPaths {
         val adj = adjacency()
         val distance = IntArray(adj.size) { -1 }
+        val parent = IntArray(adj.size) { -1 }
         distance[origin] = 0
         val queue = ArrayDeque<Int>().apply { add(origin) }
         while (queue.isNotEmpty()) {
             val p = queue.removeFirst()
             for (q in adj[p]) if (distance[q] < 0) {
                 distance[q] = distance[p] + 1
+                parent[q] = p
                 queue.addLast(q)
             }
         }
-        return distance
+        return ShortestPaths(distance, parent)
     }
 
     /** Who hears whom, rebuilt at most every [ADJACENCY_REFRESH_MS] (topologies with walkers or partitions move). */
@@ -246,11 +279,9 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
         return linkedMapOf(
             "kinds" to SimHopKind.entries.map { it.jsonName },
             "channels" to channels.map { ch ->
-                linkedMapOf(
-                    "channelIdHex" to ch,
-                    "members" to sim.peers.filter { p -> p.engine.joinedChannels.value.any { it.channelIdHex == ch } }.map { it.index },
-                )
+                linkedMapOf("channelIdHex" to ch, "members" to sim.peers.indices.filter { isMember(it, ch) })
             },
+            "incompletePaths" to deliveredCopies.count { !it.complete },
             "stretchByHopDistance" to stretchByHopDistance(),
             "copies" to deliveredCopies.map { copy ->
                 linkedMapOf(
@@ -261,6 +292,7 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
                     "latencyMs" to copy.latencyMs,
                     "hopDistance" to copy.hopDistance,
                     "pathLength" to copy.pathLength,
+                    "complete" to copy.complete,
                     "stretch" to copy.stretch,
                     "hops" to copy.hops.map { hop ->
                         linkedMapOf<String, Any?>(
@@ -283,6 +315,8 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
                     "origin" to r.origin,
                     "publishedAtMs" to r.publishedAtMs,
                     "hopDistance" to r.hopDistances,
+                    // One shortest path per Peer at publish time: follow parents back to the origin (-1 = none).
+                    "shortestParent" to r.shortest.parent,
                     // Columnar (one entry per arrival, in order) to keep 1,000-Peer reports small.
                     "arrivals" to linkedMapOf(
                         "peer" to r.arrivals.map { it.peer },
@@ -305,7 +339,7 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
                 (distance?.toString() ?: "none") to linkedMapOf(
                     "copies" to copies.size,
                     "pathLength" to SimMetrics.percentiles(copies.map { it.pathLength.toDouble() }),
-                    "stretch" to if (distance == null) null else SimMetrics.percentiles(copies.map { it.stretch!!.toDouble() }),
+                    "stretch" to if (distance == null) null else SimMetrics.percentiles(copies.mapNotNull { it.stretch?.toDouble() }),
                     "latencyMs" to SimMetrics.percentiles(copies.map { it.latencyMs.toDouble() }),
                     "hopsByKind" to SimHopKind.entries.associate { k ->
                         k.jsonName to copies.sumOf { c -> c.hops.count { it.kind == k } }

@@ -2,8 +2,8 @@ package org.frc2713.hawknet.sim
 
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SimPathTracerTest {
@@ -47,6 +47,7 @@ class SimPathTracerTest {
         )
         assertEquals(5, far.hopDistance)
         assertEquals(0, far.stretch)
+        assertTrue(far.complete)
 
         val member = copies.getValue(6)
         assertEquals(SimHopKind.MEMBER_SYNC, member.hops.last().kind)
@@ -63,7 +64,18 @@ class SimPathTracerTest {
         }
         val last = far.hops.last()
         assertEquals(SimGradient(0, HawkNetProtocol.MAX_ENCOUNTER_SCORE), last.receiverGradient)
-        assertEquals(1, assertNotNull(last.senderGradient).minHopsToSubscriber)
+        assertEquals(1, requireNotNull(last.senderGradient).minHopsToSubscriber)
+    }
+
+    @Test
+    fun recordsOneShortestPathPerPeerAtPublishTime() {
+        val chain = runChain()
+
+        @Suppress("UNCHECKED_CAST")
+        val records = chain.tracer.toMap()["records"] as List<Map<String, Any?>>
+        val record = records.single { it["uuid"] == chain.uuid }
+        assertEquals(listOf(-1, 0, 1, 2, 3, 4, 5), (record["shortestParent"] as IntArray).toList())
+        assertEquals(0, chain.tracer.toMap()["incompletePaths"])
     }
 
     @Test
@@ -79,10 +91,5 @@ class SimPathTracerTest {
         // Peer 6's Record reaches 5 at distance 1 and 0 at distance 6; peer 0's reaches 5 and 6 at distances 5 and 6.
         assertEquals(setOf("1", "5", "6"), byDistance.keys)
         assertEquals(2, byDistance.getValue("6")["copies"])
-    }
-
-    private fun <T> assertNotNull(value: T?): T {
-        assertNotNull(null, value)
-        return value!!
     }
 }

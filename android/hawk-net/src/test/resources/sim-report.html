@@ -382,9 +382,16 @@ function drawPane(pane) {
     }
     pane.hit.push([x, y, p, how]);
   }
-  // Path of the selected copy, drawn over the dots.
+  // Path of the selected copy, drawn over the dots; the shortest path at publish time dashed beneath it.
   const copy = selectedCopy(d);
   if (copy) {
+    const route = shortestRoute(copy);
+    if (route.length > 1) {
+      ctx.strokeStyle = css("--text-secondary"); ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      route.forEach((p, i) => { const [x, y] = px(...positionAt(d, p, copy.record.publishedAtMs)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.stroke(); ctx.setLineDash([]);
+    }
     ctx.strokeStyle = css("--path"); ctx.lineWidth = 2;
     ctx.beginPath();
     copy.hops.forEach((hop, i) => {
@@ -455,6 +462,15 @@ function selectedCopy(d) {
   return r ? d.copies.find((c) => c.record === r && c.to === current.copyIndex) : null;
 }
 
+/** One shortest path from the publisher to the copy's subscriber at publish time, as Peer indices. */
+function shortestRoute(copy) {
+  const parent = copy.record && copy.record.shortestParent;
+  if (!parent || copy.hopDistance == null) return [];
+  const route = [copy.to];
+  while (parent[route[0]] >= 0) route.unshift(parent[route[0]]);
+  return route;
+}
+
 function renderPaths() {
   const host = document.getElementById("paths");
   host.innerHTML = "";
@@ -463,7 +479,10 @@ function renderPaths() {
     const c = selectedCopy(d);
     const pane = el("div", { class: "pane" }, el("h3", { text: labels[i] }));
     if (!c) { pane.append(el("p", { class: "muted", text: "Not delivered in this run." })); host.append(pane); return; }
-    pane.append(el("p", { text: `Shortest hop distance ${c.hopDistance ?? "none"}; path ${c.pathLength} hops (${c.stretch == null ? "no shortest path at publish" : "+" + c.stretch + " extra"}); delivered after ${secs(c.latencyMs)}.` }));
+    const route = shortestRoute(c);
+    pane.append(el("p", { text: `Shortest hop distance ${c.hopDistance ?? "none"}; path ${c.pathLength} hops (${c.complete === false ? "path incomplete: a hop had no matching delivery" : c.stretch == null ? "no shortest path at publish" : "+" + c.stretch + " extra"}); delivered after ${secs(c.latencyMs)}.` }));
+    pane.append(el("p", { class: "muted", text: `Taken (solid on the map): ${[c.hops.length ? c.hops[0].from : c.to, ...c.hops.map((h) => h.to)].join(" → ")}` }));
+    pane.append(el("p", { class: "muted", text: route.length ? `Shortest at publish (dashed): ${route.join(" → ")}` : "No shortest path existed at publish time." }));
     const tbl = el("table");
     tbl.append(el("tr", {}, ...["#", "From", "To", "At", "Mode", "Hop count", "Sender gradient", "Receiver gradient"].map((h) => el("th", { text: h }))));
     const g = (x) => (x ? `${x.minHopsToSubscriber === 255 ? "unknown" : x.minHopsToSubscriber} / ${x.encounterScore}` : "–");
