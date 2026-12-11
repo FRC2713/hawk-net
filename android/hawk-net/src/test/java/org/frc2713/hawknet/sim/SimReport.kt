@@ -33,9 +33,9 @@ internal object SimReport {
         return template.replace(DATA_MARKER, data)
     }
 
-    /** Embeds [json] as an inert data block; `</` is escaped so the JSON cannot close the script element. */
+    /** Embeds [json] compactly as an inert data block; `</` is escaped so the JSON cannot close the script element. */
     private fun embed(id: String, json: String) =
-        """<script type="application/json" id="$id">${json.replace("</", "<\\/")}</script>"""
+        """<script type="application/json" id="$id">${JSONObject(json).toString().replace("</", "<\\/")}</script>"""
 
     @JvmStatic
     fun main(argv: Array<String>) {

@@ -17,17 +17,17 @@ class SimPathTracerTest {
         val copies get() = tracer.copies.filter { it.key.uuid == uuid }
     }
 
-    private fun runChain(seed: Long = 1L): Chain {
+    private fun runChain(seed: Long = 1L, radio: SimRadioModel = IdealRadioModel(), payloadBytes: Int = 0): Chain {
         val tracer = SimPathTracer()
         val topology = SimTopology.Explicit()
         var uuid = ""
-        SimVenue(seed, topology, probes = listOf(tracer)).use { venue ->
+        SimVenue(seed, topology, radio, probes = listOf(tracer)).use { venue ->
             val peers = venue.addPeers(7)
             peers.zipWithNext().forEach { (a, b) -> topology.setLink(a, b) }
             val channel = venue.channel("team")
             listOf(0, 5, 6).forEach { venue.join(peers[it], channel) }
-            venue.publish(peers[6], channel, atMs = 1_000L)
-            uuid = venue.publish(peers[0], channel, atMs = 60_000L)
+            venue.publish(peers[6], channel, atMs = 1_000L, payloadBytes = payloadBytes)
+            uuid = venue.publish(peers[0], channel, atMs = 60_000L, payloadBytes = payloadBytes)
             tracer.attach(venue.sim)
             venue.startAll()
             venue.sim.runFor(180_000L)
@@ -76,6 +76,16 @@ class SimPathTracerTest {
         val record = records.single { it["uuid"] == chain.uuid }
         assertEquals(listOf(-1, 0, 1, 2, 3, 4, 5), (record["shortestParent"] as IntArray).toList())
         assertEquals(0, chain.tracer.toMap()["incompletePaths"])
+    }
+
+    @Test
+    fun followsMultiChunkRecordsThatFinishArrivingAfterTheSessionCloses() {
+        // 4 KB Records on the dense radio's 20 KB/s links are still in flight when the sender closes the session.
+        val chain = runChain(radio = DenseRadioModel(DenseRadioParams(connectFailureProbability = 0.0)), payloadBytes = 4_096)
+
+        assertTrue(chain.copies.isNotEmpty())
+        assertEquals(0, chain.tracer.toMap()["incompletePaths"])
+        assertTrue(chain.tracer.copies.flatMap { it.hops }.none { it.kind == SimHopKind.UNKNOWN })
     }
 
     @Test

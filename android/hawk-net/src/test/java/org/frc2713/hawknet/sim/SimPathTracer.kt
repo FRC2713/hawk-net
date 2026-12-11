@@ -110,6 +110,7 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
     private val records = LinkedHashMap<RecordKey, RecordTrace>()
     private val pending = HashMap<Pair<Int, RecordKey>, Pending>()
     private val recordReassemblers = HashMap<Pair<Long, Int>, FrameReassembler>()
+    private val closedLinks = HashSet<Long>()
     private val manifestFrames = HashMap<Pair<Long, Int>, ArrayList<ByteArray>>()
     private val manifestCache = HashMap<Pair<Long, Int>, Map<String, ChannelManifest>>()
     private val deliveredCopies = ArrayList<SimCopyTrace>()
@@ -134,12 +135,18 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
                 manifestCache.remove(key)
             }
             is SimEvent.FrameDelivered -> if (event.frameType == HawkNetProtocol.FRAME_RECORD) {
-                val reassembler = recordReassemblers.getOrPut(event.connectionId to event.from) { FrameReassembler() }
-                val message = runCatching { reassembler.onFrame(event.frame) }.getOrNull() as? HawkNetMessage.Record ?: return
-                val env = message.envelope
+                val link = event.connectionId to event.from
+                val reassembler = recordReassemblers.getOrPut(link) { FrameReassembler() }
+                val message = runCatching { reassembler.onFrame(event.frame) }.getOrNull()
+                if (event.connectionId in closedLinks && reassembler.inFlightCount == 0) recordReassemblers.remove(link)
+                val env = (message as? HawkNetMessage.Record)?.envelope ?: return
                 pending[event.to to RecordKey(env.channelIdHex, env.uuid)] = Pending(event.from, event.connectionId, env.hopCount)
             }
-            is SimEvent.ConnectionClosed -> recordReassemblers.keys.removeAll { it.first == event.connectionId }
+            // Chunks already sent are still delivered after a close, so keep a reassembler until its transfer finishes.
+            is SimEvent.ConnectionClosed -> {
+                closedLinks.add(event.connectionId)
+                recordReassemblers.keys.removeAll { it.first == event.connectionId && recordReassemblers.getValue(it).inFlightCount == 0 }
+            }
             else -> Unit
         }
     }
