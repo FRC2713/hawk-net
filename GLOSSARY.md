@@ -76,3 +76,37 @@ The deterministic `SHA-256(minId || maxId)` bit-0 rule over two 4-byte Peer IDs 
 **Sync Session**:
 A single BLE GATT connection between two Peers, initiated by the Peer selected via Pairwise-Hash tie-breaking, that exchanges Manifests and streams missing Records before disconnecting.
 _Avoid_: Handshake, sync job, transfer
+
+### Routing
+
+**Member Sync**:
+Reconciliation of a Channel's Records between Peers that are both subscribed to it. Every Member Sync hop delivers to a destination, so it is never limited by hop count or foreign TTL.
+_Avoid_: Subscriber relay, peer sync
+
+**Foreign Carriage**:
+The holding and forwarding of opaque Envelopes by Peers not subscribed to their Channel, using the Relay Buffer to bridge the gaps between a Channel's subscribers. All relay overhead guardrails apply here and only here.
+_Avoid_: Transit, foreign relay, forwarding
+
+**Foreign Hop Count**:
+The number of Foreign Carriage hops a Record has taken since it last left a subscriber of its Channel. Subscribers reset it, so only hops through non-members count against the hop limit.
+_Avoid_: Hop count (alone), TTL, path length
+
+**Anchor**:
+A subscriber, or a group of subscribers within one hop of each other, that non-members track as a separate destination for a Foreign Channel, so Foreign Carriage can reach every group of subscribers instead of only the nearest one.
+_Avoid_: Sink, destination node, subscriber cluster
+
+**Routing Gradient**:
+A Peer's per-Anchor estimate, for a Foreign Channel, of how many hops away that Anchor is and how likely the Peer is to reach it. A neighbour makes progress when it is closer to any Anchor than the current holder.
+_Avoid_: Route table, distance vector, gradient score
+
+**Spray**:
+The Foreign Carriage mode used when a holder knows no Routing Gradient for a Record's Channel: the Record is copied to nearby Peers, bounded by its Copy Tickets.
+_Avoid_: Flood, broadcast
+
+**Focus**:
+The Foreign Carriage mode used when a holder knows a Routing Gradient for a Record's Channel: the Record is copied to Peers ranked by progress toward an Anchor.
+_Avoid_: Directed forwarding, unicast
+
+**Copy Ticket**:
+A share of a Record's Spray allowance. Each hand-off during Spray splits the holder's Copy Tickets with the receiver, which bounds how many copies blind spreading can create.
+_Avoid_: Token, credit, copy count
