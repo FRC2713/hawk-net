@@ -336,6 +336,7 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
                     val converged = beyond.isNotEmpty() && beyondDelivered == beyondPairs
                     mapOf(
                         "grid" to "${grid.columns}x${grid.rows}",
+                        "layout" to grid.layout(),
                         "focusRouting" to when {
                             beyond.isEmpty() -> "not measured: no subscriber beyond spray reach $SPRAY_REACH on a ${grid.columns}-column grid"
                             else -> "${if (converged) "converged" else "not converged"}: $beyondDelivered/$beyondPairs " +
@@ -355,6 +356,99 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
 
         override fun defaultFaults(peers: Int, durationMs: Long) = SimFaultSchedule(
             SimFault.InterferenceBurst(SimWhen.At(60_000L), durationMs = 30_000L, lossProbability = 0.3),
+        )
+    },
+
+    /**
+     * How teams actually use HawkNet (#78): 30-60 Channels (teams) at venue scale, each with 6-10 subscribers. Most of
+     * a team sits together in the stands, and 1-3 of its members are in the pit, [StandsToPitLayout.PIT_GAP_M] away
+     * and out of radio range. A few unsubscribed walkers move between the stands and the pit; they are the only
+     * way across. Each team's first in-group subscriber publishes a 2-4 KB Record at match cadence with a seeded
+     * phase. Spectators (unsubscribed) fill the stands between team blocks. Layout: [StandsToPitLayout].
+     *
+     * Today's single per-Channel gradient points to the nearest subscriber, which near the stands group is the group
+     * itself, never the pit: `far` delivery is what this scenario measures, so [invariants] leaves out bounded
+     * convergence. Tests check in-group delivery and the metric shape.
+     * Default faults: one 20 s interference burst in the first half of the run.
+     * Metrics: `teams`, `walkers`, `spectators`, `records`, `deliveryDeadlineMs`, `near` and `far` (each
+     * `{subscribers, pairs, delivered, deliveryRatio, deliveredWithinDeadlineRatio, latencyMs}`),
+     * `bytesPerDeliveredRecord`, `relayBufferPeerBytes` (percentiles over every Peer at every sample, with `p95`),
+     * and `layout` (positions, roles and walker routes for the HTML report).
+     */
+    STANDS_TO_PIT("delivery from team groups in the stands to their members in the pit, carried by walkers", 40, defaultMinutes = 20) {
+        override fun invariants(faults: SimFaultSchedule) =
+            super.invariants(faults).filterNot { it is StandardInvariants.BoundedConvergence }
+
+        override fun run(params: VenueScenarioParams): VenueScenarioResult {
+            val duration = params.durationMs ?: defaultDurationMs
+            val layout = StandsToPitLayout.build(params.peerCount, duration, SimSeeds(params.seed).splittable("${SimSeeds.WORKLOAD}/layout"))
+            val topology = MovingPlacedTopology(layout.positions, layout.walkers.map { it.peer }.toSet(), params.seed)
+            return params.execute(this, topology) { venue, _ ->
+                val peers = venue.addPeers(layout.peerCount, engineConfig)
+                val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/publish")
+                val channels = (0 until layout.teams).map { t ->
+                    val channel = venue.channel("team-$t")
+                    (layout.near[t] + layout.far[t]).forEach { venue.join(peers[it], channel) }
+                    var at = MINUTE + random.nextLong(MATCH_CADENCE_MS)
+                    while (at <= duration - DELIVERY_DEADLINE_MS) {
+                        venue.publish(peers[layout.near[t].first()], channel, atMs = at, payloadBytes = 2_048 + random.nextInt(2_049))
+                        at += MATCH_CADENCE_MS
+                    }
+                    channel
+                }
+                fun walk() {
+                    layout.moveWalkers(venue.sim.nowMs)
+                    venue.sim.schedule(WALK_STEP_MS, "walk") { walk() }
+                }
+                walk()
+                val wire = SimFrameCounter().also { venue.sim.addObserver(it) }
+                val relayBytes = ArrayList<Double>()
+                VenueScenarioHooks(
+                    eligible = { p -> layout.near.none { it.first() == p.index } },
+                    sample = { venue.peers.forEach { relayBytes.add(it.engine.stats.value.relayBufferBytes.toDouble()) } },
+                ) {
+                    fun group(members: List<List<Int>>): Map<String, Any?> {
+                        val latencies = ArrayList<Double>()
+                        var pairs = 0
+                        channels.forEachIndexed { t, ch ->
+                            val expected = ch.expectedUuids.toSet()
+                            members[t].forEach { m ->
+                                pairs += expected.size
+                                venue.sim.call(peers[m]) { observeRecords(ch.requireId()).first() }
+                                    .filter { it.uuid in expected }
+                                    .forEach { latencies.add((it.receivedAtMs - it.createdAtMs).toDouble()) }
+                            }
+                        }
+                        return linkedMapOf(
+                            "subscribers" to members.sumOf { it.size },
+                            "pairs" to pairs,
+                            "delivered" to latencies.size,
+                            "deliveryRatio" to if (pairs == 0) null else latencies.size.toDouble() / pairs,
+                            "deliveredWithinDeadlineRatio" to if (pairs == 0) null else latencies.count { it <= DELIVERY_DEADLINE_MS }.toDouble() / pairs,
+                            "latencyMs" to SimMetrics.percentiles(latencies),
+                        )
+                    }
+                    val near = group(layout.near.map { it.drop(1) })
+                    val far = group(layout.far)
+                    val delivered = (near["delivered"] as Int) + (far["delivered"] as Int)
+                    mapOf(
+                        "teams" to layout.teams,
+                        "walkers" to layout.walkers.size,
+                        "spectators" to layout.spectators.size,
+                        "records" to channels.sumOf { it.expectedUuids.size },
+                        "deliveryDeadlineMs" to DELIVERY_DEADLINE_MS,
+                        "near" to near,
+                        "far" to far,
+                        "bytesPerDeliveredRecord" to if (delivered == 0) null else wire.totalBytes.toDouble() / delivered,
+                        "relayBufferPeerBytes" to SimMetrics.percentiles(relayBytes),
+                        "layout" to layout.toMap(),
+                    )
+                }
+            }
+        }
+
+        override fun defaultFaults(peers: Int, durationMs: Long) = SimFaultSchedule(
+            SimFault.InterferenceBurst(firstHalf(durationMs), durationMs = 20_000L, lossProbability = 0.3),
         )
     };
 
@@ -376,6 +470,12 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
         const val MATCH_CADENCE_MS = 7 * MINUTE
         const val RELAY_CAP_BYTES = 16 * 1024L
         const val CORRIDOR_LENGTH = 4
+
+        /** `stands-to-pit`: a Record delivered within this long counts as on time; the last publish leaves this long. */
+        const val DELIVERY_DEADLINE_MS = 5 * MINUTE
+
+        /** `stands-to-pit`: how often walkers' positions update (1.4 m/s, so 2.8 m per step). */
+        const val WALK_STEP_MS = 2_000L
 
         /** Hop distance reachable without a gradient: foreign hops 0..2 spray, and a member always accepts. */
         const val SPRAY_REACH = HawkNetProtocol.SPRAY_MAX_HOPS + 2
@@ -464,6 +564,13 @@ internal class SimSeatingGrid(val columns: Int, val rows: Int, private val range
     val seats: Int get() = columns * rows
 
     fun indexOf(column: Int, row: Int) = row * columns + column
+
+    /** `scenarioMetrics.layout` for the HTML report: seat column and row of every Peer. */
+    fun layout(): Map<String, Any?> = linkedMapOf(
+        "units" to "seat",
+        "x" to (0 until seats).map { it % columns },
+        "y" to (0 until seats).map { it / columns },
+    )
 
     fun seatDistance(a: Int, b: Int) = max(abs(a % columns - b % columns), abs(a / columns - b / columns))
 

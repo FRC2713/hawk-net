@@ -15,7 +15,8 @@ class VenueScenariosTest {
         seed: Long = 68L,
         faults: SimFaultSchedule = SimFaultSchedule.NONE,
         durationMs: Long? = null,
-    ) = scenario.run(VenueScenarioParams(seed = seed, peerCount = peerCount, durationMs = durationMs, faults = faults))
+        radio: SimRadioConfig = SimRadioConfig.Ideal,
+    ) = scenario.run(VenueScenarioParams(seed = seed, peerCount = peerCount, durationMs = durationMs, faults = faults, radio = radio))
         .also { println(it.summary()) }
 
     @Test
@@ -92,6 +93,37 @@ class VenueScenariosTest {
         assertEquals(first.faultTimeline, second.faultTimeline)
         assertTrue(first.faultTimeline.isNotEmpty())
         assertEquals(1.0, first.deliveryRatio, 0.0)
+    }
+
+    @Test
+    fun standsToPitReportsInGroupAndPitSubscribersSeparately() {
+        val result = run(VenueScenario.STANDS_TO_PIT, peerCount = 40)
+
+        @Suppress("UNCHECKED_CAST")
+        val near = result.metrics.getValue("near") as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val far = result.metrics.getValue("far") as Map<String, Any?>
+        assertEquals("in-group subscribers share the stands with their publisher", 1.0, near["deliveryRatio"] as Double, 0.0)
+        assertTrue((far["pairs"] as Int) > 0)
+        listOf("delivered", "deliveryRatio", "deliveredWithinDeadlineRatio", "latencyMs").forEach {
+            assertTrue("far.$it", far.containsKey(it))
+        }
+        assertNotNull(result.metrics["bytesPerDeliveredRecord"])
+        @Suppress("UNCHECKED_CAST")
+        val relay = result.metrics.getValue("relayBufferPeerBytes") as Map<String, Any?>
+        assertTrue(relay.containsKey("p95"))
+        assertEquals(0, result.subscribedRecordRemovals)
+    }
+
+    @Test
+    fun standsToPitReplaysExactlyOnBothRadios() {
+        for (radio in listOf(SimRadioConfig.Ideal, SimRadioConfig.Dense())) {
+            val first = run(VenueScenario.STANDS_TO_PIT, peerCount = 40, seed = 3L, radio = radio)
+            val second = run(VenueScenario.STANDS_TO_PIT, peerCount = 40, seed = 3L, radio = radio)
+            assertEquals(radio.name, first.traceHash, second.traceHash)
+            assertEquals(radio.name, SimJson.write(first.metrics), SimJson.write(second.metrics))
+        }
     }
 
     companion object {

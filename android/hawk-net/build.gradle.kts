@@ -38,6 +38,7 @@ ksp {
 //   ./gradlew :hawk-net:simRun -Pscenario=fully-connected -Ppeers=100 -Pseed=1
 //   ./gradlew :hawk-net:simRun -Pscenario=fully-connected -Pseeds=1..100
 // Optional: -PdurationMs=<virtual ms>, -Pradio=ideal|dense, -Pfaults=true (the scenario's default seeded faults),
+// -Ptrace=false (leave out routingTrace), -Pjson=all (a sweep writes every seed's JSON, not only failures),
 // -Pout=<dir for metrics JSON> (default build/sim). See docs/simulation.md.
 tasks.register<JavaExec>("simRun") {
     group = "verification"
@@ -50,9 +51,23 @@ tasks.register<JavaExec>("simRun") {
     // Large-N runs (1,000 Peers) hold a MeshEngine and store per Peer.
     maxHeapSize = "6g"
     workingDir = projectDir
-    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "radio", "faults", "out")
+    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "radio", "faults", "trace", "json", "out")
         .mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } }
     args(simArgs)
+}
+
+// Offline HTML propagation report from simRun metrics JSON (#88). Paths are relative to android/hawk-net.
+//   ./gradlew :hawk-net:simReport -Pin=build/sim/<run>.json [-Pbaseline=<baseline run>.json] [-Pout=<report>.html]
+// Compare mode refuses runs whose scenario, seed or Peer count differ. See docs/simulation.md.
+tasks.register<JavaExec>("simReport") {
+    group = "verification"
+    description = "Builds the offline HTML propagation report from one simRun metrics JSON, or two in compare mode."
+    dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac", "processDebugUnitTestJavaRes")
+    val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
+    classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
+    mainClass.set("org.frc2713.hawknet.sim.SimReport")
+    workingDir = projectDir
+    args(listOf("in", "baseline", "out").mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } })
 }
 
 dependencies {
