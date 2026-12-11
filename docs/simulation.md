@@ -98,3 +98,83 @@ A seating grid where each Peer hears only its 8 neighbours, one publisher at the
 - **This contrasts with research finding 7**, where PRoPHET delivered nothing above 100 nodes. HawkNet's focus routing delivers to every subscriber within 6 hops at both sizes.
 
 The `sparse-bridge` default fault schedule records a related limit: a partition that starts before the first Record has crossed the corridor leaves the far cluster without Records after the heal, because Relay Peers only spray 2 hops and no gradient towards the far cluster has formed. The default schedule partitions later (35 s to 75 s), which the protocol recovers from.
+
+### `dense-crowd-routing` path traces, 20 seeds, 1,000 Peers, dense radio (#87)
+
+The routing baseline that later routing changes are compared against. Same scenario as above, with the path tracer on (`routingTrace`, see [simulation-metrics.md](simulation-metrics.md#routing-trace)). Measured at commit `8d67073`. The tracer is passive, so later tracer-only commits leave the runs and trace hashes unchanged; seed 1 at `1e1e046` replays the same trace hash, `cfdce8c5`.
+
+```sh
+./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..20 -Pradio=dense -Pjson=all -Pout=build/baselines/dense-crowd-routing
+cd hawk-net && python3 tools/sim_sweep_summary.py build/baselines/dense-crowd-routing
+```
+
+| Hop distance | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| Delivered / expected (20 seeds) | 300/300 | 300/300 | 300/300 | 300/300 | 299/300 | 296/300 | 265/300 |
+| Delivery ratio | 1.0 | 1.0 | 1.0 | 1.0 | 0.997 | 0.987 | 0.883 |
+| Path stretch mean / p95 / max (extra hops) | 0.33 / 2 / 4 | 0.35 / 2 / 3 | 0.47 / 2 / 3 | 0.70 / 3 / 4 | 0.73 / 3 / 3 | 0.58 / 2 / 2 | 0.59 / 1 / 1 |
+
+| | 20 seeds |
+|---|---|
+| Seeds where every subscriber got every Record | 6 of 20 |
+| Bytes per delivered Record, mean (min to max) | 7,787 (7,216 to 8,242) |
+| p95 Relay Buffer bytes per Peer, mean (min to max) | 696 (568 to 710) |
+| Wall time per seed | 7.3 s |
+
+What the traces show:
+
+- **Every miss is the hop budget running out on a detour.** Of the 40 missed (subscriber, Record) pairs, the nearest copy to the missed subscriber was 2 seats away at hop count 7 in 29 cases, and 1 seat away at hop count 8 (the limit) in 8. Delivered copies at distance 7 never have more than 1 extra hop, because a copy with 2 extra hops is over the limit.
+- **Half the Focus hops make no progress.** 1,523 of 2,991 Focus hops went to a Peer whose advertised `minHopsToSubscriber` was not lower than the sender's.
+- **No Peer ever received a second copy of a Record.** A shorter copy can't replace a longer one, because `WANT` never asks for a stored UUID.
+- **The largest advertised `minHopsToSubscriber` was 4,** well under the 7-hop cap on transitive gradient updates.
+
+
+### `stands-to-pit` on the dense radio, 20 seeds (#78)
+
+How teams use HawkNet at an event. Each team (Channel) has 6 to 10 subscribers. Most sit together in a block of seats in the stands, and 1 to 3 are in the team's pit stall, 100 m behind the stands and out of radio range. Unsubscribed spectators fill the stands between team blocks. A few unsubscribed walkers (2% of Peers, at least 2) dwell in the stands or the pit for 3 to 8 minutes, then walk across at 1.4 m/s. They are the only link between the stands and the pit. Each team's first in-group subscriber publishes a 2 to 4 KB Record every 7 minutes from a seeded start. A Record delivered within 5 minutes counts as on time. The scenario has `teams = Peers / 9`, between 2 and 60, so 270 to 540 Peers give 30 to 60 Channels. Layout code: `StandsToPitLayout.kt`.
+
+The scenario reports in-group subscribers (`near`) and pit subscribers (`far`) separately. Today's single per-Channel gradient points to the nearest subscriber, which near a team's block is the block itself, so `far` is the number to watch.
+
+```sh
+./gradlew :hawk-net:simRun -Pscenario=stands-to-pit -Ppeers=300 -Pseeds=1..20 -Pradio=dense -Pjson=all -Pout=build/baselines/stands-to-pit
+cd hawk-net && python3 tools/sim_sweep_summary.py build/baselines/stands-to-pit
+```
+
+Measured at commit `1e1e046`: 300 Peers (33 teams, 6 walkers, 26 spectators, 66 Records per run), 20 virtual minutes, seeds 1 to 20.
+
+| | In-group (`near`) | Pit (`far`) |
+|---|---|---|
+| Delivery at end of run, mean (worst seed) | 1.0 (1.0) | 0.968 (0.871) |
+| Delivered within 5 minutes, mean | 1.0 | 0.876 |
+| Latency p50 / p95 (median over seeds) | 3.3 s / 5.5 s | 141 s / 305 s |
+
+| | 20 seeds |
+|---|---|
+| Bytes per delivered Record, mean (min to max) | 568 KB (520 KB to 615 KB) |
+| p95 Relay Buffer bytes per Peer, mean (min to max) | 211 KB (199 KB to 221 KB) |
+| Wall time per seed | 60 s |
+
+- **Pit delivery depends on walkers, and the hop limit caps it.** All pit copies travel through a walker. The walker picks up a spray or Focus copy in the stands. In the pit it hands the copy on by Focus. Delivered pit copies took 2 to 8 hops, and 679 of 2,513 (27%) arrived at exactly the 8-hop limit, so any longer detour loses the Record.
+- **Most of the cost is Records nobody subscribed to.** Spray and Focus copy every team's Records into almost every Peer's Relay Buffer in the stands. The bytes per delivered Record are about 70 times the `dense-crowd-routing` figure, and most of it is MANIFEST traffic listing those Relay Buffer entries.
+- **Half of Focus hops make no progress here too:** 4,351 of 8,361. The largest advertised `minHopsToSubscriber` was 6.
+
+At 1,000 Peers (60 teams, 20 walkers, seed 1, 9.3 minutes of wall time) pit delivery is 0.983 by the end of the run but only 0.761 within 5 minutes. A delivered Record costs 11.3 MB, and p95 Relay Buffer bytes per Peer is 359 KB.
+
+## Propagation reports (#88)
+
+`simReport` builds an offline HTML page from a run's metrics JSON. It has a propagation playback, a path view against a shortest path, and charts by hop distance and over time. It also has a compare mode for two runs of the same scenario, seed and Peer count. [simulation-metrics.md](simulation-metrics.md#propagation-report) describes the page.
+
+Baseline reports for `main` routing are checked in under [`simulation-reports/`](simulation-reports/). Both were built at commit `1e1e046`. Later routing changes should be compared against these same runs:
+
+| Report | Commands (from `android/`) |
+|---|---|
+| [`dense-crowd-routing-p1000-s1-dense.html`](simulation-reports/dense-crowd-routing-p1000-s1-dense.html) | `./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseed=1 -Pradio=dense -Pout=build/baselines/dense-crowd-routing-1000`<br>`./gradlew :hawk-net:simReport -Pin=build/baselines/dense-crowd-routing-1000/dense-crowd-routing-p1000-s1-dense.json` |
+| [`stands-to-pit-p1000-s1-dense.html`](simulation-reports/stands-to-pit-p1000-s1-dense.html) | `./gradlew :hawk-net:simRun -Pscenario=stands-to-pit -Ppeers=1000 -Pseed=1 -Pradio=dense -Pout=build/baselines/stands-to-pit-1000`<br>`./gradlew :hawk-net:simReport -Pin=build/baselines/stands-to-pit-1000/stands-to-pit-p1000-s1-dense.json` |
+
+To compare a routing change, run the same command on the branch, then pass the baseline JSON:
+
+```sh
+./gradlew :hawk-net:simReport -Pin=build/sim/<branch run>.json -Pbaseline=build/baselines/dense-crowd-routing-1000/dense-crowd-routing-p1000-s1-dense.json -Pout=build/sim/compare.html
+```
+
+The baseline JSON is in each checked-in report: the page embeds it as `<script id="run-a">`. You can also regenerate the JSON at commit `1e1e046` with the command above.
