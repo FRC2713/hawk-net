@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.frc2713.hawknet.RecordTypes
 import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.sim.MeshSim
+import org.frc2713.hawknet.sim.SimTopology
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -474,73 +476,70 @@ class MeshEngineLinkQualityTest {
     }
 
     @Test
-    fun stalePrunedPeerStartsFreshWithCleanLinkHealthOnRediscovery() = runBlocking {
-        val nowMs = AtomicLong(700_000L)
-        val bus = SimulatedMeshBus()
+    fun stalePrunedPeerStartsFreshWithCleanLinkHealthOnRediscovery() {
+        // Runs on the deterministic virtual-time simulator: no wall-clock waits, so no flakiness under load.
         val idInit = PeerIdentity.fromHex("aabb0007")
         val (flakyHex, otherHex) = findTargetPeerIds(idInit.peerIdHex, count = 2)
-        val idFlaky = PeerIdentity.fromHex(flakyHex)
-        val idOther = PeerIdentity.fromHex(otherHex)
-
-        val transportInit = bus.registerPeer(idInit.peerIdHex, address = "SIM:INIT")
-        val transportFlaky = bus.registerPeer(idFlaky.peerIdHex, address = "SIM:FLAKY")
-        val transportOther = bus.registerPeer(idOther.peerIdHex, address = "SIM:OTHER")
-
-        bus.setLink(transportInit.address, transportFlaky.address, rssi = -65)
-        bus.setLink(transportInit.address, transportOther.address, rssi = -75)
-        bus.setLinkConnectFailure(transportInit.address, transportFlaky.address, fail = true)
-
         val config = schedulerTestConfig().copy(stalePeerTimeoutMs = 10_000L, idleStalePeerTimeoutMs = 10_000L)
-        val engineInit = MeshEngine(idInit, InMemoryMeshLocalStore(), transportInit, config = config, clock = nowMs::get)
-        val engineFlaky = MeshEngine(idFlaky, InMemoryMeshLocalStore(), transportFlaky, config = config, clock = nowMs::get)
-        val engineOther = MeshEngine(idOther, InMemoryMeshLocalStore(), transportOther, config = config, clock = nowMs::get)
+        val topology = SimTopology.Explicit()
+        MeshSim(seed = 477L, topology = topology).use { sim ->
+            val init = sim.addPeer(config = config, identity = idInit)
+            val flaky = sim.addPeer(config = config, identity = PeerIdentity.fromHex(flakyHex))
+            val other = sim.addPeer(config = config, identity = PeerIdentity.fromHex(otherHex))
 
-        try {
-            val chInit = engineInit.joinChannel("team-2713-stale", name = "2713")
-            val chFlaky = engineFlaky.joinChannel("team-2713-stale", name = "2713")
-            val chOther = engineOther.joinChannel("team-2713-stale", name = "2713")
+            topology.setLink(init, flaky, rssi = -65)
+            topology.setLink(init, other, rssi = -75)
+            sim.setLinkConnectFailure(init, flaky, fail = true)
 
-            val recFlaky = chFlaky.publish(RecordTypes.MATCH_REPORT, """{"from":"flaky"}""", uuid = "11111111-6666-0000-0000-000000000001")
-            engineFlaky.start()
-            awaitUntil { transportFlaky.lastAdvertisedServiceData != null }
-            engineInit.start()
+            val chInit = sim.call(init) { joinChannel("team-2713-stale", name = "2713") }
+            val chFlaky = sim.call(flaky) { joinChannel("team-2713-stale", name = "2713") }
+            val chOther = sim.call(other) { joinChannel("team-2713-stale", name = "2713") }
+
+            val recFlaky = sim.call(flaky) {
+                chFlaky.publish(RecordTypes.MATCH_REPORT, """{"from":"flaky"}""", uuid = "11111111-6666-0000-0000-000000000001")
+            }
+            flaky.engine.start()
+            assertTrue(sim.runUntil(5_000L) { flaky.transport.lastAdvertisedServiceData != null })
+            init.engine.start()
 
             // Drive flaky peer to 2 failures (8s backoff, degraded ETX)
-            awaitUntil { transportInit.initiatedPeerIds.count { it == idFlaky.peerIdHex } == 1 }
-            nowMs.addAndGet(4_000L)
-            awaitUntil { transportInit.initiatedPeerIds.count { it == idFlaky.peerIdHex } == 2 }
-            awaitUntil { engineInit.peers.value.all { !it.isSyncing } }
+            assertTrue(sim.runUntil(5_000L) { init.transport.initiatedPeerIds.count { it == flakyHex } == 1 })
+            assertTrue(sim.runUntil(10_000L) { init.transport.initiatedPeerIds.count { it == flakyHex } == 2 })
+            assertTrue(sim.runUntil(5_000L) { init.engine.peers.value.all { !it.isSyncing } })
 
             // Flaky disappears and is pruned as stale
-            engineFlaky.stop()
-            nowMs.addAndGet(11_000L)
-            awaitUntil { engineInit.peers.value.none { it.peerIdHex == idFlaky.peerIdHex } }
+            flaky.engine.stop()
+            assertTrue(sim.runUntil(30_000L) { init.engine.peers.value.none { it.peerIdHex == flakyHex } })
 
             // Link recovers; both flaky (-65 dBm, now fresh) and other (-75 dBm) are discovered simultaneously
-            bus.setLinkConnectFailure(transportInit.address, transportFlaky.address, fail = false)
-            val recOther = chOther.publish(RecordTypes.MATCH_REPORT, """{"from":"other"}""", uuid = "22222222-6666-0000-0000-000000000002")
-            val beforeCount = transportInit.initiatedPeerIds.size
-            bus.holdAdvertisements()
-            engineOther.start()
-            engineFlaky.start()
-            awaitUntil {
-                transportOther.lastAdvertisedServiceData != null &&
-                    transportFlaky.lastAdvertisedServiceData != null
+            sim.setLinkConnectFailure(init, flaky, fail = false)
+            val recOther = sim.call(other) {
+                chOther.publish(RecordTypes.MATCH_REPORT, """{"from":"other"}""", uuid = "22222222-6666-0000-0000-000000000002")
             }
-            bus.flushHeldAdvertisements()
+            val beforeCount = init.transport.initiatedPeerIds.size
+            sim.holdAdvertisements()
+            other.engine.start()
+            flaky.engine.start()
+            assertTrue(
+                sim.runUntil(5_000L, stepMs = 1L) {
+                    other.transport.lastAdvertisedServiceData != null &&
+                        flaky.transport.lastAdvertisedServiceData != null
+                },
+            )
+            sim.flushHeldAdvertisements()
 
-            awaitUntil {
-                chInit.observeRecords().first().any { it.uuid == recFlaky.uuid } &&
-                    chInit.observeRecords().first().any { it.uuid == recOther.uuid }
-            }
+            assertTrue(
+                sim.runUntil(30_000L) {
+                    sim.call(init) {
+                        val uuids = chInit.observeRecords().first().map { it.uuid }
+                        recFlaky.uuid in uuids && recOther.uuid in uuids
+                    }
+                },
+            )
 
             // Rediscovered flaky peer started fresh (no ETX penalty or backoff), so its stronger -65 dBm wins again
-            val newSessions = transportInit.initiatedPeerIds.drop(beforeCount)
-            assertEquals(idFlaky.peerIdHex, newSessions.first())
-        } finally {
-            engineInit.stop()
-            engineFlaky.stop()
-            engineOther.stop()
+            val newSessions = init.transport.initiatedPeerIds.drop(beforeCount)
+            assertEquals(flakyHex, newSessions.first())
         }
     }
 

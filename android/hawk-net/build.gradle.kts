@@ -22,11 +22,37 @@ android {
         val vectorsDir = rootProject.file("../conformance/vectors")
         test.inputs.dir(vectorsDir).withPropertyName("conformanceVectors")
         test.systemProperty("hawknet.conformanceDir", vectorsDir.absolutePath)
+        // Large-N simulator runs (MeshSimLargeTest, VenueScenariosLargeTest) only run with -Phawknet.sim.large=true.
+        val simLarge = providers.gradleProperty("hawknet.sim.large").getOrElse("false")
+        test.systemProperty("hawknet.sim.large", simLarge)
+        // Hundreds to thousands of simulated Peers each hold a full MeshEngine and store; only those runs need the big heap.
+        if (simLarge == "true") test.maxHeapSize = "4g"
     }
 }
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Simulator runner (#69), outside the default test task:
+//   ./gradlew :hawk-net:simRun -Pscenario=fully-connected -Ppeers=100 -Pseed=1
+//   ./gradlew :hawk-net:simRun -Pscenario=fully-connected -Pseeds=1..100
+// Optional: -PdurationMs=<virtual ms>, -Pradio=ideal|dense, -Pfaults=true (the scenario's default seeded faults),
+// -Pout=<dir for metrics JSON> (default build/sim). See docs/simulation.md.
+tasks.register<JavaExec>("simRun") {
+    group = "verification"
+    description = "Runs a registered Mesh simulator scenario (or a seed sweep) with metrics and invariant checks."
+    dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac")
+    // AGP registers testDebugUnitTest late, so resolve its classpath lazily.
+    val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
+    classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
+    mainClass.set("org.frc2713.hawknet.sim.SimRunner")
+    // Large-N runs (1,000 Peers) hold a MeshEngine and store per Peer.
+    maxHeapSize = "6g"
+    workingDir = projectDir
+    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "radio", "faults", "out")
+        .mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } }
+    args(simArgs)
 }
 
 dependencies {
@@ -36,6 +62,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    testImplementation(libs.kotlinx.coroutines.test)
 
     androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(libs.androidx.test.ext.junit)

@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.Flow
 import org.frc2713.hawknet.engine.MeshEngine
 import org.frc2713.hawknet.protocol.ChannelInvite
 import org.frc2713.hawknet.protocol.HawkNetProtocol
-import java.util.UUID
 
 /**
  * Thrown by [HawkNetChannel.publish] when a Record with the same [uuid] already exists in [channelIdHex].
@@ -39,7 +38,7 @@ class HawkNetChannel internal constructor(
     suspend fun publish(
         recordType: String,
         jsonPayload: String,
-        uuid: String = UUID.randomUUID().toString(),
+        uuid: String = engine.newRecordUuid(),
         ttlSec: Int = HawkNetProtocol.DEFAULT_TTL_SEC,
     ): HawkNetRecord = engine.publish(
         channelIdHex = channelIdHex,
