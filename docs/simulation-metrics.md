@@ -25,6 +25,8 @@ Run from `android/` with JDK 21 (and `ANDROID_HOME` set if there is no `local.pr
 | `durationMs` | Virtual duration in ms. Defaults to the scenario's default. |
 | `radio` | `ideal` (default: lossless, zero latency) or `dense` (`DenseRadioModel` with the uncalibrated `DenseRadioParams` defaults). |
 | `faults` | `true` runs the scenario's default seeded fault schedule. Default `false`. |
+| `trace` | `false` leaves `routingTrace` out of the JSON (smaller files for big full-mesh runs). Default `true`. |
+| `json` | `all` makes a sweep write every seed's JSON, not only failing seeds'. |
 | `out` | Directory for metrics JSON. Default `android/hawk-net/build/sim`. |
 
 `simRun` is a separate `JavaExec` task, so `testDebugUnitTest` never runs it. The process exits with 0 when every run passed, 1 when any run failed, and 2 on bad arguments.
@@ -48,7 +50,7 @@ Scenarios are registered by name in `SimScenarios` (`SimScenarios.kt`). A `SimSc
 | Name | What it does |
 |---|---|
 | `fully-connected` | Full mesh. Every Peer joins one Channel, and 10% of Peers (at least 1, at most 20) each publish 2 Records in the first 10 s. Checks every standard invariant. Default: 50 Peers, 3 virtual minutes. Default faults: 5% frame loss, 5% reordering and mid-session disconnects for the first 30 s. |
-| `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing` | The venue scenarios in `VenueScenarios.kt`. `SimScenarios.init` registers one per `VenueScenario` entry, so a new entry registers itself. Each checks the invariants from `VenueScenario.invariants`: the standard set, with bounded convergence measured from the later of its last publish and the end of its faults. `dense-crowd-routing` leaves out bounded convergence, because whether focus routing converges there is what it measures; its `focusRouting` result says `converged` or `not converged` with the delivery count. Default sizes are the small-N unit-test sizes, so pass `-Ppeers` for large-N runs. Each entry's KDoc lists its default faults, for example `sparse-bridge` partitions cluster A from the corridor from 35 s to 75 s. |
+| `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing`, `stands-to-pit` | The venue scenarios in `VenueScenarios.kt`. `SimScenarios.init` registers one per `VenueScenario` entry, so a new entry registers itself. Each checks the invariants from `VenueScenario.invariants`: the standard set, with bounded convergence measured from the later of its last publish and the end of its faults. `dense-crowd-routing` and `stands-to-pit` leave out bounded convergence, because whether Records reach far subscribers is what they measure. `dense-crowd-routing`'s `focusRouting` result says `converged` or `not converged` with the delivery count; `stands-to-pit` reports `near` and `far` delivery separately. Default sizes are the small-N unit-test sizes, so pass `-Ppeers` for large-N runs. Each entry's KDoc lists its default faults, for example `sparse-bridge` partitions cluster A from the corridor from 35 s to 75 s. |
 
 To add a scenario that is not a venue scenario, add a `register(...)` line in `SimScenarios.init`. `RunnableSimScenario` accepts a `MeshSimScenario`, a `VenueScenario` with its `VenueScenarioParams`, or any `runWith(probes)` function that runs the scenario with those probes attached and returns a `SimScenarioOutcome` (trace hash and scenario metrics). A default fault schedule must stop: `SimFaultSchedule.endMs` is when its last fault can still be active, and bounded convergence counts from there.
 
@@ -74,7 +76,7 @@ Invariants live in `StandardInvariants` (`StandardInvariants.kt`). Each one is a
 - **Store tap:** a decorator around each Peer's injected store that reports every Record stored or removed.
 - **Per-sample engine reads:** `MeshEngine.stats`, `joinedChannels` and the workload's convergence check.
 
-All times are virtual ms since the run started, unless a field says otherwise. Percentile objects have the shape `{p50, p90, p99, max, mean}` and use nearest-rank percentiles. Every value in them is `null` when there are no samples. Doubles are rounded to 6 significant digits.
+All times are virtual ms since the run started, unless a field says otherwise. Percentile objects have the shape `{p50, p90, p95, p99, max, mean}` and use nearest-rank percentiles. Every value in them is `null` when there are no samples. Doubles are rounded to 6 significant digits.
 
 ```jsonc
 {
@@ -139,18 +141,85 @@ All times are virtual ms since the run started, unless a field says otherwise. P
     "expirations": 0,                              // Relay Buffer rows deleted after TTL expiry
     "maxTotalRecords": 0, "maxTotalBytes": 0,      // peak sum across Peers (from MeshEngine.stats samples)
     "maxPeerRecords": 0,                           // peak on any single Peer
+    "peerBytes": { "p95": 0, ... },                // each Peer's Relay Buffer bytes at each sample, over all Peers and samples
     "timeline": { "atMs": [], "records": [], "bytes": [], "maxPeerRecords": [] }  // up to 60 samples
   },
   "scenarioMetrics": {                             // the scenario's own results; {} for fully-connected
     "peerCount": 24, "deliveryRatio": 1.0, "convergedAtMs": 60000, "subscribedRecordRemovals": 0,
     "...": "the metrics keys listed on the VenueScenario entry",
-    "faultTimeline": ["35000 partition [0, 1, 2]", "75000 heal [0, 1, 2]"]
-  }
+    "faultTimeline": ["35000 partition [0, 1, 2]", "75000 heal [0, 1, 2]"],
+    "layout": { "units": "m", "x": [], "y": [], ... } // dense-crowd-routing and stands-to-pit: Peer positions for simReport
+  },
+  "routingTrace": { ... }                          // see below; left out with -Ptrace=false
 }
 ```
 
 The schema covers only the frame types that appear in a run. Unknown types are keyed `0xNN`.
 
 **Estimated airtime** is a comparison figure, not an absolute one. Each HawkNet frame is treated as one ATT write or notification on the LE 1M PHY with Data Length Extension. The frame plus 7 bytes of L2CAP/ATT header is split into LL PDUs of at most 251 bytes. Each PDU costs 10 bytes of LL overhead at 8 µs per byte, plus 380 µs of inter-frame spacing and empty acknowledgement. The estimate ignores retransmissions, connection-event scheduling and advertising airtime.
+
+## Routing trace
+
+`SimPathTracer` (`SimPathTracer.kt`) records how every copy of every Record travelled. It reads RECORD and MANIFEST frames on the wire, the store tap, `joinedChannels`, and the topology. It doesn't read engine internals. The trace depends only on the event order, so the same seed and commit give the same trace.
+
+Each hop is classified by today's v1 rules (`PROTOCOL.md` §5-6; vocabulary from `GLOSSARY.md`, Routing):
+
+| Kind | When |
+|---|---|
+| `memberSync` | Sender and receiver both subscribe to the Record's Channel at delivery. |
+| `spray` | Otherwise, the sender sent the Envelope at hop count ≤ `SPRAY_MAX_HOPS` (2), so it travelled without a gradient. |
+| `focus` | Otherwise. Past spray range, the hop only happens because the receiver advertised a gradient or a subscription. |
+| `origin`, `promoted`, `unknown` | The publisher's own copy; a Relay Buffer copy that became subscribed on join; a store with no matching RECORD delivery (a tracer gap, expected to be 0). |
+
+At each Focus hop, the trace records the sender's and receiver's Routing Gradient as each advertised it in its last Manifest on that link: `minHopsToSubscriber` (0 = subscribed, 255 = unknown) and `encounterScore`. A Channel missing from a Manifest shows as 255 / 0.
+
+```jsonc
+"routingTrace": {
+  "kinds": ["origin", "memberSync", "spray", "focus", "promoted", "unknown"],  // index = arrivals.kind code
+  "channels": [{ "channelIdHex": "...", "members": [0, 5, 6] }],              // members at the end of the run
+  "incompletePaths": 0,                            // copies whose path could not be followed back to the publisher
+  "stretchByHopDistance": {                        // per shortest hop distance from the publisher; "none" = no path at publish
+    "5": { "copies": 1, "pathLength": {...}, "stretch": {...},                 // stretch = path length - hop distance
+           "latencyMs": {...}, "hopsByKind": { "spray": 3, "focus": 2 } }
+  },
+  "copies": [{                                     // one per subscriber's delivered copy (publisher excluded)
+    "channelIdHex": "...", "uuid": "...", "to": 5, "deliveredAtMs": 61500, "latencyMs": 1500,
+    "hopDistance": 5, "pathLength": 5, "complete": true, "stretch": 0,   // stretch is null for incomplete paths
+    "hops": [{ "from": 3, "to": 4, "atMs": 61000, "kind": "focus", "hopCount": 4,   // stored hop count at the receiver
+               "sender": { "minHopsToSubscriber": 255, "encounterScore": 0 },     // Focus hops only
+               "receiver": { "minHopsToSubscriber": 1, "encounterScore": 191 } }]
+  }],
+  "records": [{                                    // every arrival of every Record, Relay Buffer copies included
+    "channelIdHex": "...", "uuid": "...", "origin": 0, "publishedAtMs": 60000,
+    "hopDistance": [0, 1, 2],                      // per Peer at publish time; -1 = unreachable
+    "shortestParent": [-1, 0, 1],                  // one shortest path per Peer: follow parents back to the origin
+    "arrivals": { "peer": [], "atMs": [], "from": [], "kind": [], "hopCount": [], "relay": [] }  // columnar; from -1 = none
+  }]
+}
+```
+
+Hop distance is the shortest path on the topology when the Record was published (adjacency refreshed at most every 5 virtual s), so in `stands-to-pit` a pit subscriber is usually `"none"`: only a walker can bridge the gap. The publisher's own copy is not a hop. The path of a copy follows each sender's copy at the moment of delivery, so a path never includes a copy that arrived later. The sender of each hop is the last RECORD delivery of that Record to the receiver before it stored the Record. If two senders deliver the same Record to one Peer at the same virtual instant, the later delivery gets the credit.
+
+Known limit: a Sync Session that is already open stays open when a walker moves out of range (the topology is checked when advertising and connecting), so a walker's session can outlast its range by a few seconds.
+
+`tools/sim_sweep_summary.py` (run from `android/hawk-net`) aggregates a sweep written with `-Pjson=all`. It reports delivery and path stretch by hop distance, bytes per delivered Record, p95 Relay Buffer bytes, near and far delivery for `stands-to-pit`, and the routing checks used for #76.
+
+## Propagation report
+
+`simReport` turns one run's JSON into a self-contained HTML page with no network fetches. Given a baseline run, it builds a compare page. Run it from `android/`; paths are relative to `android/hawk-net`:
+
+```sh
+./gradlew :hawk-net:simReport -Pin=build/sim/<run>.json [-Pbaseline=build/sim/<baseline>.json] [-Pout=<report>.html]
+```
+
+The default output is the input path with `.html`. Compare mode refuses two runs whose scenario, seed or Peer count differ. The page shows:
+
+- **Run parameters:** scenario, Peers, seed, radio, commit, options and the replay command.
+- **Summary tiles:** delivery, bytes per delivered Record, p95 Relay Buffer bytes per Peer, and in-group and pit delivery for `stands-to-pit`.
+- **Propagation playback:** Peers at their positions over virtual time, coloured by how they first got the Record. Subscribers and the publisher are marked, and missed subscribers are ringed. Walkers move, and the stands-to-pit gap is drawn collapsed.
+- **Path view:** a subscriber copy's hops with their modes and gradients, drawn on the map.
+- **Charts:** delivery, latency and path stretch by hop distance, and Relay Buffer occupancy over time, each with a table view.
+
+Spray, Focus and Member Sync use the first three slots of a colour-blind-safe categorical palette, and every chart and the legend have text labels. The page follows the system's light or dark theme. The generator is test code (`SimReport.kt`, `src/test/resources/sim-report.html`), so nothing is added to the `:hawk-net` main source set.
 
 Bump `schemaVersion` when a field changes meaning or is removed. Adding fields does not need a bump.

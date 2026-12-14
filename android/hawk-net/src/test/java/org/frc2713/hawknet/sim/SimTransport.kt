@@ -164,7 +164,7 @@ internal class SimLink(
 
     private fun deliver(dir: Direction, frame: ByteArray) {
         if (dir.channel.trySend(frame).isSuccess) {
-            sim.emit(SimEvent.FrameDelivered(sim.nowMs, id, dir.from.index, dir.to.index, frame[1], frame.size))
+            sim.emit(SimEvent.FrameDelivered(sim.nowMs, id, dir.from.index, dir.to.index, frame))
         } else {
             sim.emit(SimEvent.FrameDropped(sim.nowMs, id, dir.from.index, dir.to.index, frame.size))
         }
