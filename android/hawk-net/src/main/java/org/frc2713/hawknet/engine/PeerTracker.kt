@@ -24,7 +24,16 @@ internal class TrackedPeer(
     @Volatile var relayWillingness: RelayWillingness = RelayWillingness.NORMAL,
     @Volatile var mismatchSinceMs: Long? = null,
     @Volatile var lastDigestResetMs: Long = 0L,
-)
+) {
+    @Volatile
+    private var cachedWeInitiate: Boolean? = null
+
+    /** Cached result of `HawkNetProtocol.shouldInitiate(localPeerIdHex, peerIdHex)`; both IDs are immutable. */
+    fun weInitiate(localPeerIdHex: String): Boolean {
+        cachedWeInitiate?.let { return it }
+        return HawkNetProtocol.shouldInitiate(localPeerIdHex, peerIdHex).also { cachedWeInitiate = it }
+    }
+}
 
 /** What changed when an advertisement was folded into [PeerTracker]. */
 internal data class PeerAdvertisementUpdate(
@@ -51,6 +60,8 @@ internal class PeerTracker(
 ) {
     private val peers = ConcurrentHashMap<String, TrackedPeer>()
     private val capacityLock = Any()
+    // Access-ordered LRU mirror of [peers], guarded by [capacityLock], for O(1) eviction above [maxPeers].
+    private val lruOrder = LinkedHashMap<String, TrackedPeer>(maxPeers + 16, 0.75f, true)
 
     // Subscriptions arrive in Manifests keyed by connection address, possibly before an advertisement names the Peer.
     private val remoteSubscribedByAddress = ConcurrentHashMap<String, Set<String>>()
@@ -62,7 +73,10 @@ internal class PeerTracker(
     fun activeAddresses(): Set<String> = peers.values.mapTo(HashSet()) { it.address }
 
     fun clear() {
-        peers.clear()
+        synchronized(capacityLock) {
+            peers.clear()
+            lruOrder.clear()
+        }
         remoteSubscribedByAddress.clear()
     }
 
@@ -93,10 +107,16 @@ internal class PeerTracker(
                     already
                 } else {
                     if (peers.size >= maxPeers) {
-                        val victim = peers.values
-                            .asSequence()
-                            .filter { !it.isSyncing }
-                            .minByOrNull { it.lastSeenMs }
+                        var victim: TrackedPeer? = null
+                        val iter = lruOrder.entries.iterator()
+                        while (iter.hasNext()) {
+                            val candidate = iter.next().value
+                            if (!candidate.isSyncing) {
+                                victim = candidate
+                                iter.remove()
+                                break
+                            }
+                        }
                         if (victim != null) {
                             peers.remove(victim.peerIdHex, victim)
                         } else {
@@ -110,6 +130,7 @@ internal class PeerTracker(
                             )
                         }
                     }
+                    lruOrder[peerIdHex] = created
                     peers.putIfAbsent(peerIdHex, created)
                 }
             }
@@ -122,6 +143,9 @@ internal class PeerTracker(
                 shouldWakeTrickle = mismatched,
             )
         }
+
+        // Touch in access order so eviction picks the least recently advertised Peer (same order as lastSeenMs).
+        synchronized(capacityLock) { lruOrder[peerIdHex] }
 
         synchronized(existing) {
             val digestChanged = existing.digestHex != digestHex
@@ -162,7 +186,13 @@ internal class PeerTracker(
 
     /** Drops Peers not seen since [staleCutoffMs] (never mid-sync). Returns `true` if any were removed. */
     fun pruneStale(staleCutoffMs: Long): Boolean {
-        val removed = peers.entries.removeIf { it.value.lastSeenMs < staleCutoffMs && !it.value.isSyncing }
+        val removed = synchronized(capacityLock) {
+            val didRemove = peers.entries.removeIf { it.value.lastSeenMs < staleCutoffMs && !it.value.isSyncing }
+            if (didRemove) {
+                lruOrder.entries.removeIf { !peers.containsKey(it.key) }
+            }
+            didRemove
+        }
         if (removed) {
             val activeAddresses = peers.values.mapTo(HashSet()) { it.address }
             remoteSubscribedByAddress.keys.removeIf { it !in activeAddresses }
@@ -257,7 +287,7 @@ internal class PeerTracker(
                     mismatchElapsedMs < config.backboneDeferralWindowMs
                 peer.digestHex != localDigestHex &&
                     peer.digestHex != peer.lastSyncedRemoteDigestHex &&
-                    HawkNetProtocol.shouldInitiate(localPeerIdHex, peer.peerIdHex) &&
+                    peer.weInitiate(localPeerIdHex) &&
                     pastCooldown &&
                     !deferredByBackbone
             }
@@ -283,7 +313,7 @@ internal class PeerTracker(
                 digestHex = p.digestHex,
                 isInSync = p.digestHex == localDigestHex,
                 isSyncing = p.isSyncing,
-                weInitiate = HawkNetProtocol.shouldInitiate(localPeerIdHex, p.peerIdHex),
+                weInitiate = p.weInitiate(localPeerIdHex),
                 lastSeenMs = p.lastSeenMs,
                 relayWillingness = p.relayWillingness,
             )

@@ -1,0 +1,264 @@
+package org.frc2713.hawknet.sim.fast
+
+import org.frc2713.hawknet.RelayWillingness
+import org.frc2713.hawknet.engine.DevicePowerState
+import org.frc2713.hawknet.engine.LinkQualityCandidateScorer
+import org.frc2713.hawknet.engine.MeshEngineConfig
+import org.frc2713.hawknet.engine.PeerIdentity
+import org.frc2713.hawknet.engine.SyncCandidateScorer
+import org.frc2713.hawknet.protocol.HawkNetCrypto
+import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.sim.MeshSim
+import org.frc2713.hawknet.sim.SimSeeds
+import java.util.Random
+
+/**
+ * High-speed, deterministic propagation simulator for HawkNet.
+ *
+ * Runs the real production propagation algorithms ([org.frc2713.hawknet.engine.PeerTracker],
+ * [org.frc2713.hawknet.engine.EncounterTable], [org.frc2713.hawknet.engine.ManifestReconciler],
+ * [org.frc2713.hawknet.engine.SyncCandidateScorer], [org.frc2713.hawknet.engine.TrickleController],
+ * and exact Relay Buffer eviction) on a single-threaded discrete-event queue with zero encryption,
+ * zero compression, zero wire framing, and zero coroutines.
+ */
+internal class FastPropagationSim(
+    val seed: Long,
+    val topology: FastTopology = FastTopology.FullMesh(),
+    val radioModel: FastRadioModel = FastIdealRadio(),
+) {
+    val seeds = SimSeeds(seed)
+    val queue = FastEventQueue(seeds.splittable(SimSeeds.TIES))
+    val radioRandom = seeds.splittable(SimSeeds.RADIO)
+    val transportRandom = seeds.splittable(SimSeeds.TRANSPORT)
+    val metrics = FastSimMetrics()
+
+    private val _peers = ArrayList<FastPropagationNode>()
+    val peers: List<FastPropagationNode> get() = _peers
+    private val peersById = HashMap<String, FastPropagationNode>()
+    private val peerRandoms = ArrayList<Random>()
+
+    val nowMs: Long get() = queue.nowMs
+    val epochNowMs: Long get() = MeshSim.EPOCH_MS + queue.nowMs
+
+    init {
+        radioModel.attach(this)
+    }
+
+    fun addPeer(
+        config: MeshEngineConfig = MeshEngineConfig(),
+        candidateScorer: SyncCandidateScorer = LinkQualityCandidateScorer(),
+        powerState: DevicePowerState = DevicePowerState(),
+        identity: PeerIdentity? = null,
+    ): FastPropagationNode {
+        val index = _peers.size
+        val id = identity ?: seededIdentity(index)
+        require(id.peerIdHex !in peersById) { "Duplicate Peer ID ${id.peerIdHex}" }
+        val node = FastPropagationNode(
+            sim = this,
+            index = index,
+            identity = id,
+            config = config,
+            candidateScorer = candidateScorer,
+            initialPowerState = powerState,
+        )
+        _peers.add(node)
+        peersById[id.peerIdHex] = node
+        peerRandoms.add(seeds.javaRandom(SimSeeds.peerRandom(index)))
+        return node
+    }
+
+    fun peerById(peerIdHex: String): FastPropagationNode? = peersById[peerIdHex]
+
+    fun newRecordUuid(peerIndex: Int): String = HawkNetCrypto.generateRecordUuid(peerRandoms[peerIndex])
+
+    fun scheduleAt(atMs: Long, action: () -> Unit) = queue.scheduleAt(atMs, action)
+
+    fun runUntil(endMs: Long) = queue.runUntil(endMs)
+
+    fun runFor(durationMs: Long) = queue.runUntil(nowMs + durationMs)
+
+    fun allDigestsEqual(): Boolean {
+        if (_peers.isEmpty()) return true
+        val first = _peers[0].localDigestHex
+        for (i in 1 until _peers.size) {
+            if (_peers[i].localDigestHex != first) return false
+        }
+        return true
+    }
+
+    // ---- transport & sync session execution ----
+
+    internal fun onPeerStarted(listener: FastPropagationNode) {
+        val count = _peers.size
+        topology.forEachNeighbor(listener.index, count) { otherIdx, rssi ->
+            val other = _peers[otherIdx]
+            if (other.isStarted) {
+                deliverAdvertisement(other, listener, rssi, other.localDigestHex, other.localWillingness)
+            }
+        }
+    }
+
+    internal fun broadcastAdvertisement(sender: FastPropagationNode, digestHex: String, willingness: RelayWillingness) {
+        val count = _peers.size
+        topology.forEachNeighbor(sender.index, count) { toIdx, rssi ->
+            val to = _peers[toIdx]
+            if (to.isStarted) {
+                deliverAdvertisement(sender, to, rssi, digestHex, willingness)
+            }
+        }
+    }
+
+    private fun deliverAdvertisement(
+        from: FastPropagationNode,
+        to: FastPropagationNode,
+        rssi: Int,
+        digestHex: String,
+        willingness: RelayWillingness,
+    ) {
+        val delay = radioModel.advertisementDelayMs(from, to, rssi, radioRandom)
+        if (delay == null) {
+            metrics.advertisementsLost++
+            return
+        }
+        if (delay == 0L) {
+            queue.schedule(0L) {
+                if (to.isStarted) {
+                    metrics.advertisementsDelivered++
+                    to.onAdvertisementReceived(from, rssi, digestHex, willingness)
+                }
+            }
+        } else {
+            queue.schedule(delay) {
+                if (to.isStarted) {
+                    metrics.advertisementsDelivered++
+                    to.onAdvertisementReceived(from, rssi, digestHex, willingness)
+                }
+            }
+        }
+    }
+
+    internal fun openSyncSession(
+        client: FastPropagationNode,
+        server: FastPropagationNode,
+        onFinished: (completed: Boolean, throughputKBps: Double?) -> Unit,
+    ) {
+        metrics.syncAttempts++
+        val rssi = topology.rssi(client.index, server.index)
+        if (rssi == null || !client.isStarted || !server.isStarted) {
+            metrics.syncConnectFailures++
+            queue.schedule(0L) { onFinished(false, null) }
+            return
+        }
+        val outcome = radioModel.connect(client, server, rssi, radioRandom)
+        queue.schedule(outcome.latencyMs) {
+            when (outcome) {
+                is FastConnectOutcome.Failed -> {
+                    if (outcome.reason == FastDenseRadio.CAP_REASON) {
+                        metrics.syncConnectCapDenials++
+                    } else {
+                        metrics.syncConnectFailures++
+                    }
+                    onFinished(false, null)
+                }
+                is FastConnectOutcome.Connected -> {
+                    if (!client.isStarted || !server.isStarted || topology.rssi(client.index, server.index) == null) {
+                        radioModel.onConnectPendingResolved(client.index, server.index, connected = false)
+                        metrics.syncConnectFailures++
+                        onFinished(false, null)
+                        return@schedule
+                    }
+                    executeSyncSession(client, server, onFinished)
+                }
+            }
+        }
+    }
+
+    /**
+     * Executes the bidirectional 6-message Sync Session directly on [ManifestReconciler] without
+     * GZIP/CRC32/MTU framing, while preserving exact pre-session gradient snapshots, modeled wire
+     * byte sizes, transfer airtime, and mid-session disconnect probability.
+     */
+    private fun executeSyncSession(
+        client: FastPropagationNode,
+        server: FastPropagationNode,
+        onFinished: (completed: Boolean, throughputKBps: Double?) -> Unit,
+    ) {
+        val clientPreGradients = client.snapshotPreSessionGradients()
+        val serverPreGradients = server.snapshotPreSessionGradients()
+
+        val clientManifestBuild = client.buildManifest()
+        val serverManifestBuild = server.buildManifest()
+
+        metrics.bucketedSyncChannels += (clientManifestBuild.bucketedChannelCount + serverManifestBuild.bucketedChannelCount)
+
+        // Exchange manifests -> update encounter tables & remote subscriptions
+        server.recordRemoteManifest(client.peerIdHex, client.address, clientManifestBuild.manifest)
+        client.recordRemoteManifest(server.peerIdHex, server.address, serverManifestBuild.manifest)
+
+        // Compute wanted UUIDs & forwardable records in both directions
+        val clientWants = client.computeWantedUuids(serverManifestBuild.manifest)
+        val serverWants = server.computeWantedUuids(clientManifestBuild.manifest)
+
+        val serverToClient = server.getForwardableRecords(clientWants, clientManifestBuild.manifest)
+        val clientToServer = client.getForwardableRecords(serverWants, serverManifestBuild.manifest)
+
+        // Model total wire bytes (MANIFEST + optional BUCKET_REQ/UUIDS + WANT + RECORDs + SYNC_DONE)
+        var wireBytes = (clientManifestBuild.modeledWireBytes + serverManifestBuild.modeledWireBytes).toLong()
+        wireBytes += (clientWants.size + serverWants.size) * 22L + 32L // WANT + SYNC_DONE headers
+        for (rec in serverToClient) wireBytes += rec.wireSizeBytes + 12L
+        for (rec in clientToServer) wireBytes += rec.wireSizeBytes + 12L
+
+        val transferMs = radioModel.transferMs(wireBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        val disconnectAtMs = radioModel.midSessionDisconnectAtMs(transferMs, radioRandom)
+
+        if (disconnectAtMs != null) {
+            // Link drops partway through the session
+            queue.schedule(disconnectAtMs) {
+                radioModel.onSessionClosed(client.index, server.index)
+                metrics.syncIncomplete++
+                onFinished(false, null)
+            }
+            return
+        }
+
+        val deliverAndComplete = {
+            radioModel.onSessionClosed(client.index, server.index)
+            if (!client.isStarted || !server.isStarted) {
+                metrics.syncIncomplete++
+                onFinished(false, null)
+            } else {
+                var deliveredCount = 0
+                for (rec in serverToClient) {
+                    if (client.receiveRecord(rec, server.peerIdHex, clientPreGradients)) deliveredCount++
+                }
+                for (rec in clientToServer) {
+                    if (server.receiveRecord(rec, client.peerIdHex, serverPreGradients)) deliveredCount++
+                }
+                metrics.onSessionCompleted(client.index, server.index, wireBytes, transferMs)
+                val throughputKBps = if (deliveredCount > 0 && wireBytes > 0L) {
+                    val effectiveMs = transferMs.coerceAtLeast(1L)
+                    (wireBytes * 1000.0 / effectiveMs) / 1024.0
+                } else {
+                    null
+                }
+                onFinished(true, throughputKBps)
+            }
+        }
+
+        if (transferMs == 0L) {
+            deliverAndComplete()
+        } else {
+            queue.schedule(transferMs, deliverAndComplete)
+        }
+    }
+
+    private fun seededIdentity(index: Int): PeerIdentity {
+        var attempt = 0
+        while (true) {
+            val bytes = ByteArray(HawkNetProtocol.PEER_ID_BYTES)
+            seeds.javaRandom(SimSeeds.peerIdentity(index, attempt++)).nextBytes(bytes)
+            val id = PeerIdentity.fromBytes(bytes)
+            if (id.peerIdHex !in peersById) return id
+        }
+    }
+}
