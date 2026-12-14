@@ -30,6 +30,7 @@ internal class SimMetrics(
     private var relayEvictions = 0L
     private var relayExpirations = 0L
     private val relaySamples = ArrayList<LongArray>() // [atMs, totalRecords, totalBytes, maxPeerRecords]
+    private val peerRelayBytes = ArrayList<Double>() // each Peer's Relay Buffer bytes at each sample
 
     // Convergence
     private var convergedAtMs: Long? = null
@@ -174,6 +175,7 @@ internal class SimMetrics(
             records += stats.relayBufferRecordCount
             bytes += stats.relayBufferBytes
             maxPeer = maxOf(maxPeer, stats.relayBufferRecordCount.toLong())
+            peerRelayBytes.add(stats.relayBufferBytes.toDouble())
         }
         relaySamples.add(longArrayOf(sim.nowMs, records, bytes, maxPeer))
     }
@@ -278,6 +280,7 @@ internal class SimMetrics(
                 "maxTotalRecords" to (relaySamples.maxOfOrNull { it[1] } ?: 0L),
                 "maxTotalBytes" to (relaySamples.maxOfOrNull { it[2] } ?: 0L),
                 "maxPeerRecords" to (relaySamples.maxOfOrNull { it[3] } ?: 0L),
+                "peerBytes" to percentiles(peerRelayBytes),
                 "timeline" to downsample(relaySamples, MAX_TIMELINE_POINTS).let { points ->
                     linkedMapOf(
                         "atMs" to points.map { it[0] },
@@ -326,12 +329,13 @@ internal class SimMetrics(
 
         /** Nearest-rank percentiles; all null when [values] is empty. */
         fun percentiles(values: List<Double>): Map<String, Double?> {
-            if (values.isEmpty()) return linkedMapOf("p50" to null, "p90" to null, "p99" to null, "max" to null, "mean" to null)
+            if (values.isEmpty()) return linkedMapOf("p50" to null, "p90" to null, "p95" to null, "p99" to null, "max" to null, "mean" to null)
             val sorted = values.sorted()
             fun rank(p: Double) = sorted[(kotlin.math.ceil(p * sorted.size).toInt() - 1).coerceIn(0, sorted.size - 1)]
             return linkedMapOf(
                 "p50" to rank(0.50),
                 "p90" to rank(0.90),
+                "p95" to rank(0.95),
                 "p99" to rank(0.99),
                 "max" to sorted.last(),
                 "mean" to sorted.sum() / sorted.size,

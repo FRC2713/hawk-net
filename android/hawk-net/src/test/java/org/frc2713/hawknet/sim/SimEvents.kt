@@ -56,14 +56,16 @@ internal sealed class SimEvent {
         override fun traceLine() = "$atMs sent #$connectionId $from>$to t$frameType ${frame.size}"
     }
 
-    data class FrameDelivered(
+    /** A frame handed to the receiving Peer. [frame] is the same private copy [FrameSent] carried. */
+    class FrameDelivered(
         override val atMs: Long,
         val connectionId: Long,
         val from: Int,
         val to: Int,
-        val frameType: Byte,
-        val size: Int,
+        val frame: ByteArray,
     ) : SimEvent() {
+        val frameType: Byte get() = if (frame.size > 1) frame[1] else 0
+        val size: Int get() = frame.size
         override fun traceLine() = "$atMs recv #$connectionId $from>$to t$frameType $size"
     }
 
