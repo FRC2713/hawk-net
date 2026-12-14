@@ -28,10 +28,11 @@ Run from `android/` with JDK 21 (and `ANDROID_HOME` set if there is no `local.pr
 | `trace` | `false` leaves `routingTrace` out of the JSON (smaller files for big full-mesh runs). Default `true`. |
 | `json` | `all` makes a sweep write every seed's JSON, not only failing seeds'. |
 | `out` | Directory for metrics JSON. Default `android/hawk-net/build/sim`. |
+| `routing` | Comma-separated experimental routing options from the #76 redesign, for example `member-sync`. Default `none` (v1 routing). See [Routing options](simulation.md#routing-options). `fastSimRun` takes it too. |
 
 `simRun` is a separate `JavaExec` task, so `testDebugUnitTest` never runs it. The process exits with 0 when every run passed, 1 when any run failed, and 2 on bad arguments.
 
-A single run prints one `PASS` or `FAIL` line, plus a `scenario:` line with the scenario's own scalar results, and writes `<scenario>-p<peers>-s<seed>-<radio>[-faults].json`. A failing run also prints each violation, the seed, the commit and the exact replay command:
+A single run prints one `PASS` or `FAIL` line, plus a `scenario:` line with the scenario's own scalar results, and writes `<scenario>-p<peers>-s<seed>-<radio>[-faults][-<routing>].json`. A failing run also prints each violation, the seed, the commit and the exact replay command:
 
 ```
 FAIL scenario=... peers=4 seed=99 durationMs=60000 radio=ideal faults=false wallMs=88 trace=...
@@ -83,7 +84,7 @@ All times are virtual ms since the run started, unless a field says otherwise. P
   "schemaVersion": 1,
   "run": {
     "scenario": "fully-connected", "peers": 100, "seed": 1, "durationMs": 180000,
-    "radio": "ideal", "faults": false,
+    "radio": "ideal", "faults": false, "routing": "none",   // routing: -Prouting flags, or "none"
     "commit": "<git sha or null>", "wallMs": 4200, "passed": true,
     "violations": { "<invariant name>": 0 },      // violation count per attached invariant
     "replay": "cd android && ./gradlew :hawk-net:simRun ...",

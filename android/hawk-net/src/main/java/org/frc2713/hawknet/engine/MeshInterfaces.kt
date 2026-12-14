@@ -290,4 +290,39 @@ internal data class MeshEngineConfig(
     val structuralPeerListPublishIntervalMs: Long = 250L,
     /** Min interval between digest-change cooldown resets for the same Peer. */
     val digestResetCooldownMs: Long = PeerTracker.DEFAULT_DIGEST_RESET_COOLDOWN_MS,
+    /** Experimental routing changes under evaluation in the simulator (#76). All off by default. */
+    val routing: RoutingOptions = RoutingOptions(),
 )
+
+/**
+ * Experimental routing changes from the subscriber-aware routing redesign (#76), each off by default so the
+ * simulator can compare them against v1 behaviour. They are not part of `PROTOCOL.md` until #86.
+ */
+internal data class RoutingOptions(
+    /**
+     * Member Sync (#79): a Record moves between two Peers subscribed to its Channel with no hop limit.
+     * Foreign Carriage keeps every guardrail.
+     */
+    val memberSyncIgnoresHopLimit: Boolean = false,
+) {
+    companion object {
+        /** Simulator flag names (`-Prouting=a,b`), mapped to the option each turns on. */
+        val FLAGS: Map<String, (RoutingOptions) -> RoutingOptions> = linkedMapOf(
+            "member-sync" to { it.copy(memberSyncIgnoresHopLimit = true) },
+        )
+
+        /** Parses a comma-separated `-Prouting` value; blank or `none` means v1 behaviour. */
+        fun parse(value: String?): RoutingOptions {
+            val names = value.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "none" }
+            return names.fold(RoutingOptions()) { acc, name ->
+                val apply = requireNotNull(FLAGS[name]) { "Unknown routing option '$name'. Known: ${FLAGS.keys.joinToString()}" }
+                apply(acc)
+            }
+        }
+    }
+
+    /** The flag names turned on, for run metadata and replay commands (`none` when all are off). */
+    fun flagNames(): String = buildList {
+        if (memberSyncIgnoresHopLimit) add("member-sync")
+    }.ifEmpty { listOf("none") }.joinToString(",")
+}
