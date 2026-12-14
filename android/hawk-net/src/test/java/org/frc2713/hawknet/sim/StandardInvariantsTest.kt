@@ -5,6 +5,7 @@ import kotlinx.coroutines.launch
 import org.frc2713.hawknet.engine.MeshLocalStore
 import org.frc2713.hawknet.engine.StoredEnvelope
 import org.frc2713.hawknet.engine.MeshEngineConfig
+import org.frc2713.hawknet.engine.RoutingOptions
 import org.frc2713.hawknet.protocol.FrameCodec
 import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetMessage
@@ -123,6 +124,28 @@ class StandardInvariantsTest {
             rogueSend(sim, 60_000L) { foreignEnvelope(createdAtMs = it.epochNowMs, hopCount = HawkNetProtocol.DEFAULT_MAX_HOPS - 1) }
         }
         assertQuiet(invariant)
+    }
+
+    @Test
+    fun hopAndTtlLimitsAllowMemberSyncSendsAtTheHopLimit() {
+        val memberSync = MeshEngineConfig(routing = RoutingOptions(memberSyncIgnoresHopLimit = true))
+        val invariant = run(StandardInvariants.HopAndTtlLimits(), engineConfig = memberSync) { sim ->
+            rogueSend(sim, 60_000L) {
+                val sharedChannelId = sim.peers[0].engine.joinedChannels.value.first().channelIdHex
+                foreignEnvelope(createdAtMs = it.epochNowMs, hopCount = HawkNetProtocol.DEFAULT_MAX_HOPS)
+                    .copy(channelId = HawkNetProtocol.fromHex(sharedChannelId))
+            }
+        }
+        assertQuiet(invariant)
+    }
+
+    @Test
+    fun hopAndTtlLimitsStillFireOnForeignRecordsUnderMemberSync() {
+        val memberSync = MeshEngineConfig(routing = RoutingOptions(memberSyncIgnoresHopLimit = true))
+        val invariant = run(StandardInvariants.HopAndTtlLimits(), engineConfig = memberSync) { sim ->
+            rogueSend(sim, 60_000L) { foreignEnvelope(createdAtMs = it.epochNowMs, hopCount = HawkNetProtocol.DEFAULT_MAX_HOPS) }
+        }
+        assertFired(invariant)
     }
 
     private fun dropRecordFrames(sim: MeshSim, between: Set<Int>? = null) {

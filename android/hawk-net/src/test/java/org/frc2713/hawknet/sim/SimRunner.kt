@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.sim
 
+import org.frc2713.hawknet.engine.RoutingOptions
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -15,6 +16,8 @@ internal data class SimRunRequest(
     val faults: Boolean = false,
     /** Attach a [SimPathTracer] and write `routingTrace` (`-Ptrace=false` leaves it out of large runs). */
     val trace: Boolean = true,
+    /** Experimental routing options (`-Prouting=a,b`, #76). */
+    val routing: RoutingOptions = RoutingOptions(),
 )
 
 internal data class SimRunReport(
@@ -55,7 +58,8 @@ internal data class SimRunReport(
     }
 
     companion object {
-        fun describe(p: SimRunParams) = "peers=${p.peers} seed=${p.seed} durationMs=${p.durationMs} radio=${p.radio.name} faults=${p.faults}"
+        fun describe(p: SimRunParams) =
+            "peers=${p.peers} seed=${p.seed} durationMs=${p.durationMs} radio=${p.radio.name} faults=${p.faults} routing=${p.routing.flagNames()}"
     }
 }
 
@@ -78,7 +82,7 @@ internal data class SimSweepReport(val runs: List<SimRunReport>) {
 /**
  * Runs registered scenarios with metrics and invariant checks. Entry point for
  * `./gradlew :hawk-net:simRun -Pscenario=<name> [-Ppeers=N] -Pseed=S | -Pseeds=A..B [-PdurationMs=D]
- * [-Pradio=ideal|dense] [-Pfaults=true] [-Ptrace=false] [-Pjson=all] [-Pout=dir]`. A sweep writes JSON for
+ * [-Pradio=ideal|dense] [-Pfaults=true] [-Ptrace=false] [-Pjson=all] [-Pout=dir] [-Prouting=a,b]`. A sweep writes JSON for
  * failing seeds only, or for every seed with `-Pjson=all`.
  */
 internal object SimRunner {
@@ -91,6 +95,7 @@ internal object SimRunner {
             durationMs = request.durationMs ?: spec.defaultDurationMs,
             radio = SimRadioConfig.named(request.radio),
             faults = request.faults,
+            routing = request.routing,
         )
         val wallStart = System.nanoTime()
         val scenario = spec.build(params)
@@ -110,6 +115,7 @@ internal object SimRunner {
                 "durationMs" to params.durationMs,
                 "radio" to params.radio.name,
                 "faults" to params.faults,
+                "routing" to params.routing.flagNames(),
                 "commit" to commit,
                 "wallMs" to wallMs,
                 "passed" to violations.isEmpty(),
@@ -142,7 +148,12 @@ internal object SimRunner {
     /** The exact command that replays one run (at the same commit). */
     fun replayCommand(scenario: String, params: SimRunParams): String =
         "cd android && ./gradlew :hawk-net:simRun -Pscenario=$scenario -Ppeers=${params.peers} " +
-            "-Pseed=${params.seed} -PdurationMs=${params.durationMs} -Pradio=${params.radio.name} -Pfaults=${params.faults}"
+            "-Pseed=${params.seed} -PdurationMs=${params.durationMs} -Pradio=${params.radio.name} -Pfaults=${params.faults}" +
+            routingFlag(params.routing)
+
+    /** ` -Prouting=<flags>` when any routing option is on, so v1 replays keep their existing form. */
+    fun routingFlag(routing: RoutingOptions): String =
+        routing.flagNames().let { if (it == "none") "" else " -Prouting=$it" }
 
     /** Parses the `-Pname=value` pairs of a [replayCommand] (or runner arguments) back into a request. */
     fun parseRequest(args: Map<String, String>): SimRunRequest = SimRunRequest(
@@ -153,6 +164,7 @@ internal object SimRunner {
         radio = args["radio"] ?: SimRadioConfig.Ideal.name,
         faults = args["faults"]?.toBooleanStrict() ?: false,
         trace = args["trace"]?.toBooleanStrict() ?: true,
+        routing = RoutingOptions.parse(args["routing"]),
     )
 
     /** `-Pname=value` (or `name=value`) tokens of a command line, keyed by name. */
@@ -181,7 +193,8 @@ internal object SimRunner {
         outDir.mkdirs()
         val p = report.params
         val faults = if (p.faults) "-faults" else ""
-        val file = File(outDir, "${report.scenario}-p${p.peers}-s${p.seed}-${p.radio.name}$faults.json")
+        val routing = p.routing.flagNames().let { if (it == "none") "" else "-$it" }
+        val file = File(outDir, "${report.scenario}-p${p.peers}-s${p.seed}-${p.radio.name}$faults$routing.json")
         file.writeText(json + "\n")
         println("  metrics: ${file.absolutePath}")
     }
@@ -199,7 +212,8 @@ internal object SimRunner {
             System.err.println(
                 "${it.message}\n" +
                     "usage: simRun -Pscenario=<name> [-Ppeers=N] (-Pseed=S | -Pseeds=A..B) [-PdurationMs=D] " +
-                    "[-Pradio=${SimRadioConfig.NAMES.joinToString("|")}] [-Pfaults=true] [-Ptrace=false] [-Pjson=all] [-Pout=dir]\n" +
+                    "[-Pradio=${SimRadioConfig.NAMES.joinToString("|")}] [-Pfaults=true] [-Ptrace=false] [-Pjson=all] [-Pout=dir] " +
+                    "[-Prouting=${RoutingOptions.FLAGS.keys.joinToString(",")}]\n" +
                     "scenarios: ${SimScenarios.names.joinToString()}",
             )
             exitProcess(2)

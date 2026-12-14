@@ -577,7 +577,7 @@ internal class MeshEngine(
         for (uuid in uniqueUuids) {
             val matches = byUuid[uuid] ?: continue
             val forwardable = matches.filter { env ->
-                ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig)
+                ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig, config.routing)
             }
             if (forwardable.size <= 1) {
                 result.addAll(forwardable)
@@ -604,7 +604,10 @@ internal class MeshEngine(
             return false
         }
         val relayConfig = effectiveRelayBufferConfig()
-        if (ManifestReconciler.isHopLimitReached(envelope.hopCount, envelope.maxHops, relayConfig)) {
+        val memberEntry = channelsById[envelope.channelIdHex]
+        if (ManifestReconciler.checksHopLimitOnReceipt(memberEntry != null, config.routing) &&
+            ManifestReconciler.isHopLimitReached(envelope.hopCount, envelope.maxHops, relayConfig)
+        ) {
             val effectiveMaxHops = minOf(envelope.maxHops, relayConfig.maxHops)
             appendLog("Dropped envelope ${envelope.uuid.take(8)}: hopCount=${envelope.hopCount} >= maxHops=$effectiveMaxHops")
             return false
@@ -612,7 +615,6 @@ internal class MeshEngine(
 
         val now = clock()
         val nextHopCount = (envelope.hopCount + 1).coerceAtMost(255)
-        val memberEntry = channelsById[envelope.channelIdHex]
         val inserted = if (memberEntry != null) {
             val opened = runCatching {
                 HawkNetCrypto.openEnvelope(memberEntry.stored.keyBytes, envelope)

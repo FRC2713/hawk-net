@@ -74,16 +74,37 @@ internal object ManifestReconciler {
         return true
     }
 
+    /**
+     * Member Sync (#79): true when a Record the sender holds as a subscriber goes to a remote Peer whose
+     * Manifest shows it subscribed to the same Channel, and [RoutingOptions.memberSyncIgnoresHopLimit] is on.
+     * Such a hop delivers to a destination, so neither the hop limit nor Focus rules apply.
+     */
+    fun isMemberSyncServe(
+        senderSubscribed: Boolean,
+        remoteChannel: ChannelManifest?,
+        routing: RoutingOptions,
+    ): Boolean = routing.memberSyncIgnoresHopLimit && senderSubscribed && remoteChannel?.isSubscribed == true
+
+    /**
+     * True when a receiver must check the hop limit on an incoming Envelope. With
+     * [RoutingOptions.memberSyncIgnoresHopLimit] on, a Peer subscribed to the Envelope's Channel skips it.
+     */
+    fun checksHopLimitOnReceipt(receiverSubscribed: Boolean, routing: RoutingOptions): Boolean =
+        !(routing.memberSyncIgnoresHopLimit && receiverSubscribed)
+
     fun isForwardableToRemote(
         envelope: StoredEnvelope,
         remoteManifest: List<ChannelManifest>?,
         nowMs: Long,
         config: RelayBufferConfig,
+        routing: RoutingOptions = RoutingOptions(),
     ): Boolean {
+        val remoteChannel = remoteManifest?.firstOrNull { it.channelIdHex == envelope.channelIdHex }
+        if (isMemberSyncServe(!envelope.isRelayBuffer, remoteChannel, routing)) return true
         if (!isForwardable(envelope, nowMs, config)) return false
         if (envelope.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
         if (remoteManifest == null) return true
-        val remoteChannel = remoteManifest.firstOrNull { it.channelIdHex == envelope.channelIdHex } ?: return false
+        if (remoteChannel == null) return false
         return remoteChannel.isSubscribed ||
             remoteChannel.encounterScore > 0 ||
             remoteChannel.minHopsToSubscriber < HawkNetProtocol.UNKNOWN_HOPS

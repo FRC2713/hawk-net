@@ -543,12 +543,14 @@ internal class FastPropagationNode(
         preSessionGradients: Map<String, ChannelGradient>,
     ): Boolean {
         val relayCfg = effectiveRelayBufferConfig()
-        if (ManifestReconciler.isHopLimitReached(incoming.hopCount, incoming.maxHops, relayCfg)) {
+        val isSubscribed = incoming.channelIdHex in subscribedChannels
+        if (ManifestReconciler.checksHopLimitOnReceipt(isSubscribed, config.routing) &&
+            ManifestReconciler.isHopLimitReached(incoming.hopCount, incoming.maxHops, relayCfg)
+        ) {
             return false
         }
         val now = sim.epochNowMs
         val nextHopCount = (incoming.hopCount + 1).coerceAtMost(255)
-        val isSubscribed = incoming.channelIdHex in subscribedChannels
         val inserted = if (isSubscribed) {
             val key = RecordKey(incoming.channelIdHex, incoming.uuid)
             val existing = recordsByKey[key]
@@ -794,9 +796,11 @@ internal class FastPropagationNode(
         nowMs: Long,
         relayCfg: RelayBufferConfig,
     ): Boolean {
+        val remoteChannel = remoteManifest.firstOrNull { it.channelIdHex == rec.channelIdHex }
+        if (ManifestReconciler.isMemberSyncServe(!rec.isRelayBuffer, remoteChannel, config.routing)) return true
         if (!isForwardableFast(rec, nowMs, relayCfg)) return false
         if (rec.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
-        val remoteChannel = remoteManifest.firstOrNull { it.channelIdHex == rec.channelIdHex } ?: return false
+        if (remoteChannel == null) return false
         return remoteChannel.isSubscribed ||
             remoteChannel.encounterScore > 0 ||
             remoteChannel.minHopsToSubscriber < HawkNetProtocol.UNKNOWN_HOPS

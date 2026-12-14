@@ -234,7 +234,7 @@ function renderParams() {
   const rows = [
     ["Scenario", (r) => r.scenario], ["Peers", (r) => r.peers], ["Seed", (r) => r.seed], ["Radio", (r) => r.radio],
     ["Commit", (r) => r.commit || "unknown"],
-    ["Options", (r) => `durationMs=${r.durationMs} faults=${r.faults}` + (r.options ? " " + Object.entries(r.options).map(([k, v]) => `${k}=${v}`).join(" ") : "")],
+    ["Options", (r) => `durationMs=${r.durationMs} faults=${r.faults} routing=${r.routing || "none"}` + (r.options ? " " + Object.entries(r.options).map(([k, v]) => `${k}=${v}`).join(" ") : "")],
     ["Replay", (r) => r.replay], ["Trace hash", (r) => (r.traceHash || "").slice(0, 16)],
   ];
   const t = el("table");

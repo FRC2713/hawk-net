@@ -2,6 +2,7 @@ package org.frc2713.hawknet.sim.fast
 
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.engine.MeshEngineConfig
+import org.frc2713.hawknet.engine.RoutingOptions
 import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.sim.DenseRadioParams
@@ -36,6 +37,8 @@ internal data class FastSimRunParams(
     val durationMs: Long,
     val radio: FastRadioChoice = FastRadioChoice.IDEAL,
     val sampleIntervalMs: Long = 5_000L,
+    /** Experimental routing options every Peer runs with (`-Prouting`, #76). */
+    val routing: RoutingOptions = RoutingOptions(),
 )
 
 internal class FastSimChannel(
@@ -195,7 +198,7 @@ internal object FastSimScenarios {
         ) -> () -> Map<String, Any?>,
     ): FastSimOutcome {
         val wallStart = System.nanoTime()
-        val sim = FastPropagationSim(params.seed, topology, params.radio.build())
+        val sim = FastPropagationSim(params.seed, topology, params.radio.build(), params.routing)
         val channels = ArrayList<FastSimChannel>()
         val deferredStarts = HashMap<FastPropagationNode, Long>()
         val sampleHooks = ArrayList<() -> Unit>()

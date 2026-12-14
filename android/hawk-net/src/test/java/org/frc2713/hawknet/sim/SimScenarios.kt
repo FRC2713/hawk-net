@@ -1,6 +1,8 @@
 package org.frc2713.hawknet.sim
 
 import org.frc2713.hawknet.RelayBufferConfig
+import org.frc2713.hawknet.engine.MeshEngineConfig
+import org.frc2713.hawknet.engine.RoutingOptions
 
 /**
  * Inputs every registered scenario is built from. A run replays from its scenario name, these and the
@@ -13,6 +15,8 @@ internal data class SimRunParams(
     val radio: SimRadioConfig = SimRadioConfig.Ideal,
     /** Run the scenario's default seeded fault schedule ([SimScenarioSpec.faultsFor]). */
     val faults: Boolean = false,
+    /** Experimental routing options every Peer runs with (`-Prouting`, #76). */
+    val routing: RoutingOptions = RoutingOptions(),
 )
 
 /** What one run of a scenario hands back to the runner. */
@@ -109,7 +113,14 @@ internal object SimScenarios {
     ) { p, faults ->
         RunnableSimScenario(
             scenario,
-            VenueScenarioParams(seed = p.seed, peerCount = p.peers, durationMs = p.durationMs, radio = p.radio, faults = faults),
+            VenueScenarioParams(
+                seed = p.seed,
+                peerCount = p.peers,
+                durationMs = p.durationMs,
+                radio = p.radio,
+                faults = faults,
+                routing = p.routing,
+            ),
         )
     }
 
@@ -140,6 +151,7 @@ internal object SimScenarios {
                 workload = SimWorkload.SharedChannel(publishers = (p.peers / 10).coerceIn(1, 20), recordsPerPublisher = 2),
                 radioModel = p.radio.build(),
                 faults = faults,
+                engineConfig = MeshEngineConfig(routing = p.routing),
             ),
             invariants = StandardInvariants.all(faults = faults),
         )
