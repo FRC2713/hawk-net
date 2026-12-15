@@ -382,6 +382,7 @@ internal class MeshEngine(
             channelId = HawkNetProtocol.fromHex(channelIdHex),
             createdAtMs = now,
             ttlSec = ttlSec,
+            maxHops = config.routing.hopLimit ?: HawkNetProtocol.DEFAULT_MAX_HOPS,
             plaintext = plaintext,
             random = random,
         )
@@ -514,7 +515,7 @@ internal class MeshEngine(
         )
 
     private fun effectiveRelayBufferConfig(): RelayBufferConfig =
-        RelayBufferConfig.effectiveFor(config.relayBuffer, currentLocalWillingness)
+        config.routing.applyTo(RelayBufferConfig.effectiveFor(config.relayBuffer, currentLocalWillingness))
 
     private fun handlePowerStateChanged(powerState: DevicePowerState) {
         val next = resolveLocalWillingness(powerState)
@@ -579,11 +580,12 @@ internal class MeshEngine(
             val forwardable = matches.filter { env ->
                 ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig, config.routing)
             }
-            if (forwardable.size <= 1) {
-                result.addAll(forwardable)
+            val outgoing = forwardable.map { ManifestReconciler.forSending(it, config.routing) }
+            if (outgoing.size <= 1) {
+                result.addAll(outgoing)
             } else {
                 // Deliver subscribed/verified envelopes before relay-buffer entries when UUIDs collide across channels.
-                result.addAll(forwardable.sortedBy { it.isRelayBuffer })
+                result.addAll(outgoing.sortedBy { it.isRelayBuffer })
             }
         }
         return result

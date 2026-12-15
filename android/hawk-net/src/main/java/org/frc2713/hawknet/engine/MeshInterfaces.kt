@@ -304,19 +304,54 @@ internal data class RoutingOptions(
      * Foreign Carriage keeps every guardrail.
      */
     val memberSyncIgnoresHopLimit: Boolean = false,
+    /**
+     * Foreign Hop Count reset (#80): a subscriber serving its Channel's Records sends them with a hop count of at
+     * most this value, so the hop limit counts only hops since the Record last left a subscriber. `3`
+     * ([HawkNetProtocol.SPRAY_MAX_HOPS] + 1) sends them straight into Focus; `0` lets them Spray again.
+     * A lower stored hop count (a publisher's own Records) is sent unchanged. Null keeps v1.
+     */
+    val subscriberHopReset: Int? = null,
+    /**
+     * Hop limit override (#80 sweep): replaces the configured `RelayBufferConfig.maxHops`, and this Peer's
+     * publishes carry it as their Envelope `maxHops`. Null keeps v1 (8, or the configured value).
+     */
+    val hopLimit: Int? = null,
 ) {
+    init {
+        require(subscriberHopReset == null || subscriberHopReset in 0..HawkNetProtocol.SPRAY_MAX_HOPS + 1) {
+            "subscriberHopReset must be in 0..${HawkNetProtocol.SPRAY_MAX_HOPS + 1}"
+        }
+        require(hopLimit == null || hopLimit in 1..RelayBufferConfig.MAX_HOPS_CEILING) {
+            "hopLimit must be in 1..${RelayBufferConfig.MAX_HOPS_CEILING}"
+        }
+    }
+
+    /** The Relay Buffer config with [hopLimit] applied. */
+    fun applyTo(config: RelayBufferConfig): RelayBufferConfig = hopLimit?.let { config.copy(maxHops = it) } ?: config
+
     companion object {
-        /** Simulator flag names (`-Prouting=a,b`), mapped to the option each turns on. */
+        private const val HOP_LIMIT_PREFIX = "hop-limit-"
+
+        /** Simulator flag names (`-Prouting=a,b`), mapped to the option each turns on. `hop-limit-<n>` is also accepted. */
         val FLAGS: Map<String, (RoutingOptions) -> RoutingOptions> = linkedMapOf(
             "member-sync" to { it.copy(memberSyncIgnoresHopLimit = true) },
+            "hop-reset" to { it.copy(subscriberHopReset = HawkNetProtocol.SPRAY_MAX_HOPS + 1) },
+            "hop-reset-0" to { it.copy(subscriberHopReset = 0) },
         )
 
         /** Parses a comma-separated `-Prouting` value; blank or `none` means v1 behaviour. */
         fun parse(value: String?): RoutingOptions {
             val names = value.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "none" }
             return names.fold(RoutingOptions()) { acc, name ->
-                val apply = requireNotNull(FLAGS[name]) { "Unknown routing option '$name'. Known: ${FLAGS.keys.joinToString()}" }
-                apply(acc)
+                val limit = name.removePrefix(HOP_LIMIT_PREFIX).takeIf { name.startsWith(HOP_LIMIT_PREFIX) }?.toIntOrNull()
+                if (limit != null) {
+                    acc.copy(hopLimit = limit)
+                } else {
+                    val apply = requireNotNull(FLAGS[name]) {
+                        "Unknown routing option '$name'. Known: ${FLAGS.keys.joinToString()}, $HOP_LIMIT_PREFIX<n>"
+                    }
+                    apply(acc)
+                }
             }
         }
     }
@@ -324,5 +359,12 @@ internal data class RoutingOptions(
     /** The flag names turned on, for run metadata and replay commands (`none` when all are off). */
     fun flagNames(): String = buildList {
         if (memberSyncIgnoresHopLimit) add("member-sync")
+        when (subscriberHopReset) {
+            null -> Unit
+            HawkNetProtocol.SPRAY_MAX_HOPS + 1 -> add("hop-reset")
+            0 -> add("hop-reset-0")
+            else -> add("hop-reset-$subscriberHopReset")
+        }
+        hopLimit?.let { add("$HOP_LIMIT_PREFIX$it") }
     }.ifEmpty { listOf("none") }.joinToString(",")
 }

@@ -137,7 +137,7 @@ internal class FastPropagationNode(
     internal var activeSessionDirtiedByOtherSource: Boolean = false
 
     fun effectiveRelayBufferConfig(): RelayBufferConfig =
-        RelayBufferConfig.effectiveFor(config.relayBuffer, localWillingness)
+        config.routing.applyTo(RelayBufferConfig.effectiveFor(config.relayBuffer, localWillingness))
 
     fun start() {
         if (isStarted) return
@@ -204,7 +204,7 @@ internal class FastPropagationNode(
             createdAtMs = now,
             ttlSec = ttlSec,
             hopCount = 0,
-            maxHops = HawkNetProtocol.DEFAULT_MAX_HOPS,
+            maxHops = config.routing.hopLimit ?: HawkNetProtocol.DEFAULT_MAX_HOPS,
             wireSizeBytes = wireSize,
             receivedAtMs = now,
             isRelayBuffer = false,
@@ -513,8 +513,9 @@ internal class FastPropagationNode(
             var added = 0
             var subscribedFirst: FastStoredRecord? = null
             var extras: ArrayList<FastStoredRecord>? = null
-            for (rec in matches) {
-                if (!isForwardableToRemoteFast(rec, remoteManifest, now, relayCfg)) continue
+            for (stored in matches) {
+                if (!isForwardableToRemoteFast(stored, remoteManifest, now, relayCfg)) continue
+                val rec = forSending(stored)
                 if (added == 0) {
                     subscribedFirst = rec
                     added = 1
@@ -790,14 +791,21 @@ internal class FastPropagationNode(
         return true
     }
 
+    /** [stored] with the hop count it goes out with ([ManifestReconciler.sendHopCount], #80). */
+    private fun forSending(stored: FastStoredRecord): FastStoredRecord {
+        val hops = ManifestReconciler.sendHopCount(stored.hopCount, !stored.isRelayBuffer, config.routing)
+        return if (hops == stored.hopCount) stored else stored.copy(hopCount = hops)
+    }
+
     private fun isForwardableToRemoteFast(
-        rec: FastStoredRecord,
+        stored: FastStoredRecord,
         remoteManifest: List<ChannelManifest>,
         nowMs: Long,
         relayCfg: RelayBufferConfig,
     ): Boolean {
-        val remoteChannel = remoteManifest.firstOrNull { it.channelIdHex == rec.channelIdHex }
-        if (ManifestReconciler.isMemberSyncServe(!rec.isRelayBuffer, remoteChannel, config.routing)) return true
+        val remoteChannel = remoteManifest.firstOrNull { it.channelIdHex == stored.channelIdHex }
+        if (ManifestReconciler.isMemberSyncServe(!stored.isRelayBuffer, remoteChannel, config.routing)) return true
+        val rec = forSending(stored)
         if (!isForwardableFast(rec, nowMs, relayCfg)) return false
         if (rec.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
         if (remoteChannel == null) return false
