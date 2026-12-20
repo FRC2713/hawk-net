@@ -39,7 +39,8 @@ ksp {
 //   ./gradlew :hawk-net:simRun -Pscenario=fully-connected -Pseeds=1..100
 // Optional: -PdurationMs=<virtual ms>, -Pradio=ideal|dense, -Pfaults=true (the scenario's default seeded faults),
 // -Ptrace=false (leave out routingTrace), -Pjson=all (a sweep writes every seed's JSON, not only failures),
-// -Pout=<dir for metrics JSON> (default build/sim). See docs/simulation.md.
+// -Pout=<dir for metrics JSON> (default build/sim), -Prouting=<experimental routing options, comma-separated> (#76).
+// See docs/simulation.md.
 tasks.register<JavaExec>("simRun") {
     group = "verification"
     description = "Runs a registered Mesh simulator scenario (or a seed sweep) with metrics and invariant checks."
@@ -51,7 +52,7 @@ tasks.register<JavaExec>("simRun") {
     // Large-N runs (1,000 Peers) hold a MeshEngine and store per Peer.
     maxHeapSize = "6g"
     workingDir = projectDir
-    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "radio", "faults", "trace", "json", "out")
+    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "radio", "faults", "trace", "json", "out", "routing")
         .mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } }
     args(simArgs)
 }
@@ -69,7 +70,7 @@ tasks.register<JavaExec>("fastSimRun") {
     mainClass.set("org.frc2713.hawknet.sim.fast.FastSimRunner")
     maxHeapSize = "4g"
     workingDir = projectDir
-    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "radio", "out")
+    val simArgs = listOf("scenario", "peers", "seed", "seeds", "durationMs", "radio", "out", "routing")
         .mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } }
     args(simArgs)
 }

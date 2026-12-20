@@ -14,6 +14,8 @@ Prints, across every seed's metrics JSON in the directory:
     and, on seating grids, how close the nearest copy got to each missed subscriber and at what hop count
 """
 import glob
+import os
+import re
 import json
 import math
 import statistics
@@ -22,7 +24,8 @@ from collections import Counter, defaultdict
 
 
 def seed_of(path):
-    return int(path.rsplit("-s", 1)[1].split("-")[0])
+    # <scenario>-p<peers>-s<seed>-<radio>[-faults][-<routing>].json; routing names may contain "-s".
+    return int(re.search(r"-p\d+-s(\d+)-", os.path.basename(path)).group(1))
 
 
 def pct(values, p):

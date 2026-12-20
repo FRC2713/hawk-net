@@ -43,6 +43,16 @@ The large-N unit tests (`MeshSimLargeTest`, `VenueScenariosLargeTest`) are skipp
 
 The dense parameters are uncalibrated placeholders until the device bench measures them. `DenseRadioParams.SOURCES` lists the source of each one. Treat dense-radio results as relative (compare before and after a change), not as predictions.
 
+## Routing options
+
+`-Prouting=<a,b>` turns on experimental routing changes from the subscriber-aware routing redesign (#76), for both `simRun` and `fastSimRun`. Every option is off by default, so a run without the flag is v1 routing and replays the baselines below. Options are internal engine settings (`MeshEngineConfig.routing`), not part of `PROTOCOL.md` until #86 adopts the winners. The run's `routing` field, the JSON file name and the replay command record which options were on.
+
+| `-Prouting` | Ticket | Change |
+|---|---|---|
+| `member-sync` | #79 | Member Sync ignores the hop limit: a Record moves between two Peers subscribed to its Channel at any hop count. Foreign Carriage keeps every guardrail. |
+
+Compare a routing option against v1 at the same seed with `simReport -Pbaseline=...`, as in [Propagation reports](#propagation-reports-88).
+
 ## Faults
 
 `-Pfaults=true` runs the scenario's default seeded fault schedule. The schedules are listed on each scenario (`SimScenarios.fullyConnected`, the `VenueScenario` entries). All faults come from the run seed, so a faulty run replays like any other. Every default schedule stops before the run ends. Bounded convergence is measured from the later of the last publish and `SimFaultSchedule.endMs`.
@@ -173,6 +183,41 @@ Measured at commit `1e1e046`: 300 Peers (33 teams, 6 walkers, 26 spectators, 66 
 - **Half of Focus hops make no progress here too:** 4,351 of 8,361. The largest advertised `minHopsToSubscriber` was 6.
 
 At 1,000 Peers (60 teams, 20 walkers, seed 1, 9.3 minutes of wall time) pit delivery is 0.983 by the end of the run but only 0.761 within 5 minutes. A delivered Record costs 11.3 MB, and p95 Relay Buffer bytes per Peer is 359 KB.
+
+### Member Sync ignores the hop limit (`-Prouting=member-sync`, #79)
+
+Same sweeps as the two baselines above, at commit `59c02b3` plus the #79 change, with and without the option. Without it the runs reproduce the #87 and #78 numbers exactly. (Seed 1's `dense-crowd-routing` trace hash at `59c02b3` is `54c04765`, not the `cfdce8c5` recorded above: a change merged between `1e1e046` and `59c02b3` reordered trace events without changing any result.)
+
+```sh
+./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..20 -Pradio=dense -Pjson=all -Prouting=member-sync -Pout=build/i79/dcr-ms
+./gradlew :hawk-net:simRun -Pscenario=stands-to-pit -Ppeers=300 -Pseeds=1..20 -Pradio=dense -Pjson=all -Prouting=member-sync -Pout=build/i79/stp-ms
+```
+
+`dense-crowd-routing`, 1,000 Peers, dense radio, 20 seeds:
+
+| | v1 | `member-sync` |
+|---|---|---|
+| Delivery at hop distance 5 / 6 / 7 | 0.997 / 0.987 / 0.883 | 1.0 / 0.997 / 0.917 |
+| Seeds where every subscriber got every Record | 6 of 20 | 10 of 20 |
+| Bytes per delivered Record, mean | 7,787 | 7,748 |
+| p95 Relay Buffer bytes per Peer, mean | 696 | 696 |
+| Invariant violations | 0 | 0 |
+
+`stands-to-pit`, 300 Peers, dense radio, 20 seeds:
+
+| | v1 | `member-sync` |
+|---|---|---|
+| Pit (`far`) delivery, mean (worst seed) | 0.968 (0.871) | 0.968 (0.871) |
+| Pit delivered within 5 minutes, mean | 0.876 | 0.873 |
+| Bytes per delivered Record, mean | 568 KB | 564 KB |
+| p95 Relay Buffer bytes per Peer, mean | 211 KB | 211 KB |
+| Invariant violations | 0 | 0 |
+
+- **It helps only where subscribers sit next to each other.** In `dense-crowd-routing` a subscriber holding a Record at the hop limit can now pass it to a neighbouring subscriber, which recovers 10 of the 35 distance-7 misses at no measurable cost.
+- **The remaining misses are Foreign Carriage running out of hops.** In 23 of the 26 misses, the nearest copy is 2 seats away at hop count 7, held by a non-member. Resetting the hop count at subscribers (#80) targets these.
+- **`stands-to-pit` doesn't change.** Pit copies cross the gap through walkers, which are non-members, so the hop limit there is Foreign Carriage and #79 leaves it alone.
+
+Compare reports for seed 1 at 1,000 Peers, v1 baseline vs `member-sync`: [`dense-crowd-routing-p1000-s1-dense-member-sync-vs-main.html`](simulation-reports/dense-crowd-routing-p1000-s1-dense-member-sync-vs-main.html) (2 more subscribers reached, 1.5% fewer bytes per delivered Record) and [`stands-to-pit-p1000-s1-dense-member-sync-vs-main.html`](simulation-reports/stands-to-pit-p1000-s1-dense-member-sync-vs-main.html) (pit delivery 0.979 vs 0.983 on v1, one Record pair apart on a single seed; the baseline is the run embedded in the checked-in `main` report).
 
 ## Propagation reports (#88)
 

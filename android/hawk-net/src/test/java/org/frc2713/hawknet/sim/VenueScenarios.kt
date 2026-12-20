@@ -3,6 +3,7 @@ package org.frc2713.hawknet.sim
 import kotlinx.coroutines.flow.first
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.engine.MeshEngineConfig
+import org.frc2713.hawknet.engine.RoutingOptions
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -22,6 +23,8 @@ internal data class VenueScenarioParams(
     val sampleIntervalMs: Long = 5_000L,
     /** Metrics and invariant probes (#69), attached once the scenario has added its Peers. */
     val probes: List<SimProbe> = emptyList(),
+    /** Experimental routing options every Peer runs with (`-Prouting`, #76). */
+    val routing: RoutingOptions = RoutingOptions(),
 )
 
 /** What a venue run measured. The run's identity and wall time belong to the caller ([SimRunReport] for runner runs). */
@@ -504,7 +507,7 @@ private fun VenueScenarioParams.execute(
     setUp: (SimVenue, durationMs: Long) -> VenueScenarioHooks,
 ): VenueScenarioResult {
     val duration = durationMs ?: scenario.defaultDurationMs
-    SimVenue(seed, topology, radio.build(), faults, probes).use { venue ->
+    SimVenue(seed, topology, radio.build(), faults, probes, routing).use { venue ->
         val hooks = setUp(venue, duration)
         venue.installFaults(hooks.eligible)
         venue.peers.forEach { if (it !in hooks.deferredStarts) it.engine.start() }

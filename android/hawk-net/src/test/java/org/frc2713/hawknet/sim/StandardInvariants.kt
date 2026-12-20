@@ -55,7 +55,8 @@ internal object StandardInvariants {
     /**
      * No Envelope is relayed past its hop limit or TTL. Watches every Record on the wire:
      * - the hop count it is sent with must be below `min(Envelope maxHops, relayConfig.maxHops)`
-     *   (a sender at the limit must not forward; the receiver's drop does not excuse the send);
+     *   (a sender at the limit must not forward; the receiver's drop does not excuse the send), except
+     *   between two members of the Record's Channel when the sender runs Member Sync (#79);
      * - a Peer that is not a member of the Record's Channel (so holds it in its Relay Buffer) must not
      *   send it once `now - createdAt >= min(ttlSec, foreignTtlSec)`. The `receivedAt` hold limit is
      *   not visible on the wire and is not checked here.
@@ -87,12 +88,14 @@ internal object StandardInvariants {
         }
 
         private fun check(from: Int, to: Int, envelope: RecordEnvelope) {
+            val sender = sim.peers[from]
+            val isMember = isMember(from, envelope.channelIdHex)
+            // Member Sync (#79): with the option on, subscriber-to-subscriber sends have no hop limit.
+            val memberSync = sender.config.routing.memberSyncIgnoresHopLimit && isMember && isMember(to, envelope.channelIdHex)
             val limit = minOf(envelope.maxHops, relayConfig.maxHops)
-            if (envelope.hopCount >= limit) {
+            if (!memberSync && envelope.hopCount >= limit) {
                 violate(sim.nowMs, from, "sent Record ${envelope.uuid} to peer $to at hopCount ${envelope.hopCount} >= limit $limit")
             }
-            val sender = sim.peers[from]
-            val isMember = sender.engine.joinedChannels.value.any { it.channelIdHex == envelope.channelIdHex }
             if (isMember) return
             val ttlMs = minOf(envelope.ttlSec, relayConfig.foreignTtlSec).toLong() * 1_000L
             val ageMs = sim.epochNowMs - envelope.createdAtMs
@@ -100,6 +103,9 @@ internal object StandardInvariants {
                 violate(sim.nowMs, from, "relayed foreign Record ${envelope.uuid} to peer $to aged ${ageMs}ms >= TTL ${ttlMs}ms")
             }
         }
+
+        private fun isMember(peer: Int, channelIdHex: String) =
+            sim.peers[peer].engine.joinedChannels.value.any { it.channelIdHex == channelIdHex }
     }
 
     /**

@@ -4,6 +4,7 @@ import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.engine.DevicePowerState
 import org.frc2713.hawknet.engine.LinkQualityCandidateScorer
 import org.frc2713.hawknet.engine.MeshEngineConfig
+import org.frc2713.hawknet.engine.RoutingOptions
 import org.frc2713.hawknet.engine.PeerIdentity
 import org.frc2713.hawknet.engine.SyncCandidateScorer
 import org.frc2713.hawknet.protocol.HawkNetCrypto
@@ -25,6 +26,8 @@ internal class FastPropagationSim(
     val seed: Long,
     val topology: FastTopology = FastTopology.FullMesh(),
     val radioModel: FastRadioModel = FastIdealRadio(),
+    /** When set, replaces the routing options of every Peer's config (`-Prouting`, #76). */
+    private val routing: RoutingOptions? = null,
 ) {
     val seeds = SimSeeds(seed)
     val queue = FastEventQueue(seeds.splittable(SimSeeds.TIES))
@@ -57,7 +60,7 @@ internal class FastPropagationSim(
             sim = this,
             index = index,
             identity = id,
-            config = config,
+            config = routing?.let { config.copy(routing = it) } ?: config,
             candidateScorer = candidateScorer,
             initialPowerState = powerState,
         )

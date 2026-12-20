@@ -8,6 +8,7 @@ import org.frc2713.hawknet.engine.InMemoryMeshLocalStore
 import org.frc2713.hawknet.engine.MeshEngineConfig
 import org.frc2713.hawknet.engine.MeshLocalStore
 import org.frc2713.hawknet.engine.RecordKey
+import org.frc2713.hawknet.engine.RoutingOptions
 import org.frc2713.hawknet.incompressiblePad
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 
@@ -26,6 +27,8 @@ internal class SimVenue(
     faults: SimFaultSchedule = SimFaultSchedule.NONE,
     /** Metrics and invariant probes (#69): every Peer's store, including wiped replacements, is wrapped for them. */
     private val probes: List<SimProbe> = emptyList(),
+    /** When set, replaces the routing options of every Peer's config (`-Prouting`, #76). */
+    private val routing: RoutingOptions? = null,
 ) : AutoCloseable {
     val faultRuntime = SimFaultRuntime(faults, topology, radioModel)
     val sim = MeshSim(seed, faultRuntime.topology, faultRuntime.radioModel)
@@ -47,7 +50,7 @@ internal class SimVenue(
 
     fun addPeers(count: Int, config: MeshEngineConfig = MeshEngineConfig()): List<SimPeer> = List(count) {
         val power = SimPowerState()
-        sim.addPeer(config = config, store = watchedStore(sim.peers.size), powerStateProvider = power).also { powerStates[it.index] = power }
+        sim.addPeer(config = routing?.let { config.copy(routing = it) } ?: config, store = watchedStore(sim.peers.size), powerStateProvider = power).also { powerStates[it.index] = power }
     }
 
     fun powerState(peer: SimPeer): SimPowerState = powerStates.getValue(peer.index)
