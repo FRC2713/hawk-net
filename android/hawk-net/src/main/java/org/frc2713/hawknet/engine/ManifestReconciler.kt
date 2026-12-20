@@ -92,15 +92,31 @@ internal object ManifestReconciler {
     fun checksHopLimitOnReceipt(receiverSubscribed: Boolean, routing: RoutingOptions): Boolean =
         !(routing.memberSyncIgnoresHopLimit && receiverSubscribed)
 
+    /**
+     * The hop count a Record goes out with. With [RoutingOptions.subscriberHopReset] on, a subscriber sends its
+     * Channel's Records with at most the reset value (#80); everything else goes out at its stored hop count.
+     */
+    fun sendHopCount(storedHopCount: Int, senderSubscribed: Boolean, routing: RoutingOptions): Int {
+        val reset = routing.subscriberHopReset
+        return if (senderSubscribed && reset != null) minOf(storedHopCount, reset) else storedHopCount
+    }
+
+    /** [envelope] as it goes out on the wire: its hop count after [sendHopCount]. */
+    fun forSending(envelope: StoredEnvelope, routing: RoutingOptions): StoredEnvelope {
+        val hops = sendHopCount(envelope.hopCount, !envelope.isRelayBuffer, routing)
+        return if (hops == envelope.hopCount) envelope else envelope.copy(hopCount = hops)
+    }
+
     fun isForwardableToRemote(
-        envelope: StoredEnvelope,
+        stored: StoredEnvelope,
         remoteManifest: List<ChannelManifest>?,
         nowMs: Long,
         config: RelayBufferConfig,
         routing: RoutingOptions = RoutingOptions(),
     ): Boolean {
-        val remoteChannel = remoteManifest?.firstOrNull { it.channelIdHex == envelope.channelIdHex }
-        if (isMemberSyncServe(!envelope.isRelayBuffer, remoteChannel, routing)) return true
+        val remoteChannel = remoteManifest?.firstOrNull { it.channelIdHex == stored.channelIdHex }
+        if (isMemberSyncServe(!stored.isRelayBuffer, remoteChannel, routing)) return true
+        val envelope = forSending(stored, routing)
         if (!isForwardable(envelope, nowMs, config)) return false
         if (envelope.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
         if (remoteManifest == null) return true

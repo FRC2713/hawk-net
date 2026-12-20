@@ -439,8 +439,10 @@ internal object FastSimScenarios {
                     params = params,
                     topology = topology,
                     checkExtra = { sim, _ ->
+                        // Member Sync (#79) stores subscriber copies past the limit by design.
+                        val limit = params.routing.hopLimit ?: HawkNetProtocol.DEFAULT_MAX_HOPS
                         val maxHop = sim.peers.maxOf { it.maxStoredHopCount() }
-                        if (maxHop > HawkNetProtocol.DEFAULT_MAX_HOPS) "maxStoredHopCount=$maxHop > ${HawkNetProtocol.DEFAULT_MAX_HOPS}" else null
+                        if (!params.routing.memberSyncIgnoresHopLimit && maxHop > limit) "maxStoredHopCount=$maxHop > $limit" else null
                     },
                 ) { sim, channels, _, _ ->
                     val clusterSize = max(2, (params.peers - CORRIDOR_LENGTH) / 2)
@@ -464,7 +466,7 @@ internal object FastSimScenarios {
                         mapOf(
                             "corridorLength" to CORRIDOR_LENGTH,
                             "maxStoredHopCount" to sim.peers.maxOf { it.maxStoredHopCount() },
-                            "hopLimit" to HawkNetProtocol.DEFAULT_MAX_HOPS,
+                            "hopLimit" to (params.routing.hopLimit ?: HawkNetProtocol.DEFAULT_MAX_HOPS),
                         )
                     }
                 }

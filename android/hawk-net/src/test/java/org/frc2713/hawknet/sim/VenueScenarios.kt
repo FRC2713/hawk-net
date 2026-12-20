@@ -270,7 +270,7 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
                     mapOf(
                         "corridorLength" to CORRIDOR_LENGTH,
                         "maxStoredHopCount" to maxHop,
-                        "hopLimit" to HawkNetProtocol.DEFAULT_MAX_HOPS,
+                        "hopLimit" to (params.routing.hopLimit ?: HawkNetProtocol.DEFAULT_MAX_HOPS),
                     )
                 }
             }
