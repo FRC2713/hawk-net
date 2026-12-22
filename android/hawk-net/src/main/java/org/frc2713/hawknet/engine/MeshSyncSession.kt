@@ -24,6 +24,7 @@ internal data class MeshSyncCallbacks(
     val onRecordSent: (StoredEnvelope) -> Unit = {},
     val onRecordReceived: suspend (RecordEnvelope) -> Boolean,
     val log: (String) -> Unit,
+    val focusSession: () -> FocusSession? = { null },
 )
 
 internal data class SyncSessionResult(
@@ -181,10 +182,18 @@ private class SyncSessionEndpoint(
                 log("$peerLabel wants ${uniqueUuids.size} records (raw=${message.uuids.size})")
                 if (uniqueUuids.isNotEmpty()) {
                     val envelopes = callbacks.getForwardableEnvelopes(uniqueUuids, remoteManifest.orEmpty())
-                    for (env in envelopes) {
-                        send(HawkNetMessage.Record(env.toRecordEnvelope()))
-                        callbacks.onRecordSent(env)
-                        recordsSent++
+                    val focus = callbacks.focusSession()
+                    val ordered = if (focus == null) envelopes else envelopes.sortedBy { focus.priority(it.channelIdHex) }
+                    try {
+                        for (env in ordered) {
+                            if (focus != null && !focus.allow(RecordKey(env.channelIdHex, env.uuid), env.hopCount)) continue
+                            send(HawkNetMessage.Record(env.toRecordEnvelope()))
+                            focus?.sent(RecordKey(env.channelIdHex, env.uuid))
+                            callbacks.onRecordSent(env)
+                            recordsSent++
+                        }
+                    } finally {
+                        focus?.finish(sent = false)
                     }
                 }
                 send(HawkNetMessage.SyncDone)

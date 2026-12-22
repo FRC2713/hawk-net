@@ -7,6 +7,9 @@ import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.engine.ChannelGradient
 import org.frc2713.hawknet.engine.DevicePowerState
 import org.frc2713.hawknet.engine.EncounterTable
+import org.frc2713.hawknet.engine.FocusHistory
+import org.frc2713.hawknet.engine.FocusMode
+import org.frc2713.hawknet.engine.FocusSession
 import org.frc2713.hawknet.engine.LinkQualityCandidateScorer
 import org.frc2713.hawknet.engine.ManifestReconciler
 import org.frc2713.hawknet.engine.MeshConnection
@@ -88,6 +91,13 @@ internal class FastPropagationNode(
         digestResetCooldownMs = config.digestResetCooldownMs,
     )
     internal val encounterTable = EncounterTable()
+    private val focusHistory = FocusHistory()
+
+    internal fun focusSession(peer: String, local: FastManifestBuild, remote: FastManifestBuild): FocusSession? {
+        if (config.routing.focus == FocusMode.OFF) return null
+        focusHistory.retain(recordsByKey.keys)
+        return FocusSession(config.routing.focus, focusHistory, peer, local.manifest, remote.manifest)
+    }
 
     private val transportAdapter = object : MeshTransport {
         override fun start(callbacks: MeshTransportCallbacks) = MeshTransportStartResult.Started
@@ -485,7 +495,7 @@ internal class FastPropagationNode(
         peerTracker.recordRemoteSubscriptions(remotePeerIdHex, remoteAddress, remoteSubs)
     }
 
-    internal fun computeWantedUuids(remoteManifest: List<ChannelManifest>): List<String> {
+    internal fun computeWantedUuids(remoteManifest: List<ChannelManifest>, focus: FocusSession?): List<String> {
         val localKnownAll = HashSet<RecordKey>(recordsByKey.size)
         val localKnownSubscribed = HashSet<RecordKey>(recordsByKey.size)
         for ((key, rec) in recordsByKey) {
@@ -493,6 +503,7 @@ internal class FastPropagationNode(
             if (!rec.isRelayBuffer) localKnownSubscribed.add(key)
         }
         return ManifestReconciler.computeWantedUuids(
+            focus = focus,
             localSubscribedChannelIds = subscribedChannels,
             localKnownSubscribedKeys = localKnownSubscribed,
             localKnownAllKeys = localKnownAll,
@@ -502,7 +513,11 @@ internal class FastPropagationNode(
         )
     }
 
-    internal fun getForwardableRecords(uuids: List<String>, remoteManifest: List<ChannelManifest>): List<FastStoredRecord> {
+    internal fun getForwardableRecords(
+        uuids: List<String>,
+        remoteManifest: List<ChannelManifest>,
+        focus: FocusSession?,
+    ): List<FastStoredRecord> {
         if (uuids.isEmpty()) return emptyList()
         val uniqueUuids = MeshSyncSession.normalizeWantedUuids(uuids)
         val now = sim.epochNowMs
@@ -534,6 +549,10 @@ internal class FastPropagationNode(
             } else if (subscribedFirst != null) {
                 result.add(subscribedFirst)
             }
+        }
+        if (focus != null) {
+            result.sortBy { focus.priority(it.channelIdHex) }
+            result.removeAll { !focus.allow(RecordKey(it.channelIdHex, it.uuid), it.hopCount) }
         }
         return result
     }

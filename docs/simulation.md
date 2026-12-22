@@ -52,6 +52,8 @@ The dense parameters are uncalibrated placeholders until the device bench measur
 | `member-sync` | #79 | Member Sync ignores the hop limit: a Record moves between two Peers subscribed to its Channel at any hop count. Foreign Carriage keeps every guardrail. |
 | `hop-reset` | #80 | Subscribers reset the Foreign Hop Count: a subscriber sends its Channel's Records with a hop count of at most 3, so they go out in Focus and the hop limit counts only hops since the last subscriber. A publisher's own Records (hop count 0) still Spray. |
 | `hop-reset-0` | #80 | As `hop-reset`, but resets to 0, so Records Spray again from every subscriber. |
+| `focus-ranked` | #81 | Prefer progress and cap non-progress Focus at three recipients per holder and Record. |
+| `focus-strict` | #81 | Reference variant that drops all non-progress Focus transfers to non-subscribers. |
 | `hop-limit-<n>` | #80 | Replaces the hop limit (`RelayBufferConfig.maxHops`, default 8) with `n`, and this Peer's publishes carry `n` as their Envelope `maxHops`. For sweeping the limit. |
 
 Compare a routing option against v1 at the same seed with `simReport -Pbaseline=...`, as in [Propagation reports](#propagation-reports-88).
@@ -261,6 +263,45 @@ Same sweeps at commit `5aed01e` plus the #80 change. `hop-reset` caps the hop co
 - **Keep the limit at 8.** A limit of 6 loses deliveries in both scenarios. A limit of 10 delivers the same as 8, costs 14% more in the dense crowd and 5% less in `stands-to-pit`.
 
 Compare reports for seed 1 at 1,000 Peers, v1 baseline vs `hop-reset`: [`dense-crowd-routing-p1000-s1-dense-hop-reset-vs-main.html`](simulation-reports/dense-crowd-routing-p1000-s1-dense-hop-reset-vs-main.html) and [`stands-to-pit-p1000-s1-dense-hop-reset-vs-main.html`](simulation-reports/stands-to-pit-p1000-s1-dense-hop-reset-vs-main.html).
+
+### Progress-ranked Focus (#81)
+
+The receiver ranks foreign Channels by whether its advertised distance to a subscriber is lower than the holder's. This happens before the foreign pull quota, with encounter score and round-robin order breaking ties. The sender prioritizes subscribers, then transfers that make progress, then other transfers in request order. Both use the exchanged Manifests, before learning from each other.
+
+The Manifest does not include per-Record hop counts. The sender enforces the cap or strict filter after applying any subscriber hop reset. Spray, direct delivery to subscribers and progress are exempt. Each holder tracks up to three distinct fallback recipients per Channel and UUID in memory. Concurrent sends reserve a slot, failed sends release it, and retries to an existing recipient reuse it. A Peer ID identifies the recipient when known, with the connection address as a fallback. History is pruned against stored Records and resets on process restart.
+
+Full simulator on `ec2b34e` with the #81 changes, dense radio, 1,000 requested Peers (1,012 seats), seeds 1 through 20. Run from `android/`:
+
+```sh
+for routing in none focus-ranked focus-strict member-sync,hop-reset,focus-ranked; do
+  ./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..20 -Pradio=dense -Pjson=all -Prouting="$routing" -Pout="build/i81/$routing"
+  python3 hawk-net/tools/sim_sweep_summary.py "hawk-net/build/i81/$routing"
+done
+```
+
+Delivery counts out of 300 subscriber–Record pairs at each shortest hop distance. The combined run enables Member Sync, hop reset to 3 and ranked Focus.
+
+| Routing | 1 | 2 | 3 | 4 | 5 | 6 | 7 | Perfect seeds | Bytes per delivery | p95 Relay Buffer bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| v1 | 300 | 300 | 300 | 300 | 299 | 296 | 265 | 6/20 | 7,787 | 696 |
+| Ranked | 300 | 300 | 300 | 300 | 300 | 298 | 256 | 4/20 | 7,731 | 689 |
+| Strict | 300 | 300 | 300 | 282 | 217 | 154 | 59 | 0/20 | 3,248 | 0 |
+| Combined | 300 | 300 | 300 | 300 | 300 | 300 | 300 | 20/20 | 13,652 | 710 |
+
+Mean extra hops above the shortest path for delivered copies only. Both cost columns above are means over seeds. All 80 runs passed the invariants.
+
+| Routing | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| v1 | 0.33 | 0.35 | 0.47 | 0.70 | 0.73 | 0.58 | 0.59 |
+| Ranked | 0.33 | 0.39 | 0.50 | 0.72 | 0.74 | 0.62 | 0.59 |
+| Strict | 0.31 | 0.36 | 0.43 | 0.34 | 0.51 | 0.47 | 0.37 |
+| Combined | 0.37 | 0.40 | 0.50 | 0.72 | 0.70 | 0.75 | 1.23 |
+
+- Ranked Focus alone reduced bytes per delivery by 0.7% and lost nine deliveries at distance 7 versus v1. This workload has a single Channel, so ranking cannot reorder competing Channels. The cap is the part exercised here.
+- Strict Focus eliminated all non-progress Focus hops in the traced paths but reached only 59 of 300 pairs at distance 7. A subscriber advertises distance zero, so a transfer from that subscriber to a relay can never qualify as progress toward the nearest subscriber. The strict run's zero p95 reflects empty buffers on at least 95% of sampled Peers.
+- Combined routing delivered all 2,100 pairs. It saved 2.5% versus the 14,000 bytes per delivery with Member Sync and hop reset alone. It still costs 75.3% more than v1, above the 10% limit in #85. Of 3,239 traced Focus hops, 1,691 made no progress. Keep these options experimental and test per-Anchor gradients (#82) to distinguish different destinations on the same Channel.
+
+The seed 1 reports compare the checked-in `main` baseline at the same size and radio with [ranked Focus](simulation-reports/dense-crowd-routing-p1000-s1-dense-focus-ranked-vs-main.html) and [combined routing](simulation-reports/dense-crowd-routing-p1000-s1-dense-focus-combo-vs-main.html).
 
 ## Propagation reports (#88)
 

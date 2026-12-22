@@ -304,6 +304,7 @@ internal object ManifestReconciler {
         remoteManifest: List<ChannelManifest>,
         maxForeignPullPerSession: Int,
         foreignEncounterScores: Map<String, Int> = emptyMap(),
+        focus: FocusSession? = null,
     ): List<String> {
         val wanted = ArrayList<String>()
         val seen = HashSet<String>()
@@ -342,7 +343,9 @@ internal object ManifestReconciler {
                         null
                     } else {
                         val score = foreignEncounterScores[ch.channelIdHex] ?: 0
-                        score to queue
+                        // Keep score tiers disjoint so even the weakest progress wins before the pull cap.
+                        val bonus = if (focus?.pullProgress(ch) == true) HawkNetProtocol.MAX_ENCOUNTER_SCORE + 1 else 0
+                        (score + bonus) to queue
                     }
                 }
                 .groupBy({ it.first }, { it.second })

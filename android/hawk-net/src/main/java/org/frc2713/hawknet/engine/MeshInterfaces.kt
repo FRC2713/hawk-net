@@ -316,6 +316,7 @@ internal data class RoutingOptions(
      * publishes carry it as their Envelope `maxHops`. Null keeps v1 (8, or the configured value).
      */
     val hopLimit: Int? = null,
+    val focus: FocusMode = FocusMode.OFF,
 ) {
     init {
         require(subscriberHopReset == null || subscriberHopReset in 0..HawkNetProtocol.SPRAY_MAX_HOPS + 1) {
@@ -334,6 +335,8 @@ internal data class RoutingOptions(
 
         /** Simulator flag names (`-Prouting=a,b`), mapped to the option each turns on. `hop-limit-<n>` is also accepted. */
         val FLAGS: Map<String, (RoutingOptions) -> RoutingOptions> = linkedMapOf(
+            "focus-ranked" to { it.copy(focus = FocusMode.RANKED) },
+            "focus-strict" to { it.copy(focus = FocusMode.STRICT) },
             "member-sync" to { it.copy(memberSyncIgnoresHopLimit = true) },
             "hop-reset" to { it.copy(subscriberHopReset = HawkNetProtocol.SPRAY_MAX_HOPS + 1) },
             "hop-reset-0" to { it.copy(subscriberHopReset = 0) },
@@ -364,6 +367,11 @@ internal data class RoutingOptions(
             HawkNetProtocol.SPRAY_MAX_HOPS + 1 -> add("hop-reset")
             0 -> add("hop-reset-0")
             else -> add("hop-reset-$subscriberHopReset")
+        }
+        when (focus) {
+            FocusMode.RANKED -> add("focus-ranked")
+            FocusMode.STRICT -> add("focus-strict")
+            FocusMode.OFF -> Unit
         }
         hopLimit?.let { add("$HOP_LIMIT_PREFIX$it") }
     }.ifEmpty { listOf("none") }.joinToString(",")
