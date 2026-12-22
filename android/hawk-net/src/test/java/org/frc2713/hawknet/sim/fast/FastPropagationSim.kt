@@ -199,11 +199,13 @@ internal class FastPropagationSim(
         client.recordRemoteManifest(server.peerIdHex, server.address, serverManifestBuild.manifest)
 
         // Compute wanted UUIDs & forwardable records in both directions
-        val clientWants = client.computeWantedUuids(serverManifestBuild.manifest)
-        val serverWants = server.computeWantedUuids(clientManifestBuild.manifest)
+        val clientFocus = client.focusSession(server.peerIdHex, clientManifestBuild, serverManifestBuild)
+        val serverFocus = server.focusSession(client.peerIdHex, serverManifestBuild, clientManifestBuild)
+        val clientWants = client.computeWantedUuids(serverManifestBuild.manifest, clientFocus)
+        val serverWants = server.computeWantedUuids(clientManifestBuild.manifest, serverFocus)
 
-        val serverToClient = server.getForwardableRecords(clientWants, clientManifestBuild.manifest)
-        val clientToServer = client.getForwardableRecords(serverWants, serverManifestBuild.manifest)
+        val serverToClient = server.getForwardableRecords(clientWants, clientManifestBuild.manifest, serverFocus)
+        val clientToServer = client.getForwardableRecords(serverWants, serverManifestBuild.manifest, clientFocus)
 
         // Model total wire bytes (MANIFEST + optional BUCKET_REQ/UUIDS + WANT + RECORDs + SYNC_DONE)
         var wireBytes = (clientManifestBuild.modeledWireBytes + serverManifestBuild.modeledWireBytes).toLong()
@@ -217,6 +219,8 @@ internal class FastPropagationSim(
         if (disconnectAtMs != null) {
             // Link drops partway through the session
             queue.schedule(disconnectAtMs) {
+                clientFocus?.finish(sent = false)
+                serverFocus?.finish(sent = false)
                 radioModel.onSessionClosed(client.index, server.index)
                 metrics.syncIncomplete++
                 onFinished(false, null)
@@ -226,7 +230,10 @@ internal class FastPropagationSim(
 
         val deliverAndComplete = {
             radioModel.onSessionClosed(client.index, server.index)
-            if (!client.isStarted || !server.isStarted) {
+            val completed = client.isStarted && server.isStarted
+            clientFocus?.finish(completed)
+            serverFocus?.finish(completed)
+            if (!completed) {
                 metrics.syncIncomplete++
                 onFinished(false, null)
             } else {

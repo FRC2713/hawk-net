@@ -74,6 +74,7 @@ internal class MeshEngine(
     @Volatile
     private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
     private val encounterTable = EncounterTable()
+    private val focusHistory = FocusHistory()
     private val peerTracker = PeerTracker(
         localPeerIdHex = identity.peerIdHex,
         digestResetCooldownMs = config.digestResetCooldownMs,
@@ -382,6 +383,7 @@ internal class MeshEngine(
             channelId = HawkNetProtocol.fromHex(channelIdHex),
             createdAtMs = now,
             ttlSec = ttlSec,
+            maxHops = config.routing.hopLimit ?: HawkNetProtocol.DEFAULT_MAX_HOPS,
             plaintext = plaintext,
             random = random,
         )
@@ -483,11 +485,18 @@ internal class MeshEngine(
 
     private fun buildSyncCallbacks(peerIdHex: String?, remoteAddress: String): MeshSyncCallbacks {
         val preSessionGradients = encounterTable.gradientsSnapshot(clock())
+        var local = emptyList<ChannelManifest>()
+        var focus: FocusSession? = null
         return MeshSyncCallbacks(
-            getLocalManifestSnapshot = { buildLocalManifestSnapshot() },
-            computeWantedUuids = { remote -> computeWantedUuids(remote) },
+            getLocalManifestSnapshot = { buildLocalManifestSnapshot().also { local = it.manifest } },
+            computeWantedUuids = { remote -> computeWantedUuids(remote, focus) },
+            focusSession = { focus },
             getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote) },
             onRemoteManifest = { remote ->
+                if (config.routing.focus != FocusMode.OFF) {
+                    val peer = peerIdHex ?: peerTracker.snapshot().firstOrNull { it.address == remoteAddress }?.peerIdHex
+                    focus = FocusSession(config.routing.focus, focusHistory, peer ?: remoteAddress, local, remote)
+                }
                 recordRemoteManifest(
                     peerIdHex = peerIdHex,
                     remoteAddress = remoteAddress,
@@ -514,7 +523,7 @@ internal class MeshEngine(
         )
 
     private fun effectiveRelayBufferConfig(): RelayBufferConfig =
-        RelayBufferConfig.effectiveFor(config.relayBuffer, currentLocalWillingness)
+        config.routing.applyTo(RelayBufferConfig.effectiveFor(config.relayBuffer, currentLocalWillingness))
 
     private fun handlePowerStateChanged(powerState: DevicePowerState) {
         val next = resolveLocalWillingness(powerState)
@@ -542,7 +551,7 @@ internal class MeshEngine(
         )
     }
 
-    private suspend fun computeWantedUuids(remoteManifest: List<ChannelManifest>): List<String> {
+    private suspend fun computeWantedUuids(remoteManifest: List<ChannelManifest>, focus: FocusSession?): List<String> {
         ensureChannelsLoaded()
         val allRecordKeys = store.getAllRecordKeys()
         val localKnownAllKeys = HashSet<RecordKey>(allRecordKeys.size)
@@ -554,7 +563,9 @@ internal class MeshEngine(
                 localKnownSubscribedKeys.add(key)
             }
         }
+        if (focus != null) focusHistory.retain(localKnownAllKeys)
         return ManifestReconciler.computeWantedUuids(
+            focus = focus,
             localSubscribedChannelIds = channelsById.keys.toSet(),
             localKnownSubscribedKeys = localKnownSubscribedKeys,
             localKnownAllKeys = localKnownAllKeys,
@@ -579,11 +590,12 @@ internal class MeshEngine(
             val forwardable = matches.filter { env ->
                 ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig, config.routing)
             }
-            if (forwardable.size <= 1) {
-                result.addAll(forwardable)
+            val outgoing = forwardable.map { ManifestReconciler.forSending(it, config.routing) }
+            if (outgoing.size <= 1) {
+                result.addAll(outgoing)
             } else {
                 // Deliver subscribed/verified envelopes before relay-buffer entries when UUIDs collide across channels.
-                result.addAll(forwardable.sortedBy { it.isRelayBuffer })
+                result.addAll(outgoing.sortedBy { it.isRelayBuffer })
             }
         }
         return result

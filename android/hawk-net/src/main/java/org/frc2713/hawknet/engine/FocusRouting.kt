@@ -1,0 +1,85 @@
+package org.frc2713.hawknet.engine
+
+import org.frc2713.hawknet.protocol.ChannelManifest
+import org.frc2713.hawknet.protocol.HawkNetProtocol
+
+internal enum class FocusMode { OFF, RANKED, STRICT }
+
+/** Each holder tracks at most three distinct non-progress recipients per stored Record. */
+internal class FocusHistory {
+    private enum class Status { PENDING, SENT }
+
+    private val recipients = mutableMapOf<RecordKey, MutableMap<String, Status>>()
+
+    @Synchronized
+    fun retain(keys: Set<RecordKey>) {
+        recipients.keys.retainAll(keys)
+    }
+
+    /** A pending send occupies a slot until it succeeds or is released. */
+    @Synchronized
+    fun reserve(key: RecordKey, peer: String): Boolean {
+        val peers = recipients.getOrPut(key) { mutableMapOf() }
+        peers[peer]?.let { return it == Status.SENT }
+        if (peers.size >= 3) return false
+        peers[peer] = Status.PENDING
+        return true
+    }
+
+    @Synchronized
+    fun finish(key: RecordKey, peer: String, sent: Boolean) {
+        val peers = recipients[key] ?: return
+        if (peers[peer] != Status.PENDING) return
+        if (sent) peers[peer] = Status.SENT else peers.remove(peer)
+        if (peers.isEmpty()) recipients.remove(key)
+    }
+}
+
+/** Compare the distances advertised before the Peers learn from this exchange. */
+internal class FocusSession(
+    private val mode: FocusMode,
+    private val history: FocusHistory,
+    private val peer: String,
+    localManifest: List<ChannelManifest>,
+    remoteManifest: List<ChannelManifest>,
+) {
+    private val local = localManifest.associateBy { it.channelIdHex }
+    private val remote = remoteManifest.associateBy { it.channelIdHex }
+    private val pending = mutableSetOf<RecordKey>()
+
+    private fun distance(channel: ChannelManifest?): Int = when {
+        channel == null -> HawkNetProtocol.UNKNOWN_HOPS
+        channel.isSubscribed -> 0
+        else -> channel.minHopsToSubscriber
+    }
+
+    fun pullProgress(channel: ChannelManifest): Boolean =
+        distance(local[channel.channelIdHex]) < distance(channel)
+
+    enum class Priority { SUBSCRIBER, PROGRESS, FALLBACK }
+
+    fun priority(channel: String): Priority = when {
+        remote[channel]?.isSubscribed == true -> Priority.SUBSCRIBER
+        distance(remote[channel]) < distance(local[channel]) -> Priority.PROGRESS
+        else -> Priority.FALLBACK
+    }
+
+    // Only non-progress Focus consumes slots. Hop count includes any subscriber reset.
+    fun allow(key: RecordKey, sendHops: Int): Boolean {
+        if (sendHops <= HawkNetProtocol.SPRAY_MAX_HOPS || priority(key.channelIdHex) != Priority.FALLBACK) return true
+        if (mode == FocusMode.STRICT) return false
+        if (mode == FocusMode.OFF) return true
+        if (!history.reserve(key, peer)) return false
+        pending.add(key)
+        return true
+    }
+
+    fun sent(key: RecordKey) {
+        if (pending.remove(key)) history.finish(key, peer, true)
+    }
+
+    fun finish(sent: Boolean) {
+        for (key in pending) history.finish(key, peer, sent)
+        pending.clear()
+    }
+}

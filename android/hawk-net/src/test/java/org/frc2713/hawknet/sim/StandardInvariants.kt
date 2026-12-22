@@ -92,7 +92,7 @@ internal object StandardInvariants {
             val isMember = isMember(from, envelope.channelIdHex)
             // Member Sync (#79): with the option on, subscriber-to-subscriber sends have no hop limit.
             val memberSync = sender.config.routing.memberSyncIgnoresHopLimit && isMember && isMember(to, envelope.channelIdHex)
-            val limit = minOf(envelope.maxHops, relayConfig.maxHops)
+            val limit = minOf(envelope.maxHops, sender.config.routing.applyTo(relayConfig).maxHops)
             if (!memberSync && envelope.hopCount >= limit) {
                 violate(sim.nowMs, from, "sent Record ${envelope.uuid} to peer $to at hopCount ${envelope.hopCount} >= limit $limit")
             }
