@@ -70,6 +70,24 @@ internal class PeerTracker(
 
     fun snapshot(): List<TrackedPeer> = peers.values.toList()
 
+    fun anchorResolver(routing: RoutingOptions): ((String) -> String)? = when {
+        routing.sharedAnchors -> ::anchorOwner
+        routing.anchors -> { _ -> localPeerIdHex }
+        else -> null
+    }
+
+    /**
+     * Elect only directly observed subscribers. Never re-elect a neighbour's advertised
+     * group tag: doing so would propagate it beyond one hop and outlive its owner.
+     */
+    fun anchorOwner(channelId: String): String {
+        var owner = localPeerIdHex
+        for (peer in peers.values) {
+            if (peer.peerIdHex < owner && channelId in peer.remoteSubscribedChannelIds) owner = peer.peerIdHex
+        }
+        return owner
+    }
+
     fun activeAddresses(): Set<String> = peers.values.mapTo(HashSet()) { it.address }
 
     fun clear() {

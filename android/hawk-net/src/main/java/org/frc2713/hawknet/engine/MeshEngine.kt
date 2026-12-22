@@ -74,6 +74,7 @@ internal class MeshEngine(
     @Volatile
     private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
     private val encounterTable = EncounterTable(config.routing.anchors)
+    internal fun anchorCount(): Int = encounterTable.anchorCount()
     private val focusHistory = FocusHistory()
     private val peerTracker = PeerTracker(
         localPeerIdHex = identity.peerIdHex,
@@ -549,7 +550,7 @@ internal class MeshEngine(
             nowMs = now,
             config = effectiveRelayBufferConfig(),
             foreignGradients = encounterTable.gradientsSnapshot(now),
-            anchorPeerId = identity.peerIdHex.takeIf { config.routing.anchors },
+            anchorOwner = peerTracker.anchorResolver(config.routing),
         )
     }
 

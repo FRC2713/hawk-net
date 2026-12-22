@@ -80,6 +80,7 @@ The dense parameters are uncalibrated placeholders until the device bench measur
 | `member-sync` | #79 | Member Sync ignores the hop limit: a Record moves between two Peers subscribed to its Channel at any hop count. Foreign Carriage keeps every guardrail. |
 | `hop-reset` | #80 | Subscribers reset the Foreign Hop Count: a subscriber sends its Channel's Records with a hop count of at most 3, so they go out in Focus and the hop limit counts only hops since the last subscriber. A publisher's own Records (hop count 0) still Spray. |
 | `hop-reset-0` | #80 | As `hop-reset`, but resets to 0, so Records Spray again from every subscriber. |
+| `shared-anchors` | #83 | Nearby subscribers advertise one Anchor per Channel. Requires `anchors`. |
 | `anchors` | #82 | Exchange up to four Anchor gradients per Foreign Channel. Combine with `focus-ranked` or `focus-strict` for progress toward any Anchor. |
 | `focus-ranked` | #81 | Prefer progress and cap non-progress Focus at three recipients per holder and Record. |
 | `focus-strict` | #81 | Reference variant that drops all non-progress Focus transfers to non-subscribers. |
@@ -362,6 +363,38 @@ For a separate comparison isolating the Anchor flag, the fast simulator with #96
 The [1,000-Peer comparison, seed 1](simulation-reports/stands-to-pit-p1000-s1-dense-anchors-vs-main.html) uses the same dense venue as the checked-in main report. Pit delivery improved from 234 to 236 of 238 pairs. Delivery within five minutes rose from 76.1% to 83.2%. Bytes per delivery fell from 11.31 MB to 9.93 MB, and p95 Relay Buffer occupancy rose from 359,179 to 363,520 bytes. This single seed does not establish a general improvement.
 
 The path tracer now releases Manifest frames after both ends of a connection close or the link is severed. It saves the two advertised Channel summaries for pending Focus deliveries. Replaying 300-Peer seed 5 produced the same event hash, metrics and routing trace. The 1,000-Peer comparison completed in 544 seconds with a 5 GB JVM heap. Report gradients still show the Channel summary, so comparing those distances alone cannot establish progress toward an individual Anchor.
+
+### One-hop Anchor sharing (#83)
+
+Each subscriber chooses the lowest Peer ID among itself and nearby Peers whose latest Manifest shows a subscription to the same Channel. It uses that owner's Channel-specific tag in the existing #82 entry. The election uses only locally tracked Peers and adds no wire bytes or messages. It ignores tags advertised on behalf of another Peer, so the election cannot spread across multiple hops.
+
+A one-hop group agrees once its members have seen one another's advertisements and subscription Manifests. A new lower ID can win at the next Manifest exchange. When the current owner leaves, the remaining group elects again after its subscription changes or the tracker prunes its stale advertisement. Peers with different one-hop neighbourhoods can choose different owners. Peers without a recent Sync Session may still lack subscription information.
+
+Run both modes from `android/`:
+
+```sh
+for routing in member-sync,hop-reset,focus-ranked,anchors member-sync,hop-reset,focus-ranked,anchors,shared-anchors; do
+  ./gradlew :hawk-net:simRun -Pscenario=stands-to-pit -Ppeers=300 -Pseeds=1..20 -Pradio=dense -Pjson=all -Prouting="$routing" -Pout="build/i83/$routing"
+  ./gradlew :hawk-net:fastSimRun -Pscenario=stands-to-pit -Ppeers=300 -Pseeds=1..20 -Pradio=dense -Prouting="$routing" -Pout="build/i83/fast-$routing"
+done
+```
+
+The `scenarioMetrics.anchorsPerRelay` distribution samples every spectator and walker every five virtual seconds. Each sample counts all stored Anchor entries across Foreign Channels on one relay, including zero. Reading the count does not trigger decay. The comparison gives each seed equal weight.
+
+### Shared Anchor results
+
+Dense stands-to-pit, 300 Peers, seeds 1–20. Pit percentages are means of per-seed ratios. The p95 column averages the per-seed 95th percentiles.
+
+| Simulator and mode | Mean entries per relay | p95 entries (full) | Pit pairs delivered | Mean pit delivery | Mean on time | Bytes per delivered Record |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full #82 | 119.605 | 132 | 2,512 | 96.768% | 87.417% | 638,656 |
+| Full #83 | 119.102 | 132 | 2,517 | 96.985% | 87.774% | 639,917 |
+| Fast #82 | 119.656 | — | 2,516 | 96.947% | 87.143% | 618,522 |
+| Fast #83 | 118.976 | — | 2,517 | 96.977% | 87.055% | 615,844 |
+
+All 20 full control runs reproduced the #82 trace hashes. Shared Anchors gained five pit pairs on seed 5 and two on seed 7, and lost one each on seeds 6 and 10. The other 16 seeds tied. Near delivery stayed at 100%. The mean table shrank only 0.42% and p95 stayed flat. Election changes the tag a subscriber advertises, but relays can retain and recirculate old tags. An experimental 30-second expiry reduced mean entries to 44.90 but delivered only 2,508 pit pairs, so it was discarded. Shared Anchors remain off by default.
+
+In the [1,000-Peer dense comparison against the main baseline](simulation-reports/stands-to-pit-p1000-s1-dense-shared-anchors-vs-main.html), seed 1 reached 238/238 pit pairs with #83, compared with 234/238 on the baseline and 236/238 in the separate #82 run. On-time delivery stayed at 83.19% between #82 and #83. Bytes per delivered Record fell from 9,930,610 to 9,828,100. This single seed does not establish a general improvement at that size.
 
 ## Propagation reports (#88)
 

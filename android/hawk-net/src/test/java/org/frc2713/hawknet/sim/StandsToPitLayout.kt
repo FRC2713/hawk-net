@@ -207,6 +207,7 @@ internal fun StandsToPitLayout.deliveryMetrics(
     records: List<Int>,
     bytes: Long,
     relayBytes: List<Double>,
+    anchorCounts: List<Double> = emptyList(),
     latenciesFor: (team: Int, peer: Int) -> List<Double>,
 ): Map<String, Any?> {
     fun group(members: List<List<Int>>): Map<String, Any?> {
@@ -238,5 +239,6 @@ internal fun StandsToPitLayout.deliveryMetrics(
         "far" to pit,
         "bytesPerDeliveredRecord" to if (delivered == 0) null else bytes.toDouble() / delivered,
         "relayBufferPeerBytes" to SimMetrics.percentiles(relayBytes),
+        "anchorsPerRelay" to SimMetrics.percentiles(anchorCounts),
     )
 }
