@@ -204,12 +204,13 @@ internal class FastPropagationSim(
         val clientWants = client.computeWantedUuids(serverManifestBuild.manifest, clientFocus)
         val serverWants = server.computeWantedUuids(clientManifestBuild.manifest, serverFocus)
 
-        val serverToClient = server.getForwardableRecords(clientWants, clientManifestBuild.manifest, serverFocus)
-        val clientToServer = client.getForwardableRecords(serverWants, serverManifestBuild.manifest, clientFocus)
+        val serverToClient = server.getForwardableRecords(clientWants, clientManifestBuild.manifest, serverFocus, serverPreGradients)
+        val clientToServer = client.getForwardableRecords(serverWants, serverManifestBuild.manifest, clientFocus, clientPreGradients)
 
         // Model total wire bytes (MANIFEST + optional BUCKET_REQ/UUIDS + WANT + RECORDs + SYNC_DONE)
         var wireBytes = (clientManifestBuild.modeledWireBytes + serverManifestBuild.modeledWireBytes).toLong()
         wireBytes += (clientWants.size + serverWants.size) * 22L + 32L // WANT + SYNC_DONE headers
+        if (client.config.routing.copyTickets) wireBytes += serverToClient.size + clientToServer.size
         for (rec in serverToClient) wireBytes += rec.wireSizeBytes + 12L
         for (rec in clientToServer) wireBytes += rec.wireSizeBytes + 12L
 

@@ -81,6 +81,7 @@ The dense parameters are uncalibrated placeholders until the device bench measur
 | `hop-reset` | #80 | Subscribers reset the Foreign Hop Count: a subscriber sends its Channel's Records with a hop count of at most 3, so they go out in Focus and the hop limit counts only hops since the last subscriber. A publisher's own Records (hop count 0) still Spray. |
 | `hop-reset-0` | #80 | As `hop-reset`, but resets to 0, so Records Spray again from every subscriber. |
 | `shared-anchors` | #83 | Nearby subscribers advertise one Anchor per Channel. Requires `anchors`. |
+| `copy-tickets` | #84 | Replace the hop-based Spray decision with four Copy Tickets per publish. All Peers in a run must agree on this option. |
 | `anchors` | #82 | Exchange up to four Anchor gradients per Foreign Channel. Combine with `focus-ranked` or `focus-strict` for progress toward any Anchor. |
 | `focus-ranked` | #81 | Prefer progress and cap non-progress Focus at three recipients per holder and Record. |
 | `focus-strict` | #81 | Reference variant that drops all non-progress Focus transfers to non-subscribers. |
@@ -395,6 +396,37 @@ Dense stands-to-pit, 300 Peers, seeds 1–20. Pit percentages are means of per-s
 All 20 full control runs reproduced the #82 trace hashes. Shared Anchors gained five pit pairs on seed 5 and two on seed 7, and lost one each on seeds 6 and 10. The other 16 seeds tied. Near delivery stayed at 100%. The mean table shrank only 0.42% and p95 stayed flat. Election changes the tag a subscriber advertises, but relays can retain and recirculate old tags. An experimental 30-second expiry reduced mean entries to 44.90 but delivered only 2,508 pit pairs, so it was discarded. Shared Anchors remain off by default.
 
 In the [1,000-Peer dense comparison against the main baseline](simulation-reports/stands-to-pit-p1000-s1-dense-shared-anchors-vs-main.html), seed 1 reached 238/238 pit pairs with #83, compared with 234/238 on the baseline and 236/238 in the separate #82 run. On-time delivery stayed at 83.19% between #82 and #83. Bytes per delivered Record fell from 9,930,610 to 9,828,100. This single seed does not establish a general improvement at that size.
+
+## Copy-Ticket Spray (#84)
+
+Only the publisher starts with four tickets. A send to a subscriber or a Peer advertising a positive Routing Gradient carries zero tickets. Otherwise a holder with a known gradient waits for Focus. A holder without a gradient and with at least two tickets gives the receiver half, rounded down, and keeps the rest. The publisher's own subscription does not count as a route to another subscriber. The sender and receiver use pre-exchange gradients. A hop reset never creates tickets.
+
+The experiment adds one byte after the Foreign Hop Count, outside the authenticated prefix. Keep it off for v1. The engine tracks balances in memory by Channel and UUID. It debits before sending so concurrent sessions cannot spend the same tickets. An interrupted transfer may lose its share. Restarting loses unspent tickets and leaves existing Records eligible for directed delivery only.
+
+### Reproduce the comparison
+
+Run from `android/`. The combined configuration uses #79–82 without shared Anchors.
+
+```sh
+combo=member-sync,hop-reset,focus-ranked,anchors
+for mode in none copy-tickets "$combo" "$combo,copy-tickets"; do
+  ./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..5 -Pradio=dense -Pjson=all -Prouting="$mode" -Pout="build/i84/paired/$mode"
+done
+./gradlew :hawk-net:simReport -Pin=build/i84/paired/copy-tickets/dense-crowd-routing-p1000-s1-dense-copy-tickets.json -Pbaseline=build/i84/paired/none/dense-crowd-routing-p1000-s1-dense.json -Pout=build/i84/comparison.html
+```
+
+[Seed 1 comparison with main](simulation-reports/dense-crowd-routing-p1000-s1-dense-copy-tickets-vs-main.html). The baseline trace hash matches the checked-in report. A blind copy is a successful Relay Buffer insertion where the receiving Peer advertised no positive gradient. Counting every v1 Spray hop would also count directed deliveries. The bytes column averages each seed's wire bytes per delivered Record.
+
+| Full simulator, five dense seeds | Blind relay copies | Subscriber pairs delivered | Mean bytes per delivery |
+| --- | ---: | ---: | ---: |
+| Main | 67 | 505/525 | 7,900 |
+| Copy Tickets | 6 | 504/525 | 8,054 |
+| Combined #79–82 | 69 | 525/525 | 16,098 |
+| Combined with Copy Tickets | 7 | 525/525 | 15,996 |
+
+All 20 runs passed the simulator invariants with zero incomplete paths. Copy Tickets alone lost one pair overall. The combined configuration preserved delivery and cut blind relay copies by 90%, yet saved only 0.63% of bytes per delivery. It still costs 102.5% more than main, well above the +10% target. MANIFEST traffic averaged 871,723 bytes per run in the combined ticket mode versus 373,929 on main. These five seeds are a screening comparison, not the 20-seed validation required for #85.
+
+In the cold-start test a publisher and an empty relay meet before the destination is reachable. After 30 seconds the publisher goes out of range and the relay meets the subscriber. Both modes delivered in 20/20 ideal-radio seeds, with one blind relay copy each. This checks one disconnected hand-off, not arbitrary partitions.
 
 ## Propagation reports (#88)
 

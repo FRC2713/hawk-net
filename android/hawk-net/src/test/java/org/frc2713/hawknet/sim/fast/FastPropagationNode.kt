@@ -5,6 +5,7 @@ import org.frc2713.hawknet.HawkNetRelayRole
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.engine.ChannelGradient
+import org.frc2713.hawknet.engine.CopyTickets
 import org.frc2713.hawknet.engine.DevicePowerState
 import org.frc2713.hawknet.engine.EncounterTable
 import org.frc2713.hawknet.engine.FocusHistory
@@ -48,6 +49,7 @@ internal data class FastStoredRecord(
     val wireSizeBytes: Int,
     val receivedAtMs: Long,
     val isRelayBuffer: Boolean,
+    val copyTickets: Int? = null,
 )
 
 internal data class FastManifestBuild(
@@ -92,6 +94,7 @@ internal class FastPropagationNode(
         digestResetCooldownMs = config.digestResetCooldownMs,
     )
     internal val encounterTable = EncounterTable(config.routing.anchors)
+    private val tickets = if (config.routing.copyTickets) CopyTickets() else null
     private val focusHistory = FocusHistory()
 
     internal fun focusSession(peer: String, local: FastManifestBuild, remote: FastManifestBuild): FocusSession? {
@@ -223,6 +226,7 @@ internal class FastPropagationNode(
         val key = RecordKey(channelIdHex, uuid)
         check(!recordsByKey.containsKey(key)) { "Duplicate record $uuid in channel $channelIdHex" }
         insertRecord(record)
+        tickets?.publish(key)
         sim.metrics.onPublish()
         if (isStarted) {
             trickle.recordActivity(now, "publish")
@@ -530,6 +534,7 @@ internal class FastPropagationNode(
         uuids: List<String>,
         remoteManifest: List<ChannelManifest>,
         focus: FocusSession?,
+        gradients: Map<String, ChannelGradient>,
     ): List<FastStoredRecord> {
         if (uuids.isEmpty()) return emptyList()
         val uniqueUuids = MeshSyncSession.normalizeWantedUuids(uuids)
@@ -561,6 +566,16 @@ internal class FastPropagationNode(
                 result.addAll(extras)
             } else if (subscribedFirst != null) {
                 result.add(subscribedFirst)
+            }
+        }
+        if (tickets != null) {
+            if (focus != null) result.sortBy { focus.priority(it.channelIdHex) }
+            return result.mapNotNull { rec ->
+                val key = RecordKey(rec.channelIdHex, rec.uuid)
+                val share = tickets.outgoing(key, gradients[key.channelIdHex],
+                    remoteManifest.firstOrNull { it.channelIdHex == key.channelIdHex }) ?: return@mapNotNull null
+                if (focus != null && !focus.allow(key, rec.hopCount, share)) return@mapNotNull null
+                rec.copy(copyTickets = share)
             }
         }
         if (focus != null) {
@@ -605,7 +620,8 @@ internal class FastPropagationNode(
         } else {
             val g = preSessionGradients[incoming.channelIdHex]
             val hasPositiveGradient = g != null && g.encounterScore > 0 && g.minHopsToSubscriber < HawkNetProtocol.UNKNOWN_HOPS
-            if (incoming.hopCount > HawkNetProtocol.SPRAY_MAX_HOPS && !hasPositiveGradient) {
+            val spray = incoming.copyTickets?.let { it > 0 } ?: (incoming.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS)
+            if (!spray && !hasPositiveGradient) {
                 return false
             }
             val candidate = incoming.copy(
@@ -617,6 +633,7 @@ internal class FastPropagationNode(
         }
 
         if (inserted) {
+            tickets?.received(RecordKey(incoming.channelIdHex, incoming.uuid), incoming.copyTickets ?: 0)
             if (isStarted) {
                 trickle.recordActivity(now, "incoming record")
             }
@@ -782,6 +799,7 @@ internal class FastPropagationNode(
     }
 
     private fun removeRecord(key: RecordKey) {
+        tickets?.received(key, 0)
         val removed = recordsByKey.remove(key) ?: return
         if (!removed.isRelayBuffer) sim.metrics.subscribedRemovals++
         else relayBufferBytes -= removed.wireSizeBytes.toLong()
@@ -839,7 +857,7 @@ internal class FastPropagationNode(
         if (ManifestReconciler.isMemberSyncServe(!stored.isRelayBuffer, remoteChannel, config.routing)) return true
         val rec = forSending(stored)
         if (!isForwardableFast(rec, nowMs, relayCfg)) return false
-        if (rec.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
+        if (config.routing.copyTickets || rec.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
         if (remoteChannel == null) return false
         return remoteChannel.isSubscribed ||
             remoteChannel.encounterScore > 0 ||

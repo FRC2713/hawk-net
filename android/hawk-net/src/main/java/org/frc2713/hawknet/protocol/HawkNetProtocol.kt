@@ -258,6 +258,7 @@ internal data class RecordEnvelope(
     val maxHops: Int = HawkNetProtocol.DEFAULT_MAX_HOPS,
     val hopCount: Int = 0,
     val payloadBytes: ByteArray,
+    val copyTickets: Int? = null,
 ) {
     val channelIdHex: String
         get() = HawkNetProtocol.toHex(channelId)
@@ -274,6 +275,7 @@ internal data class RecordEnvelope(
         }
         require(ttlSec >= 0) { "ttlSec must be non-negative" }
         require(maxHops in 0..0xFF) { "maxHops must be 0..255" }
+        require(copyTickets == null || copyTickets in 0..4)
         require(hopCount in 0..0xFF) { "hopCount must be 0..255" }
         require(payloadBytes.size <= HawkNetProtocol.MAX_ENVELOPE_PAYLOAD_BYTES) {
             "payloadBytes exceeds ${HawkNetProtocol.MAX_ENVELOPE_PAYLOAD_BYTES} bytes"
@@ -304,14 +306,15 @@ internal data class RecordEnvelope(
 
     /**
      * Full binary v1 Envelope wire layout (big-endian):
-     *   aadBytes | 1B hopCount | 4B payloadLen | payloadBytes
+     *   aadBytes | 1B hopCount | [1B Copy Tickets only in #84 mode] | 4B payloadLen | payloadBytes
      */
     fun toWireBytes(): ByteArray {
         val aad = aadBytes()
-        return ByteBuffer.allocate(aad.size + 1 + 4 + payloadBytes.size)
+        return ByteBuffer.allocate(aad.size + (if (copyTickets == null) 1 else 2) + 4 + payloadBytes.size)
             .order(ByteOrder.BIG_ENDIAN)
             .put(aad)
             .put(hopCount.toByte())
+            .apply { if (copyTickets != null) put(copyTickets.toByte()) }
             .putInt(payloadBytes.size)
             .put(payloadBytes)
             .array()
@@ -328,6 +331,7 @@ internal data class RecordEnvelope(
             ttlSec == other.ttlSec &&
             maxHops == other.maxHops &&
             hopCount == other.hopCount &&
+            copyTickets == other.copyTickets &&
             payloadBytes.contentEquals(other.payloadBytes)
     }
 
@@ -340,12 +344,13 @@ internal data class RecordEnvelope(
         result = 31 * result + ttlSec
         result = 31 * result + maxHops
         result = 31 * result + hopCount
+        result = 31 * result + copyTickets.hashCode()
         result = 31 * result + payloadBytes.contentHashCode()
         return result
     }
 
     companion object {
-        fun fromWireBytes(bytes: ByteArray): RecordEnvelope {
+        fun fromWireBytes(bytes: ByteArray, withTickets: Boolean = false): RecordEnvelope {
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
             require(buf.remaining() >= 1 + 1 + HawkNetProtocol.CHANNEL_ID_BYTES + 1) { "Truncated envelope header" }
             val protocolVersion = buf.get().toInt() and 0xFF
@@ -366,6 +371,8 @@ internal data class RecordEnvelope(
             val ttlSec = buf.int
             val maxHops = buf.get().toInt() and 0xFF
             val hopCount = buf.get().toInt() and 0xFF
+            require(buf.remaining() >= if (withTickets) 5 else 4)
+            val tickets = if (withTickets) buf.get().toInt() and 0xFF else null
             val payloadLen = buf.int
             require(payloadLen in 0..HawkNetProtocol.MAX_ENVELOPE_PAYLOAD_BYTES && buf.remaining() == payloadLen) {
                 "Invalid envelope payload length: $payloadLen (remaining=${buf.remaining()})"
@@ -381,6 +388,7 @@ internal data class RecordEnvelope(
                 ttlSec = ttlSec,
                 maxHops = maxHops,
                 hopCount = hopCount,
+                copyTickets = tickets,
                 payloadBytes = payloadBytes,
             )
         }
@@ -870,7 +878,7 @@ internal object FrameCodec {
     }
 }
 
-internal class FrameReassembler(private val allowAnchors: Boolean = false) {
+internal class FrameReassembler(private val allowAnchors: Boolean = false, private val withTickets: Boolean = false) {
     private data class Key(val frameType: Byte, val transferId: Int)
     private class InFlight(val totalChunks: Int) {
         val chunks: HashMap<Int, ByteArray> = HashMap()
@@ -958,7 +966,7 @@ internal class FrameReassembler(private val allowAnchors: Boolean = false) {
             }
             HawkNetProtocol.FRAME_RECORD -> {
                 val raw = FrameCodec.unwrapAndVerifyUncompressed(body)
-                HawkNetMessage.Record(RecordEnvelope.fromWireBytes(raw))
+                HawkNetMessage.Record(RecordEnvelope.fromWireBytes(raw, withTickets))
             }
             HawkNetProtocol.FRAME_BUCKET_REQ -> {
                 val raw = FrameCodec.unwrapAndVerify(body)

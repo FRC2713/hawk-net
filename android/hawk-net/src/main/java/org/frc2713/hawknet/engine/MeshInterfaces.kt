@@ -319,6 +319,7 @@ internal data class RoutingOptions(
     val focus: FocusMode = FocusMode.OFF,
     val anchors: Boolean = false,
     val sharedAnchors: Boolean = false,
+    val copyTickets: Boolean = false,
 ) {
     init {
         require(!sharedAnchors || anchors) { "shared-anchors requires anchors" }
@@ -338,6 +339,7 @@ internal data class RoutingOptions(
 
         /** Simulator flag names (`-Prouting=a,b`), mapped to the option each turns on. `hop-limit-<n>` is also accepted. */
         val FLAGS: Map<String, (RoutingOptions) -> RoutingOptions> = linkedMapOf(
+            "copy-tickets" to { it.copy(copyTickets = true) },
             "anchors" to { it.copy(anchors = true) },
             "shared-anchors" to { it.copy(sharedAnchors = true) },
             "focus-ranked" to { it.copy(focus = FocusMode.RANKED) },
@@ -379,6 +381,7 @@ internal data class RoutingOptions(
             FocusMode.STRICT -> add("focus-strict")
             FocusMode.OFF -> Unit
         }
+        if (copyTickets) add("copy-tickets")
         if (anchors) add("anchors")
         if (sharedAnchors) add("shared-anchors")
         hopLimit?.let { add("$HOP_LIMIT_PREFIX$it") }

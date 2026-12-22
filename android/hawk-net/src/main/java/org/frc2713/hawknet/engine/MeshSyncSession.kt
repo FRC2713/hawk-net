@@ -25,6 +25,8 @@ internal data class MeshSyncCallbacks(
     val onRecordReceived: suspend (RecordEnvelope) -> Boolean,
     val log: (String) -> Unit,
     val allowAnchors: Boolean = false,
+    val tickets: CopyTickets? = null,
+    val gradients: Map<String, ChannelGradient> = emptyMap(),
     val focusSession: () -> FocusSession? = { null },
 )
 
@@ -61,7 +63,7 @@ private class SyncSessionEndpoint(
 ) {
     private val transferCounter = AtomicInteger(1)
     private val writeMutex = Mutex()
-    private val reassembler = FrameReassembler(callbacks.allowAnchors)
+    private val reassembler = FrameReassembler(callbacks.allowAnchors, callbacks.tickets != null)
     private var remoteManifest: List<ChannelManifest>? = null
     private var manifestReceived = false
     private var bucketReqReceived = false
@@ -187,9 +189,16 @@ private class SyncSessionEndpoint(
                     val ordered = if (focus == null) envelopes else envelopes.sortedBy { focus.priority(it.channelIdHex) }
                     try {
                         for (env in ordered) {
-                            if (focus != null && !focus.allow(RecordKey(env.channelIdHex, env.uuid), env.hopCount)) continue
-                            send(HawkNetMessage.Record(env.toRecordEnvelope()))
-                            focus?.sent(RecordKey(env.channelIdHex, env.uuid))
+                            val key = RecordKey(env.channelIdHex, env.uuid)
+                            val tickets = callbacks.tickets
+                            val share = if (tickets == null) null else tickets.outgoing(
+                                key, callbacks.gradients[key.channelIdHex],
+                                remoteManifest?.firstOrNull { it.channelIdHex == key.channelIdHex },
+                            ) ?: continue
+                            if (focus != null && !focus.allow(key, env.hopCount, share)) continue
+                            val record = env.toRecordEnvelope()
+                            send(HawkNetMessage.Record(if (share == null) record else record.copy(copyTickets = share)))
+                            focus?.sent(key)
                             callbacks.onRecordSent(env)
                             recordsSent++
                         }
