@@ -140,50 +140,35 @@ class BucketedManifestSyncTest {
     }
 
     @Test
-    fun largeChannelSingleNewRecordExchangesOnlyOneBucketWithMajorWireByteSavings() = runBlocking {
-        val nowMs = AtomicLong(3_000_000L)
-        val bus = SimulatedMeshBus()
-
-        val idA = PeerIdentity.fromHex("00000001")
-        val idB = PeerIdentity.fromHex("00000002")
-        val tA = bus.registerPeer(idA.peerIdHex, address = "SIM:A")
-        val tB = bus.registerPeer(idB.peerIdHex, address = "SIM:B")
-
-        val engineA = MeshEngine(idA, InMemoryMeshLocalStore(), tA, config = fastTestConfig(), clock = nowMs::get)
-        val engineB = MeshEngine(idB, InMemoryMeshLocalStore(), tB, config = fastTestConfig(), clock = nowMs::get)
-
-        try {
-            val chA = engineA.joinChannel("team-2713-day3", name = "2713 Day 3")
-            val chB = engineB.joinChannel("team-2713-day3", name = "2713 Day 3")
+    fun largeChannelSingleNewRecordExchangesOnlyOneBucketWithMajorWireByteSavings() {
+        MeshSim(seed = 84L).use { sim ->
+            val bus = SimWireTelemetry().also(sim::addObserver)
+            val a = sim.addPeer(config = fastTestConfig(), identity = PeerIdentity.fromHex("00000001"))
+            val b = sim.addPeer(config = fastTestConfig(), identity = PeerIdentity.fromHex("00000002"))
+            val chA = sim.call(a) { joinChannel("team-2713-day3", name = "2713 Day 3") }
+            val chB = sim.call(b) { joinChannel("team-2713-day3", name = "2713 Day 3") }
 
             val initialCount = 240
             val allUuids = ArrayList<String>(initialCount + 1)
             repeat(initialCount) { idx ->
-                nowMs.addAndGet(10L)
+                sim.runFor(10L)
                 val uuid = "44444444-0000-0000-0000-${"%012d".format(idx + 1)}"
                 allUuids.add(uuid)
-                chA.publish(RecordTypes.MATCH_REPORT, """{"m":${idx + 1}}""", uuid = uuid)
+                sim.call(a) { chA.publish(RecordTypes.MATCH_REPORT, """{"m":${idx + 1}}""", uuid = uuid) }
             }
 
-            engineA.start()
-            engineB.start()
-            awaitUntil(timeoutMs = 10_000L) {
-                chB.observeRecords().first().size == initialCount &&
-                    engineA.localDigestHex.value == engineB.localDigestHex.value
-            }
-
-            // Reset telemetry, then publish a single new match report on Peer A
-            bus.resetTelemetry()
-            nowMs.addAndGet(10L)
+            a.engine.start()
+            b.engine.start()
+            assertTrue(sim.runUntil(timeoutMs = 60_000L) { a.digestHex == b.digestHex })
+            assertEquals(initialCount, sim.call(b) { chB.observeRecords().first().size })
+            sim.runFor(50L)
+            bus.reset()
             val newUuid = "44444444-0000-0000-0000-000000000241"
             allUuids.add(newUuid)
-            chA.publish(RecordTypes.MATCH_REPORT, """{"m":241}""", uuid = newUuid)
-
-            awaitUntil(timeoutMs = 5_000L) {
-                chB.observeRecords().first().size == initialCount + 1 &&
-                    engineA.localDigestHex.value == engineB.localDigestHex.value
-            }
-            delay(50L)
+            sim.call(a) { chA.publish(RecordTypes.MATCH_REPORT, """{"m":241}""", uuid = newUuid) }
+            assertTrue(sim.runUntil(timeoutMs = 60_000L) { a.digestHex == b.digestHex })
+            assertEquals(initialCount + 1, sim.call(b) { chB.observeRecords().first().size })
+            sim.runFor(50L)
 
             val bucketReqs = bus.decodedMessages.filterIsInstance<HawkNetMessage.BucketReq>()
             val bucketUuids = bus.decodedMessages.filterIsInstance<HawkNetMessage.BucketUuids>()
@@ -228,9 +213,6 @@ class BucketedManifestSyncTest {
                 "Bucketed reconciliation ($bucketedReconBytes B) must be much smaller than flat manifests ($twoFlatManifestBytes B)",
                 bucketedReconBytes < twoFlatManifestBytes / 2,
             )
-        } finally {
-            engineA.stop()
-            engineB.stop()
         }
     }
 
