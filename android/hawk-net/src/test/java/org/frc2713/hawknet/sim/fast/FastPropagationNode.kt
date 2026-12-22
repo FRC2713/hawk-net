@@ -27,6 +27,7 @@ import org.frc2713.hawknet.engine.RelayWillingnessResolver
 import org.frc2713.hawknet.engine.StoredEnvelope
 import org.frc2713.hawknet.engine.SyncCandidateScorer
 import org.frc2713.hawknet.engine.TrickleController
+import org.frc2713.hawknet.engine.withAnchors
 import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
@@ -90,7 +91,7 @@ internal class FastPropagationNode(
         localPeerIdHex = identity.peerIdHex,
         digestResetCooldownMs = config.digestResetCooldownMs,
     )
-    internal val encounterTable = EncounterTable()
+    internal val encounterTable = EncounterTable(config.routing.anchors)
     private val focusHistory = FocusHistory()
 
     internal fun focusSession(peer: String, local: FastManifestBuild, remote: FastManifestBuild): FocusSession? {
@@ -483,6 +484,14 @@ internal class FastPropagationNode(
             )
         }
 
+        if (config.routing.anchors) {
+            for (i in manifest.indices) {
+                val channel = manifest[i]
+                val extended = channel.withAnchors(peerIdHex, foreignGradients[channel.channelIdHex])
+                manifest[i] = extended
+                modeledBytes += 1 + 4 * extended.anchors.orEmpty().size
+            }
+        }
         return FastManifestBuild(manifest, bucketedChannels, modeledBytes)
     }
 

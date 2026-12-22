@@ -73,7 +73,7 @@ internal class MeshEngine(
     private var currentRelayRole: HawkNetRelayRole = config.relayRole
     @Volatile
     private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
-    private val encounterTable = EncounterTable()
+    private val encounterTable = EncounterTable(config.routing.anchors)
     private val focusHistory = FocusHistory()
     private val peerTracker = PeerTracker(
         localPeerIdHex = identity.peerIdHex,
@@ -490,6 +490,7 @@ internal class MeshEngine(
         return MeshSyncCallbacks(
             getLocalManifestSnapshot = { buildLocalManifestSnapshot().also { local = it.manifest } },
             computeWantedUuids = { remote -> computeWantedUuids(remote, focus) },
+            allowAnchors = config.routing.anchors,
             focusSession = { focus },
             getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote) },
             onRemoteManifest = { remote ->
@@ -548,6 +549,7 @@ internal class MeshEngine(
             nowMs = now,
             config = effectiveRelayBufferConfig(),
             foreignGradients = encounterTable.gradientsSnapshot(now),
+            anchorPeerId = identity.peerIdHex.takeIf { config.routing.anchors },
         )
     }
 

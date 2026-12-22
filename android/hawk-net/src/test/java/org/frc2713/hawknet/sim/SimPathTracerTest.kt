@@ -89,6 +89,21 @@ class SimPathTracerTest {
     }
 
     @Test
+    fun keepsManifestsUntilBothEndsCloseOrTheLinkIsSevered() {
+        val tracer = SimPathTracer()
+        val frame = byteArrayOf(1, HawkNetProtocol.FRAME_MANIFEST)
+        tracer.onEvent(SimEvent.FrameSent(0, 1, 0, 1, frame))
+        tracer.onEvent(SimEvent.FrameSent(0, 1, 1, 0, frame))
+        tracer.onEvent(SimEvent.ConnectionClosed(1, 1, 0))
+        assertEquals(1, tracer.retainedManifestLinks)
+        tracer.onEvent(SimEvent.ConnectionClosed(2, 1, 1))
+        assertEquals(0, tracer.retainedManifestLinks)
+        tracer.onEvent(SimEvent.FrameSent(3, 2, 0, 1, frame))
+        tracer.onEvent(SimEvent.ConnectionClosed(4, 2, -1))
+        assertEquals(0, tracer.retainedManifestLinks)
+    }
+
+    @Test
     fun theSameSeedProducesIdenticalTraces() {
         assertEquals(SimJson.write(runChain(seed = 4L).tracer.toMap()), SimJson.write(runChain(seed = 4L).tracer.toMap()))
     }

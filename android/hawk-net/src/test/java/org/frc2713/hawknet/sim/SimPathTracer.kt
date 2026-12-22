@@ -105,20 +105,44 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
         val current = HashMap<Int, SimArrival>()
     }
 
-    private class Pending(val from: Int, val connectionId: Long, val sentHopCount: Int)
+    private class Pending(
+        val from: Int,
+        val sentHopCount: Int,
+        val sender: SimGradient?,
+        val receiver: SimGradient?,
+    )
+
+    // A close at one end still allows queued frames to reach the other. Keep both Manifests
+    // until the second close, then retain only the scalar gradients on pending deliveries.
+    private class LinkManifests {
+        val frames = HashMap<Int, ArrayList<ByteArray>>()
+        val decoded = HashMap<Int, Map<String, ChannelManifest>>()
+
+        fun gradient(peer: Int, channel: String): SimGradient {
+            val manifest = decoded.getOrPut(peer) {
+                val reassembler = FrameReassembler(allowAnchors = true)
+                var last: List<ChannelManifest> = emptyList()
+                frames[peer].orEmpty().forEach { frame ->
+                    (runCatching { reassembler.onFrame(frame) }.getOrNull() as? HawkNetMessage.Manifest)?.let { last = it.channels }
+                }
+                last.associateBy { it.channelIdHex }
+            }
+            return SimGradient.of(manifest[channel])
+        }
+    }
 
     private val records = LinkedHashMap<RecordKey, RecordTrace>()
     private val pending = HashMap<Pair<Int, RecordKey>, Pending>()
     private val recordReassemblers = HashMap<Pair<Long, Int>, FrameReassembler>()
     private val closedLinks = HashSet<Long>()
-    private val manifestFrames = HashMap<Pair<Long, Int>, ArrayList<ByteArray>>()
-    private val manifestCache = HashMap<Pair<Long, Int>, Map<String, ChannelManifest>>()
+    private val manifests = HashMap<Long, LinkManifests>()
     private val deliveredCopies = ArrayList<SimCopyTrace>()
 
     private var adjacency: Array<IntArray>? = null
     private var adjacencyAtMs = Long.MIN_VALUE
 
     val copies: List<SimCopyTrace> get() = deliveredCopies
+    internal val retainedManifestLinks: Int get() = manifests.size
 
     override fun attach(sim: MeshSim) {
         this.sim = sim
@@ -130,22 +154,33 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
     override fun onEvent(event: SimEvent) {
         when (event) {
             is SimEvent.FrameSent -> if (event.frameType == HawkNetProtocol.FRAME_MANIFEST) {
-                val key = event.connectionId to event.from
-                manifestFrames.getOrPut(key) { ArrayList() }.add(event.frame)
-                manifestCache.remove(key)
+                val link = manifests.getOrPut(event.connectionId) { LinkManifests() }
+                link.frames.getOrPut(event.from) { ArrayList() }.add(event.frame)
+                link.decoded.remove(event.from)
             }
             is SimEvent.FrameDelivered -> if (event.frameType == HawkNetProtocol.FRAME_RECORD) {
                 val link = event.connectionId to event.from
-                val reassembler = recordReassemblers.getOrPut(link) { FrameReassembler() }
+                val reassembler = recordReassemblers.getOrPut(link) { FrameReassembler(allowAnchors = true) }
                 val message = runCatching { reassembler.onFrame(event.frame) }.getOrNull()
                 if (event.connectionId in closedLinks && reassembler.inFlightCount == 0) recordReassemblers.remove(link)
                 val env = (message as? HawkNetMessage.Record)?.envelope ?: return
-                pending[event.to to RecordKey(env.channelIdHex, env.uuid)] = Pending(event.from, event.connectionId, env.hopCount)
+                val routes = if (env.hopCount > HawkNetProtocol.SPRAY_MAX_HOPS) manifests[event.connectionId] else null
+                pending[event.to to RecordKey(env.channelIdHex, env.uuid)] = Pending(
+                    event.from, env.hopCount,
+                    routes?.gradient(event.from, env.channelIdHex),
+                    routes?.gradient(event.to, env.channelIdHex),
+                )
             }
             // Chunks already sent are still delivered after a close, so keep a reassembler until its transfer finishes.
             is SimEvent.ConnectionClosed -> {
-                closedLinks.add(event.connectionId)
-                recordReassemblers.keys.removeAll { it.first == event.connectionId && recordReassemblers.getValue(it).inFlightCount == 0 }
+                val finished = event.by == -1 || !closedLinks.add(event.connectionId)
+                if (finished) {
+                    manifests.remove(event.connectionId)
+                    closedLinks.remove(event.connectionId)
+                }
+                recordReassemblers.entries.removeAll { (link, reassembler) ->
+                    link.first == event.connectionId && (finished || reassembler.inFlightCount == 0)
+                }
             }
             else -> Unit
         }
@@ -210,8 +245,8 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
             kind = kind,
             hopCount = envelope.hopCount,
             relay = envelope.isRelayBuffer,
-            senderGradient = if (focus) SimGradient.of(manifestOf(sent.connectionId, sent.from)[channel]) else null,
-            receiverGradient = if (focus) SimGradient.of(manifestOf(sent.connectionId, peer)[channel]) else null,
+            senderGradient = if (focus) sent.sender ?: SimGradient.NONE else null,
+            receiverGradient = if (focus) sent.receiver ?: SimGradient.NONE else null,
             prev = trace.current[sent.from],
         )
     }
@@ -228,19 +263,6 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
 
     private fun isMember(peer: Int, channelIdHex: String) =
         sim.peers[peer].engine.joinedChannels.value.any { it.channelIdHex == channelIdHex }
-
-    /** The last complete Manifest [peer] sent on [connectionId], by Channel. */
-    private fun manifestOf(connectionId: Long, peer: Int): Map<String, ChannelManifest> {
-        val key = connectionId to peer
-        return manifestCache.getOrPut(key) {
-            val reassembler = FrameReassembler()
-            var last: List<ChannelManifest> = emptyList()
-            manifestFrames[key].orEmpty().forEach { frame ->
-                (runCatching { reassembler.onFrame(frame) }.getOrNull() as? HawkNetMessage.Manifest)?.let { last = it.channels }
-            }
-            last.associateBy { it.channelIdHex }
-        }
-    }
 
     // ---- topology ----
 

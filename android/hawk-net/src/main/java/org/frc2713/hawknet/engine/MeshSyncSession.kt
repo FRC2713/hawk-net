@@ -24,6 +24,7 @@ internal data class MeshSyncCallbacks(
     val onRecordSent: (StoredEnvelope) -> Unit = {},
     val onRecordReceived: suspend (RecordEnvelope) -> Boolean,
     val log: (String) -> Unit,
+    val allowAnchors: Boolean = false,
     val focusSession: () -> FocusSession? = { null },
 )
 
@@ -60,7 +61,7 @@ private class SyncSessionEndpoint(
 ) {
     private val transferCounter = AtomicInteger(1)
     private val writeMutex = Mutex()
-    private val reassembler = FrameReassembler()
+    private val reassembler = FrameReassembler(callbacks.allowAnchors)
     private var remoteManifest: List<ChannelManifest>? = null
     private var manifestReceived = false
     private var bucketReqReceived = false
