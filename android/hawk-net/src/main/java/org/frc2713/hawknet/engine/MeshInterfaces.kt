@@ -317,6 +317,7 @@ internal data class RoutingOptions(
      */
     val hopLimit: Int? = null,
     val focus: FocusMode = FocusMode.OFF,
+    val anchors: Boolean = false,
 ) {
     init {
         require(subscriberHopReset == null || subscriberHopReset in 0..HawkNetProtocol.SPRAY_MAX_HOPS + 1) {
@@ -335,6 +336,7 @@ internal data class RoutingOptions(
 
         /** Simulator flag names (`-Prouting=a,b`), mapped to the option each turns on. `hop-limit-<n>` is also accepted. */
         val FLAGS: Map<String, (RoutingOptions) -> RoutingOptions> = linkedMapOf(
+            "anchors" to { it.copy(anchors = true) },
             "focus-ranked" to { it.copy(focus = FocusMode.RANKED) },
             "focus-strict" to { it.copy(focus = FocusMode.STRICT) },
             "member-sync" to { it.copy(memberSyncIgnoresHopLimit = true) },
@@ -373,6 +375,7 @@ internal data class RoutingOptions(
             FocusMode.STRICT -> add("focus-strict")
             FocusMode.OFF -> Unit
         }
+        if (anchors) add("anchors")
         hopLimit?.let { add("$HOP_LIMIT_PREFIX$it") }
     }.ifEmpty { listOf("none") }.joinToString(",")
 }

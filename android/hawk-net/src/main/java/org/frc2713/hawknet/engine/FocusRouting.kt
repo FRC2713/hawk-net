@@ -53,14 +53,21 @@ internal class FocusSession(
         else -> channel.minHopsToSubscriber
     }
 
-    fun pullProgress(channel: ChannelManifest): Boolean =
-        distance(local[channel.channelIdHex]) < distance(channel)
+    private fun progress(receiver: ChannelManifest?, holder: ChannelManifest?): Boolean {
+        val routes = receiver?.anchors ?: return distance(receiver) < distance(holder)
+        return routes.any { route ->
+            val previous = holder?.anchors?.firstOrNull { it.tag == route.tag }
+            route.minHops < (previous?.minHops ?: HawkNetProtocol.UNKNOWN_HOPS)
+        }
+    }
+
+    fun pullProgress(channel: ChannelManifest): Boolean = progress(local[channel.channelIdHex], channel)
 
     enum class Priority { SUBSCRIBER, PROGRESS, FALLBACK }
 
     fun priority(channel: String): Priority = when {
         remote[channel]?.isSubscribed == true -> Priority.SUBSCRIBER
-        distance(remote[channel]) < distance(local[channel]) -> Priority.PROGRESS
+        progress(remote[channel], local[channel]) -> Priority.PROGRESS
         else -> Priority.FALLBACK
     }
 

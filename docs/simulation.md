@@ -80,6 +80,7 @@ The dense parameters are uncalibrated placeholders until the device bench measur
 | `member-sync` | #79 | Member Sync ignores the hop limit: a Record moves between two Peers subscribed to its Channel at any hop count. Foreign Carriage keeps every guardrail. |
 | `hop-reset` | #80 | Subscribers reset the Foreign Hop Count: a subscriber sends its Channel's Records with a hop count of at most 3, so they go out in Focus and the hop limit counts only hops since the last subscriber. A publisher's own Records (hop count 0) still Spray. |
 | `hop-reset-0` | #80 | As `hop-reset`, but resets to 0, so Records Spray again from every subscriber. |
+| `anchors` | #82 | Exchange up to four Anchor gradients per Foreign Channel. Combine with `focus-ranked` or `focus-strict` for progress toward any Anchor. |
 | `focus-ranked` | #81 | Prefer progress and cap non-progress Focus at three recipients per holder and Record. |
 | `focus-strict` | #81 | Reference variant that drops all non-progress Focus transfers to non-subscribers. |
 | `hop-limit-<n>` | #80 | Replaces the hop limit (`RelayBufferConfig.maxHops`, default 8) with `n`, and this Peer's publishes carry `n` as their Envelope `maxHops`. For sweeping the limit. |
@@ -330,6 +331,37 @@ Mean extra hops above the shortest path for delivered copies only. Both cost col
 - Combined routing delivered all 2,100 pairs. It saved 2.5% versus the 14,000 bytes per delivery with Member Sync and hop reset alone. It still costs 75.3% more than v1, above the 10% limit in #85. Of 3,239 traced Focus hops, 1,691 made no progress. Keep these options experimental and test per-Anchor gradients (#82) to distinguish different destinations on the same Channel.
 
 The seed 1 reports compare the checked-in `main` baseline at the same size and radio with [ranked Focus](simulation-reports/dense-crowd-routing-p1000-s1-dense-focus-ranked-vs-main.html) and [combined routing](simulation-reports/dense-crowd-routing-p1000-s1-dense-focus-combo-vs-main.html).
+
+### Per-Anchor Routing Gradients (#82)
+
+Enable `anchors` on all Peers in the experiment. A subscriber advertises its own Anchor at distance zero. A relay keeps up to four per Foreign Channel and advertises their distances and scores. The existing Channel summary uses the shortest distance and strongest score for admission. Each Anchor updates independently using the existing encounter gains, seven-hop limit and 15-minute half-life. The lowest score is evicted first, breaking ties by oldest encounter and then lowest tag.
+
+With `focus-ranked` or `focus-strict`, a receiver makes progress if its distance to **any** advertised Anchor is lower than the holder's. An unknown distance counts as infinity. For example, going from one to three hops from the stands can still be progress if the pit distance drops from five to four.
+
+The experimental Manifest sets Channel flag `0x04` and inserts a count byte after the encounter score, followed by four bytes per Anchor (big-endian 16-bit tag, hop count, score). A zero count advertises no known Anchor. Subscribers advertise one entry. The tag uses the first two bytes of SHA-256 over the binary Peer ID followed by the binary Channel ID. Relays can distinguish subscribers within a Channel, subject to tag collisions. Deriving a fresh tag for each Channel avoids a shared subscriber identifier across Channels. This changes neither the default v1 encoding nor the published conformance vectors. Mixed-mode sessions are outside this experiment.
+
+Run the full comparison from `android/`:
+
+```sh
+./gradlew :hawk-net:simRun -Pscenario=stands-to-pit -Ppeers=300 -Pseeds=1..20 -Pradio=dense -Pjson=all -Prouting=member-sync,hop-reset,focus-ranked,anchors -Pout=build/i82/300
+./gradlew :hawk-net:simRun -Pscenario=stands-to-pit -Ppeers=1000 -Pseed=1 -Pradio=dense -Prouting=member-sync,hop-reset,focus-ranked,anchors -Pout=build/i82/1000
+```
+
+Full simulator at `7e6bfc5` plus #82, 300 Peers, dense radio, 20 virtual minutes, seeds 1 through 20. The combined run uses Member Sync, hop reset to 3, ranked Focus and Anchors. Each seed has equal weight for delivery and cost. The pair counts pool all seeds.
+
+| Full simulator | Pit pairs | Mean pit delivery | Within five minutes | Bytes per delivery | p95 Relay Buffer bytes |
+|---|---:|---:|---:|---:|---:|
+| v1 (#78) | 2,513/2,596 | 96.806% | 87.562% | 567,559 | 210,648 |
+| Member Sync and hop reset (#80) | 2,517/2,596 | 96.990% | 87.635% | 517,413 | 210,645 |
+| Combined (#82) | 2,512/2,596 | 96.768% | 87.417% | 638,656 | 210,641 |
+
+The combined run passed all 20 invariant checks and all traced paths were complete. Every in-group pair arrived. Pit delivery **did not improve** over #78. Seed 6 gained one pit pair, seed 7 lost two and the other 18 seeds matched v1. Mean bytes per delivery rose 12.5%, above #85's 10% limit. Per seed, Manifest traffic rose from 158.3 to 205.5 MB while Record traffic fell from 99.3 to 85.3 MB.
+
+For a separate comparison isolating the Anchor flag, the fast simulator with #96 (`1d4d988`) ran the same 20 seeds, size and radio. With `member-sync,hop-reset,focus-ranked` it delivered 96.561% to the pit at 510,705 modeled bytes per delivery. Adding `anchors` raised delivery to 96.947% at 618,522 bytes. The fast model estimates an improvement of 0.386 percentage points, smaller than the two-point agreement tolerance. The full comparison above changes multiple options relative to v1 and cannot isolate that effect. Keep Anchors experimental. Test sharing an Anchor among nearby subscribers (#83) before selecting defaults.
+
+The [1,000-Peer comparison, seed 1](simulation-reports/stands-to-pit-p1000-s1-dense-anchors-vs-main.html) uses the same dense venue as the checked-in main report. Pit delivery improved from 234 to 236 of 238 pairs. Delivery within five minutes rose from 76.1% to 83.2%. Bytes per delivery fell from 11.31 MB to 9.93 MB, and p95 Relay Buffer occupancy rose from 359,179 to 363,520 bytes. This single seed does not establish a general improvement.
+
+The path tracer now releases Manifest frames after both ends of a connection close or the link is severed. It saves the two advertised Channel summaries for pending Focus deliveries. Replaying 300-Peer seed 5 produced the same event hash, metrics and routing trace. The 1,000-Peer comparison completed in 544 seconds with a 5 GB JVM heap. Report gradients still show the Channel summary, so comparing those distances alone cannot establish progress toward an individual Anchor.
 
 ## Propagation reports (#88)
 

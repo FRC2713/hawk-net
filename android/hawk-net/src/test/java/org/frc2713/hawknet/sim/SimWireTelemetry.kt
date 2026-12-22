@@ -33,7 +33,7 @@ internal class SimWireTelemetry : SimObserver {
         val type = frame[1]
         counts[type] = (counts[type] ?: 0) + 1
         bytes[type] = (bytes[type] ?: 0L) + frame.size
-        val reassembler = reassemblers.getOrPut(event.connectionId to event.from) { FrameReassembler() }
+        val reassembler = reassemblers.getOrPut(event.connectionId to event.from) { FrameReassembler(allowAnchors = true) }
         runCatching { reassembler.onFrame(frame) }.getOrNull()?.let { messages.add(it) }
     }
 }

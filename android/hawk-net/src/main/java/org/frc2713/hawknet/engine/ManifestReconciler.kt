@@ -1,6 +1,7 @@
 package org.frc2713.hawknet.engine
 
 import org.frc2713.hawknet.RelayBufferConfig
+import org.frc2713.hawknet.protocol.AnchorGradient
 import org.frc2713.hawknet.protocol.ChannelBucketRequest
 import org.frc2713.hawknet.protocol.ChannelBucketUuids
 import org.frc2713.hawknet.protocol.ChannelManifest
@@ -138,6 +139,7 @@ internal object ManifestReconciler {
         config: RelayBufferConfig,
         inlineThreshold: Int = HawkNetProtocol.MANIFEST_INLINE_THRESHOLD,
         foreignGradients: Map<String, ChannelGradient> = emptyMap(),
+        anchorPeerId: String? = null,
     ): LocalManifestSnapshot {
         val grouped = HashMap<String, MutableList<StoredEnvelope>>()
         for (env in envelopes) {
@@ -208,7 +210,11 @@ internal object ManifestReconciler {
             }
 
         return LocalManifestSnapshot(
-            manifest = subscribedManifests + relayingManifests,
+            manifest = if (anchorPeerId == null) subscribedManifests + relayingManifests else {
+                (subscribedManifests + relayingManifests).map { channel ->
+                    channel.withAnchors(anchorPeerId, foreignGradients[channel.channelIdHex])
+                }
+            },
             uuidsByChannel = uuidsByChannel,
         )
     }
@@ -280,6 +286,7 @@ internal object ManifestReconciler {
                     channelIdHex = ch.channelIdHex,
                     isSubscribed = ch.isSubscribed,
                     channelDigestHex = ch.channelDigestHex,
+                    anchors = ch.anchors,
                     uuids = resolved.uuids,
                     minHopsToSubscriber = ch.minHopsToSubscriber,
                     encounterScore = ch.encounterScore,
@@ -377,3 +384,6 @@ internal object ManifestReconciler {
         return wanted
     }
 }
+
+internal fun ChannelManifest.withAnchors(peerId: String, gradient: ChannelGradient?): ChannelManifest =
+    copy(anchors = if (isSubscribed) listOf(AnchorGradient.subscriber(peerId, channelIdHex)) else gradient?.anchors.orEmpty())

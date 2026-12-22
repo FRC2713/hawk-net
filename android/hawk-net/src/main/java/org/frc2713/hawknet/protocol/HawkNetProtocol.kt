@@ -387,6 +387,23 @@ internal data class RecordEnvelope(
     }
 }
 
+internal data class AnchorGradient(val tag: Int, val minHops: Int, val score: Int) {
+    init {
+        require(tag in 0..65535 && minHops in 0..7 && score in 1..255)
+    }
+
+    companion object {
+        const val LIMIT = 4
+
+        fun subscriber(peerIdHex: String, channelIdHex: String): AnchorGradient {
+            val hash = HawkNetProtocol.sha256()
+            hash.update(HawkNetProtocol.fromHex(peerIdHex))
+            val tag = ByteBuffer.wrap(hash.digest(HawkNetProtocol.fromHex(channelIdHex))).short.toInt() and 0xffff
+            return AnchorGradient(tag, 0, HawkNetProtocol.MAX_ENCOUNTER_SCORE)
+        }
+    }
+}
+
 internal data class ChannelManifest(
     val channelIdHex: String,
     val isSubscribed: Boolean,
@@ -395,6 +412,8 @@ internal data class ChannelManifest(
     val bucketHashes: List<Int> = emptyList(),
     val minHopsToSubscriber: Int = if (isSubscribed) 0 else HawkNetProtocol.UNKNOWN_HOPS,
     val encounterScore: Int = if (isSubscribed) HawkNetProtocol.MAX_ENCOUNTER_SCORE else 0,
+    // null uses the original v1 encoding, an empty list advertises no known Anchor.
+    val anchors: List<AnchorGradient>? = null,
 ) {
     val isBucketed: Boolean
         get() = bucketHashes.isNotEmpty()
@@ -405,6 +424,11 @@ internal data class ChannelManifest(
         }
         require(channelDigestHex.length == HawkNetProtocol.CHANNEL_DIGEST_BYTES * 2) {
             "channelDigestHex must be ${HawkNetProtocol.CHANNEL_DIGEST_BYTES * 2} hex chars"
+        }
+        if (anchors != null) {
+            require(anchors.size <= AnchorGradient.LIMIT && anchors.distinctBy { it.tag }.size == anchors.size)
+            if (isSubscribed) require(anchors.singleOrNull()?.minHops == 0)
+            else require(anchors.all { it.minHops > 0 })
         }
         require(minHopsToSubscriber in 0..0xFF) {
             "minHopsToSubscriber must be 0..255"
@@ -532,6 +556,7 @@ private fun ByteBuffer.getUuidList(label: String): List<String> {
 internal object ManifestCodec {
     private const val FLAG_SUBSCRIBED = 0x01
     private const val FLAG_BUCKETED = 0x02
+    private const val FLAG_ANCHORS = 0x04
 
     /**
      * Binary v1 Bucketed Merkle Manifest layout (big-endian):
@@ -562,9 +587,18 @@ internal object ManifestCodec {
             var flags = 0
             if (ch.isSubscribed) flags = flags or FLAG_SUBSCRIBED
             if (ch.isBucketed) flags = flags or FLAG_BUCKETED
+            if (ch.anchors != null) flags = flags or FLAG_ANCHORS
             out.write(flags)
             out.write(ch.minHopsToSubscriber and 0xFF)
             out.write(ch.encounterScore and 0xFF)
+            ch.anchors?.let { anchors ->
+                out.write(anchors.size)
+                for (anchor in anchors) {
+                    out.putShort(anchor.tag)
+                    out.write(anchor.minHops)
+                    out.write(anchor.score)
+                }
+            }
             out.write(digestBytes)
             if (ch.isBucketed) {
                 for (bucketHash in ch.bucketHashes) {
@@ -577,7 +611,7 @@ internal object ManifestCodec {
         return out.toByteArray()
     }
 
-    fun decode(bytes: ByteArray): List<ChannelManifest> {
+    fun decode(bytes: ByteArray, allowAnchors: Boolean = false): List<ChannelManifest> {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
         require(buf.remaining() >= 2) { "Truncated manifest header" }
         val channelCount = buf.short.toInt() and 0xFFFF
@@ -593,6 +627,14 @@ internal object ManifestCodec {
             val isBucketed = (flags and FLAG_BUCKETED) != 0
             val minHopsToSubscriber = buf.get().toInt() and 0xFF
             val encounterScore = buf.get().toInt() and 0xFF
+            val anchors = if (allowAnchors && flags and FLAG_ANCHORS != 0) {
+                require(buf.hasRemaining())
+                val count = buf.get().toInt() and 0xff
+                require(count <= AnchorGradient.LIMIT && buf.remaining() >= count * 4 + HawkNetProtocol.CHANNEL_DIGEST_BYTES)
+                List(count) {
+                    AnchorGradient(buf.short.toInt() and 0xffff, buf.get().toInt() and 0xff, buf.get().toInt() and 0xff)
+                }
+            } else null
             val digestBytes = ByteArray(HawkNetProtocol.CHANNEL_DIGEST_BYTES)
             buf.get(digestBytes)
             val digestHex = HawkNetProtocol.toHex(digestBytes)
@@ -609,6 +651,7 @@ internal object ManifestCodec {
                         channelIdHex = HawkNetProtocol.toHex(idBytes),
                         isSubscribed = isSubscribed,
                         channelDigestHex = digestHex,
+                        anchors = anchors,
                         bucketHashes = hashes,
                         minHopsToSubscriber = minHopsToSubscriber,
                         encounterScore = encounterScore,
@@ -621,6 +664,7 @@ internal object ManifestCodec {
                         channelIdHex = HawkNetProtocol.toHex(idBytes),
                         isSubscribed = isSubscribed,
                         channelDigestHex = digestHex,
+                        anchors = anchors,
                         uuids = uuids,
                         minHopsToSubscriber = minHopsToSubscriber,
                         encounterScore = encounterScore,
@@ -826,7 +870,7 @@ internal object FrameCodec {
     }
 }
 
-internal class FrameReassembler {
+internal class FrameReassembler(private val allowAnchors: Boolean = false) {
     private data class Key(val frameType: Byte, val transferId: Int)
     private class InFlight(val totalChunks: Int) {
         val chunks: HashMap<Int, ByteArray> = HashMap()
@@ -905,7 +949,7 @@ internal class FrameReassembler {
             HawkNetProtocol.FRAME_SYNC_DONE -> HawkNetMessage.SyncDone
             HawkNetProtocol.FRAME_MANIFEST -> {
                 val raw = FrameCodec.unwrapAndVerify(body)
-                HawkNetMessage.Manifest(ManifestCodec.decode(raw))
+                HawkNetMessage.Manifest(ManifestCodec.decode(raw, allowAnchors))
             }
             HawkNetProtocol.FRAME_WANT -> {
                 val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)

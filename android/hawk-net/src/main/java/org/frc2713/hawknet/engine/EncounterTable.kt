@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.engine
 
+import org.frc2713.hawknet.protocol.AnchorGradient
 import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import kotlin.math.pow
@@ -8,18 +9,20 @@ import kotlin.math.roundToInt
 internal data class ChannelGradient(
     val minHopsToSubscriber: Int,
     val encounterScore: Int,
+    val anchors: List<AnchorGradient> = emptyList(),
 )
 
 /**
  * In-memory bounded PRoPHET encounter table tracking delivery predictability gradients
  * for up to [MAX_ENTRIES] opaque foreign `channelIdHex` entries.
  */
-internal class EncounterTable {
+internal class EncounterTable(private val perAnchor: Boolean = false) {
     private data class Entry(
         var minHopsToSubscriber: Int,
         var score: Double,
         var lastEncounterMs: Long,
         var lastDecayedAtMs: Long,
+        val routes: MutableMap<Int, Entry>? = null,
     )
 
     private val lock = Any()
@@ -41,6 +44,10 @@ internal class EncounterTable {
                     continue
                 }
 
+                if (perAnchor) {
+                    updateRoutes(channelId, remote.anchors.orEmpty(), nowMs)
+                    continue
+                }
                 val existing = entries[channelId]
                 val pOld = ((existing?.score ?: 0.0) / MAX_SCORE_DOUBLE).coerceIn(0.0, 1.0)
 
@@ -73,6 +80,55 @@ internal class EncounterTable {
         }
     }
 
+    // Keep the strongest score and shortest distance for existing Relay Buffer and admission decisions.
+    private fun Entry.summarize(routes: Map<Int, Entry>) {
+        score = routes.values.maxOf { it.score }
+        minHopsToSubscriber = routes.values.minOf { it.minHopsToSubscriber }
+        lastEncounterMs = routes.values.maxOf { it.lastEncounterMs }
+    }
+
+    private fun updateRoutes(id: String, advertised: List<AnchorGradient>, now: Long) {
+        if (advertised.isEmpty()) return
+        val routes = entries[id]?.routes ?: linkedMapOf()
+        for (route in advertised) {
+            if (route.minHops > MAX_TRANSITIVE_REMOTE_HOPS) continue
+            val old = routes[route.tag]
+            val previous = old?.score ?: 0.0
+            val gain = if (route.minHops == 0) DIRECT_ALPHA else TRANSITIVE_BETA * route.score / MAX_SCORE_DOUBLE
+            val score = previous + (MAX_SCORE_DOUBLE - previous) * gain
+            if (score < PRUNE_THRESHOLD) continue
+            val hops = minOf(route.minHops + 1, old?.minHopsToSubscriber ?: HawkNetProtocol.UNKNOWN_HOPS)
+            routes[route.tag] = Entry(hops, score, now, now)
+        }
+        while (routes.size > AnchorGradient.LIMIT) {
+            val victim = routes.minWith(compareBy<Map.Entry<Int, Entry>> { it.value.score }
+                .thenBy { it.value.lastEncounterMs }.thenBy { it.key })
+            routes.remove(victim.key)
+        }
+        if (routes.isNotEmpty()) {
+            entries.getOrPut(id) { Entry(0, 0.0, now, now, routes) }.summarize(routes)
+        }
+    }
+
+    private fun Entry.snapshot() = ChannelGradient(
+        minHopsToSubscriber, score.roundToInt(),
+        routes?.map { (tag, entry) -> AnchorGradient(tag, entry.minHopsToSubscriber, entry.score.roundToInt()) }.orEmpty(),
+    )
+
+    private fun decay(entry: Entry, now: Long): Boolean {
+        if (now <= entry.lastDecayedAtMs) return true
+        val routes = entry.routes
+        if (routes != null) {
+            routes.values.removeAll { !decay(it, now) }
+            if (routes.isEmpty()) return false
+            entry.summarize(routes)
+        } else {
+            entry.score = decayedScore(entry, now)
+        }
+        entry.lastDecayedAtMs = now
+        return entry.score >= PRUNE_THRESHOLD
+    }
+
     fun removeChannel(channelIdHex: String) {
         synchronized(lock) {
             entries.remove(channelIdHex)
@@ -82,17 +138,11 @@ internal class EncounterTable {
     fun gradientFor(channelIdHex: String, nowMs: Long): ChannelGradient? {
         synchronized(lock) {
             val entry = entries[channelIdHex] ?: return null
-            val decayed = decayedScore(entry, nowMs)
-            if (decayed < PRUNE_THRESHOLD.toDouble()) {
+            if (!decay(entry, nowMs)) {
                 entries.remove(channelIdHex)
                 return null
             }
-            entry.score = decayed
-            entry.lastDecayedAtMs = maxOf(entry.lastDecayedAtMs, nowMs)
-            return ChannelGradient(
-                minHopsToSubscriber = entry.minHopsToSubscriber,
-                encounterScore = decayed.roundToInt().coerceIn(0, HawkNetProtocol.MAX_ENCOUNTER_SCORE),
-            )
+            return entry.snapshot()
         }
     }
 
@@ -120,10 +170,7 @@ internal class EncounterTable {
             decayAndPruneLocked(nowMs)
             val result = HashMap<String, ChannelGradient>(entries.size)
             for ((channelId, entry) in entries) {
-                result[channelId] = ChannelGradient(
-                    minHopsToSubscriber = entry.minHopsToSubscriber,
-                    encounterScore = entry.score.roundToInt().coerceIn(0, HawkNetProtocol.MAX_ENCOUNTER_SCORE),
-                )
+                result[channelId] = entry.snapshot()
             }
             return result
         }
@@ -140,13 +187,7 @@ internal class EncounterTable {
         val iter = entries.entries.iterator()
         while (iter.hasNext()) {
             val entry = iter.next().value
-            val decayed = decayedScore(entry, nowMs)
-            if (decayed < PRUNE_THRESHOLD.toDouble()) {
-                iter.remove()
-            } else {
-                entry.score = decayed
-                entry.lastDecayedAtMs = maxOf(entry.lastDecayedAtMs, nowMs)
-            }
+            if (!decay(entry, nowMs)) iter.remove()
         }
     }
 
