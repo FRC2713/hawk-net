@@ -83,7 +83,7 @@ internal object FastSimRunner {
             val outcomes = range.map { seed ->
                 run(scenario, seed, peers, durationMs, radio, routing).also { outcome ->
                     println(outcome.summary())
-                    if (!outcome.passed) writeJson(outDir, outcome)
+                    if (!outcome.passed || scenario == "stands-to-pit") writeJson(outDir, outcome)
                 }
             }
             val passedCount = outcomes.count { it.passed }

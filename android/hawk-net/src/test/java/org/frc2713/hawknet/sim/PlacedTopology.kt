@@ -29,11 +29,13 @@ internal class PlacedTopology(
 ) : SimTopology {
     private val shadowingSeed = SimSeeds(seed).stream(SimSeeds.TOPOLOGY)
 
-    override fun rssi(from: SimPeer, to: SimPeer): Int? {
-        val distance = maxOf(0.1, positions[from.index].distanceTo(positions[to.index]))
+    override fun rssi(from: SimPeer, to: SimPeer): Int? = rssi(from.index, to.index)
+
+    fun rssi(from: Int, to: Int): Int? {
+        val distance = maxOf(0.1, positions[from].distanceTo(positions[to]))
         var rssi = params.rssiAt1mDbm - 10.0 * params.pathLossExponent * log10(distance)
         if (distance > params.bodyShadowingMinDistanceM) rssi -= params.bodyShadowingDb
-        if (params.shadowingSigmaDb > 0.0) rssi += params.shadowingSigmaDb * linkShadowing(from.index, to.index)
+        if (params.shadowingSigmaDb > 0.0) rssi += params.shadowingSigmaDb * linkShadowing(from, to)
         return if (rssi < params.scannerSensitivityDbm) null else rssi.roundToInt()
     }
 
