@@ -484,10 +484,10 @@ internal class FastPropagationNode(
             )
         }
 
-        if (config.routing.anchors) {
+        peerTracker.anchorResolver(config.routing)?.let { owner ->
             for (i in manifest.indices) {
                 val channel = manifest[i]
-                val extended = channel.withAnchors(peerIdHex, foreignGradients[channel.channelIdHex])
+                val extended = channel.withAnchors(owner, foreignGradients[channel.channelIdHex])
                 manifest[i] = extended
                 modeledBytes += 1 + 4 * extended.anchors.orEmpty().size
             }

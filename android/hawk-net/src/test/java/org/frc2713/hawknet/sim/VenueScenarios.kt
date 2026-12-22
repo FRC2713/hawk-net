@@ -404,11 +404,16 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
                 walk()
                 val wire = SimFrameCounter().also { venue.sim.addObserver(it) }
                 val relayBytes = ArrayList<Double>()
+                val anchorCounts = ArrayList<Double>()
+                val relays = layout.spectators + layout.walkers.map { it.peer }
                 VenueScenarioHooks(
                     eligible = { p -> layout.near.none { it.first() == p.index } },
-                    sample = { venue.peers.forEach { relayBytes.add(it.engine.stats.value.relayBufferBytes.toDouble()) } },
+                    sample = {
+                        venue.peers.forEach { relayBytes.add(it.engine.stats.value.relayBufferBytes.toDouble()) }
+                        relays.forEach { anchorCounts.add(peers[it].engine.anchorCount().toDouble()) }
+                    },
                 ) {
-                    layout.deliveryMetrics(channels.map { it.expectedUuids.size }, wire.totalBytes, relayBytes) { t, m ->
+                    layout.deliveryMetrics(channels.map { it.expectedUuids.size }, wire.totalBytes, relayBytes, anchorCounts) { t, m ->
                         val ch = channels[t]
                         val expected = ch.expectedUuids.toSet()
                         venue.sim.call(peers[m]) { observeRecords(ch.requireId()).first() }

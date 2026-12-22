@@ -176,6 +176,9 @@ internal class EncounterTable(private val perAnchor: Boolean = false) {
         }
     }
 
+    /** Passive simulator sample. Counting must not advance decay or change eviction order. */
+    fun anchorCount(): Int = synchronized(lock) { entries.values.sumOf { it.routes?.size ?: 0 } }
+
     fun size(nowMs: Long): Int {
         synchronized(lock) {
             decayAndPruneLocked(nowMs)

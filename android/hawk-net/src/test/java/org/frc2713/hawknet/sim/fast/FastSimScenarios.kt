@@ -272,9 +272,14 @@ internal object FastSimScenarios {
             }
             walk()
             val relayBytes = ArrayList<Double>()
-            samples.add { peers.forEach { relayBytes.add(it.currentRelayBufferBytes().toDouble()) } }
+            val anchorCounts = ArrayList<Double>()
+            val relays = layout.spectators + layout.walkers.map { it.peer }
+            samples.add {
+                peers.forEach { relayBytes.add(it.currentRelayBufferBytes().toDouble()) }
+                relays.forEach { anchorCounts.add(peers[it].encounterTable.anchorCount().toDouble()) }
+            }
             return@runLoop {
-                layout.deliveryMetrics(channels.map { it.expectedUuids.size }, sim.metrics.modeledWireBytes, relayBytes) { t, m ->
+                layout.deliveryMetrics(channels.map { it.expectedUuids.size }, sim.metrics.modeledWireBytes, relayBytes, anchorCounts) { t, m ->
                     peers[m].subscribedLatencies(channels[t].channelIdHex)
                 }
             }

@@ -10,7 +10,7 @@ import org.junit.Test
 class AnchorGradientTest {
     private val id = "11".repeat(8)
     private val foreign = ChannelManifest.fromUuids(id, false, emptyList())
-    private val direct = ChannelManifest.fromUuids(id, true, emptyList()).withAnchors("01020304", null)
+    private val direct = ChannelManifest.fromUuids(id, true, emptyList()).withAnchors({ "01020304" }, null)
 
     @Test
     fun flagsAndChannelScopedTags() {

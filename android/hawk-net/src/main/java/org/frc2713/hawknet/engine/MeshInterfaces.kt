@@ -318,8 +318,10 @@ internal data class RoutingOptions(
     val hopLimit: Int? = null,
     val focus: FocusMode = FocusMode.OFF,
     val anchors: Boolean = false,
+    val sharedAnchors: Boolean = false,
 ) {
     init {
+        require(!sharedAnchors || anchors) { "shared-anchors requires anchors" }
         require(subscriberHopReset == null || subscriberHopReset in 0..HawkNetProtocol.SPRAY_MAX_HOPS + 1) {
             "subscriberHopReset must be in 0..${HawkNetProtocol.SPRAY_MAX_HOPS + 1}"
         }
@@ -337,6 +339,7 @@ internal data class RoutingOptions(
         /** Simulator flag names (`-Prouting=a,b`), mapped to the option each turns on. `hop-limit-<n>` is also accepted. */
         val FLAGS: Map<String, (RoutingOptions) -> RoutingOptions> = linkedMapOf(
             "anchors" to { it.copy(anchors = true) },
+            "shared-anchors" to { it.copy(sharedAnchors = true) },
             "focus-ranked" to { it.copy(focus = FocusMode.RANKED) },
             "focus-strict" to { it.copy(focus = FocusMode.STRICT) },
             "member-sync" to { it.copy(memberSyncIgnoresHopLimit = true) },
@@ -347,7 +350,8 @@ internal data class RoutingOptions(
         /** Parses a comma-separated `-Prouting` value; blank or `none` means v1 behaviour. */
         fun parse(value: String?): RoutingOptions {
             val names = value.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "none" }
-            return names.fold(RoutingOptions()) { acc, name ->
+            // Resolve the prerequisite first so flag order does not matter.
+            return names.fold(RoutingOptions(anchors = "anchors" in names)) { acc, name ->
                 val limit = name.removePrefix(HOP_LIMIT_PREFIX).takeIf { name.startsWith(HOP_LIMIT_PREFIX) }?.toIntOrNull()
                 if (limit != null) {
                     acc.copy(hopLimit = limit)
@@ -376,6 +380,7 @@ internal data class RoutingOptions(
             FocusMode.OFF -> Unit
         }
         if (anchors) add("anchors")
+        if (sharedAnchors) add("shared-anchors")
         hopLimit?.let { add("$HOP_LIMIT_PREFIX$it") }
     }.ifEmpty { listOf("none") }.joinToString(",")
 }

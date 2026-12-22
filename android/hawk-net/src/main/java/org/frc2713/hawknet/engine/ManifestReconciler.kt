@@ -139,7 +139,7 @@ internal object ManifestReconciler {
         config: RelayBufferConfig,
         inlineThreshold: Int = HawkNetProtocol.MANIFEST_INLINE_THRESHOLD,
         foreignGradients: Map<String, ChannelGradient> = emptyMap(),
-        anchorPeerId: String? = null,
+        anchorOwner: ((String) -> String)? = null,
     ): LocalManifestSnapshot {
         val grouped = HashMap<String, MutableList<StoredEnvelope>>()
         for (env in envelopes) {
@@ -210,9 +210,9 @@ internal object ManifestReconciler {
             }
 
         return LocalManifestSnapshot(
-            manifest = if (anchorPeerId == null) subscribedManifests + relayingManifests else {
+            manifest = if (anchorOwner == null) subscribedManifests + relayingManifests else {
                 (subscribedManifests + relayingManifests).map { channel ->
-                    channel.withAnchors(anchorPeerId, foreignGradients[channel.channelIdHex])
+                    channel.withAnchors(anchorOwner, foreignGradients[channel.channelIdHex])
                 }
             },
             uuidsByChannel = uuidsByChannel,
@@ -385,5 +385,5 @@ internal object ManifestReconciler {
     }
 }
 
-internal fun ChannelManifest.withAnchors(peerId: String, gradient: ChannelGradient?): ChannelManifest =
-    copy(anchors = if (isSubscribed) listOf(AnchorGradient.subscriber(peerId, channelIdHex)) else gradient?.anchors.orEmpty())
+internal fun ChannelManifest.withAnchors(owner: (String) -> String, gradient: ChannelGradient?): ChannelManifest =
+    copy(anchors = if (isSubscribed) listOf(AnchorGradient.subscriber(owner(channelIdHex), channelIdHex)) else gradient?.anchors.orEmpty())
