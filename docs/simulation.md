@@ -14,7 +14,35 @@ cd android
 ./gradlew :hawk-net:fastSimRun -Pscenario=static-stand -Ppeers=500 -Pseeds=1..10 -Pradio=dense
 ```
 
-Available scenarios: `fully-connected`, `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing`. Metrics JSON is written to `android/hawk-net/build/sim-fast/` (override with `-Pout=dir`). Once an algorithm change looks good in `fastSimRun`, validate the full stack (wire framing, crypto, faults, and invariants) with `testDebugUnitTest` and `simRun` below.
+Available scenarios: `fully-connected`, `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing`, `stands-to-pit`. Metrics JSON is written to `android/hawk-net/build/sim-fast/` (override with `-Pout=dir`). Once an algorithm change looks good in `fastSimRun`, validate the full stack (wire framing, crypto, faults, and invariants) with `testDebugUnitTest` and `simRun` below.
+
+### Fast stands-to-pit sweeps (#92)
+
+From `android/`, run the same 20 virtual minutes and the same seeds as the [full-stack baseline](#stands-to-pit-on-the-dense-radio-20-seeds-78). Use `-Pradio=ideal` for a lossless radio with the same moving links.
+
+```sh
+./gradlew :hawk-net:fastSimRun -Pscenario=stands-to-pit -Ppeers=300 -Pseeds=1..20 -Pradio=dense
+./gradlew :hawk-net:fastSimRun -Pscenario=stands-to-pit -Ppeers=1000 -Pseed=1 -Pradio=dense
+jq -s 'map(.scenarioMetrics.far.deliveryRatio) | add / length' hawk-net/build/sim-fast/fast-stands-to-pit-p300-s*-dense.json
+```
+
+Both simulators use the same seeded layout, walker routes, link shadowing and team publication schedule. Every two virtual seconds the fast simulator updates links to walkers, keeping stationary links indexed. Each seed writes JSON even when the run passes. A pass allows missed pit deliveries. Check `scenarioMetrics.far.deliveryRatio` and `deliveredWithinDeadlineRatio` (five minutes). The `near` group excludes publishers. The two groups together supply the denominator for `bytesPerDeliveredRecord`. The `relayBufferPeerBytes.p95` sample covers all Peers every five seconds.
+
+Dense radio, 300 Peers, seeds 1 through 20. The fast sweep on `8deebf8` plus #92 averaged 14.3 seconds per seed. The 1,000-Peer run (seed 1) took 71.6 seconds and delivered all 238 pit pairs. These are simulator wall times with other simulations running concurrently, excluding Gradle startup.
+
+| Mean across seeds | Full baseline (#78) | Fast (#92) |
+|---|---:|---:|
+| In-group delivery | 100% | 100% |
+| Pit delivery (worst seed) | 96.8% (87.1%) | 96.9% (86.2%) |
+| Pit delivery within five minutes | 87.6% | 87.1% |
+| Bytes per delivered Record | 568 KB | 513 KB |
+| p95 Relay Buffer bytes per Peer | 211 KB | 203 KB |
+
+**Agreement criterion for #92.** At 300 Peers on the dense radio, the absolute difference between the fast and full simulators’ mean pit delivery ratios across seeds 1 through 20 must be at most **2 percentage points** (0.02). Each seed has equal weight.
+
+Across the same 20 seeds, mean pit delivery was 96.888% in the fast simulator and 96.806% in the full simulator. The gap of 0.082 percentage points meets the agreed tolerance. Seed 5 had the largest absolute gap at 1.724 percentage points. The fast model underestimated bytes per delivery by 9.5% (513,420 versus 567,559). On a fresh full-stack run of seed 1 at 300 Peers, both simulators delivered all 350 in-group and 120 pit pairs within five minutes.
+
+The fast simulator estimates bytes and airtime for each completed Sync Session and delivers Records in a batch. The full simulator transfers individual frames and counts bytes even for interrupted transfers. These differences can change which Records a walker carries when it leaves radio range. Confirm routing choices and cost limits with `simRun`.
 
 ## Validating a protocol change
 

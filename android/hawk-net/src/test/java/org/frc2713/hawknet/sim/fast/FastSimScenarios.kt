@@ -7,7 +7,10 @@ import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 import org.frc2713.hawknet.sim.DenseRadioParams
 import org.frc2713.hawknet.sim.SimSeeds
+import org.frc2713.hawknet.sim.StandsToPitLayout
 import org.frc2713.hawknet.sim.VenueScenario
+import org.frc2713.hawknet.sim.deliveryMetrics
+import org.frc2713.hawknet.sim.forEachTeamPublish
 import java.util.SplittableRandom
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -248,7 +251,39 @@ internal object FastSimScenarios {
         )
     }
 
+    private fun standsToPit(params: FastSimRunParams): FastSimOutcome {
+        val seeds = SimSeeds(params.seed)
+        val layout = StandsToPitLayout.seeded(params.peers, params.durationMs, params.seed)
+        val topology = FastWalkingTopology(layout, params.seed)
+        return runLoop("stands-to-pit", params, topology, requireConvergence = false) { sim, channels, _, samples ->
+            val peers = List(layout.peerCount) { sim.addPeer() }
+            val random = seeds.splittable("${SimSeeds.WORKLOAD}/publish")
+            repeat(layout.teams) { t ->
+                val channel = newChannel(sim, "team-$t")
+                channels.add(channel)
+                (layout.near[t] + layout.far[t]).forEach { join(peers[it], channel) }
+                forEachTeamPublish(random, params.durationMs) { at, size ->
+                    schedulePublish(sim, peers[layout.near[t].first()], channel, at, size)
+                }
+            }
+            fun walk() {
+                topology.move(sim.nowMs)
+                sim.queue.schedule(VenueScenario.WALK_STEP_MS) { walk() }
+            }
+            walk()
+            val relayBytes = ArrayList<Double>()
+            samples.add { peers.forEach { relayBytes.add(it.currentRelayBufferBytes().toDouble()) } }
+            return@runLoop {
+                layout.deliveryMetrics(channels.map { it.expectedUuids.size }, sim.metrics.modeledWireBytes, relayBytes) { t, m ->
+                    peers[m].subscribedLatencies(channels[t].channelIdHex)
+                }
+            }
+        }
+    }
+
     init {
+        val pit = VenueScenario.STANDS_TO_PIT
+        register(FastSimScenarioSpec("stands-to-pit", pit.stresses, pit.defaultPeers, pit.defaultDurationMs, ::standsToPit))
         register(
             FastSimScenarioSpec(
                 name = "fully-connected",

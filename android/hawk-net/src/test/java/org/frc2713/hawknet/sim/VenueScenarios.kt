@@ -384,7 +384,7 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
 
         override fun run(params: VenueScenarioParams): VenueScenarioResult {
             val duration = params.durationMs ?: defaultDurationMs
-            val layout = StandsToPitLayout.build(params.peerCount, duration, SimSeeds(params.seed).splittable("${SimSeeds.WORKLOAD}/layout"))
+            val layout = StandsToPitLayout.seeded(params.peerCount, duration, params.seed)
             val topology = MovingPlacedTopology(layout.positions, layout.walkers.map { it.peer }.toSet(), params.seed)
             return params.execute(this, topology) { venue, _ ->
                 val peers = venue.addPeers(layout.peerCount, engineConfig)
@@ -392,10 +392,8 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
                 val channels = (0 until layout.teams).map { t ->
                     val channel = venue.channel("team-$t")
                     (layout.near[t] + layout.far[t]).forEach { venue.join(peers[it], channel) }
-                    var at = MINUTE + random.nextLong(MATCH_CADENCE_MS)
-                    while (at <= duration - DELIVERY_DEADLINE_MS) {
-                        venue.publish(peers[layout.near[t].first()], channel, atMs = at, payloadBytes = 2_048 + random.nextInt(2_049))
-                        at += MATCH_CADENCE_MS
+                    forEachTeamPublish(random, duration) { at, size ->
+                        venue.publish(peers[layout.near[t].first()], channel, atMs = at, payloadBytes = size)
                     }
                     channel
                 }
@@ -410,42 +408,13 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
                     eligible = { p -> layout.near.none { it.first() == p.index } },
                     sample = { venue.peers.forEach { relayBytes.add(it.engine.stats.value.relayBufferBytes.toDouble()) } },
                 ) {
-                    fun group(members: List<List<Int>>): Map<String, Any?> {
-                        val latencies = ArrayList<Double>()
-                        var pairs = 0
-                        channels.forEachIndexed { t, ch ->
-                            val expected = ch.expectedUuids.toSet()
-                            members[t].forEach { m ->
-                                pairs += expected.size
-                                venue.sim.call(peers[m]) { observeRecords(ch.requireId()).first() }
-                                    .filter { it.uuid in expected }
-                                    .forEach { latencies.add((it.receivedAtMs - it.createdAtMs).toDouble()) }
-                            }
-                        }
-                        return linkedMapOf(
-                            "subscribers" to members.sumOf { it.size },
-                            "pairs" to pairs,
-                            "delivered" to latencies.size,
-                            "deliveryRatio" to if (pairs == 0) null else latencies.size.toDouble() / pairs,
-                            "deliveredWithinDeadlineRatio" to if (pairs == 0) null else latencies.count { it <= DELIVERY_DEADLINE_MS }.toDouble() / pairs,
-                            "latencyMs" to SimMetrics.percentiles(latencies),
-                        )
-                    }
-                    val near = group(layout.near.map { it.drop(1) })
-                    val far = group(layout.far)
-                    val delivered = (near["delivered"] as Int) + (far["delivered"] as Int)
-                    mapOf(
-                        "teams" to layout.teams,
-                        "walkers" to layout.walkers.size,
-                        "spectators" to layout.spectators.size,
-                        "records" to channels.sumOf { it.expectedUuids.size },
-                        "deliveryDeadlineMs" to DELIVERY_DEADLINE_MS,
-                        "near" to near,
-                        "far" to far,
-                        "bytesPerDeliveredRecord" to if (delivered == 0) null else wire.totalBytes.toDouble() / delivered,
-                        "relayBufferPeerBytes" to SimMetrics.percentiles(relayBytes),
-                        "layout" to layout.toMap(),
-                    )
+                    layout.deliveryMetrics(channels.map { it.expectedUuids.size }, wire.totalBytes, relayBytes) { t, m ->
+                        val ch = channels[t]
+                        val expected = ch.expectedUuids.toSet()
+                        venue.sim.call(peers[m]) { observeRecords(ch.requireId()).first() }
+                            .filter { it.uuid in expected }
+                            .map { (it.receivedAtMs - it.createdAtMs).toDouble() }
+                    } + ("layout" to layout.toMap())
                 }
             }
         }

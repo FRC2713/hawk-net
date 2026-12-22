@@ -83,6 +83,9 @@ internal class StandsToPitLayout private constructor(
         fun teamsFor(peerCount: Int) = (peerCount / 9).coerceIn(2, 60)
         fun walkersFor(peerCount: Int) = max(2, peerCount / 50)
 
+        fun seeded(peerCount: Int, durationMs: Long, seed: Long) =
+            build(peerCount, durationMs, SimSeeds(seed).splittable("${SimSeeds.WORKLOAD}/layout"))
+
         fun build(peerCount: Int, durationMs: Long, random: SplittableRandom): StandsToPitLayout {
             val walkerCount = walkersFor(peerCount)
             var teams = teamsFor(peerCount)
@@ -188,4 +191,52 @@ internal class MovingPlacedTopology(
         const val UNSET = Int.MIN_VALUE
         const val OUT_OF_RANGE = Int.MAX_VALUE
     }
+}
+
+/** One team's schedule. Both engines consume one shared publish stream in team order. */
+internal fun forEachTeamPublish(random: SplittableRandom, durationMs: Long, publish: (Long, Int) -> Unit) {
+    var at = VenueScenario.MINUTE + random.nextLong(VenueScenario.MATCH_CADENCE_MS)
+    while (at <= durationMs - VenueScenario.DELIVERY_DEADLINE_MS) {
+        publish(at, 2_048 + random.nextInt(2_049))
+        at += VenueScenario.MATCH_CADENCE_MS
+    }
+}
+
+/** Common scoring for the two engines. Each team's first near subscriber is the publisher. */
+internal fun StandsToPitLayout.deliveryMetrics(
+    records: List<Int>,
+    bytes: Long,
+    relayBytes: List<Double>,
+    latenciesFor: (team: Int, peer: Int) -> List<Double>,
+): Map<String, Any?> {
+    fun group(members: List<List<Int>>): Map<String, Any?> {
+        val latencies = ArrayList<Double>()
+        var pairs = 0
+        members.forEachIndexed { t, subscribers ->
+            pairs += subscribers.size * records[t]
+            subscribers.forEach { latencies.addAll(latenciesFor(t, it)) }
+        }
+        return linkedMapOf(
+            "subscribers" to members.sumOf { it.size },
+            "pairs" to pairs,
+            "delivered" to latencies.size,
+            "deliveryRatio" to if (pairs == 0) null else latencies.size.toDouble() / pairs,
+            "deliveredWithinDeadlineRatio" to if (pairs == 0) null else latencies.count { it <= VenueScenario.DELIVERY_DEADLINE_MS }.toDouble() / pairs,
+            "latencyMs" to SimMetrics.percentiles(latencies),
+        )
+    }
+    val stands = group(near.map { it.drop(1) })
+    val pit = group(far)
+    val delivered = (stands["delivered"] as Int) + (pit["delivered"] as Int)
+    return mapOf(
+        "teams" to teams,
+        "walkers" to walkers.size,
+        "spectators" to spectators.size,
+        "records" to records.sum(),
+        "deliveryDeadlineMs" to VenueScenario.DELIVERY_DEADLINE_MS,
+        "near" to stands,
+        "far" to pit,
+        "bytesPerDeliveredRecord" to if (delivered == 0) null else bytes.toDouble() / delivered,
+        "relayBufferPeerBytes" to SimMetrics.percentiles(relayBytes),
+    )
 }

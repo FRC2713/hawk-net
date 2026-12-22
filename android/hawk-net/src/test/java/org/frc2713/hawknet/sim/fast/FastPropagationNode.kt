@@ -234,6 +234,10 @@ internal class FastPropagationNode(
     fun hasRecord(channelIdHex: String, uuid: String): Boolean =
         recordsByKey.containsKey(RecordKey(channelIdHex, uuid))
 
+    fun subscribedLatencies(channelIdHex: String): List<Double> =
+        recordsByChannel[channelIdHex]?.values.orEmpty().filterNot { it.isRelayBuffer }
+            .map { (it.receivedAtMs - it.createdAtMs).toDouble() }
+
     fun subscribedRecordUuids(channelIdHex: String): Set<String> {
         val map = recordsByChannel[channelIdHex] ?: return emptySet()
         val result = HashSet<String>(map.size)
