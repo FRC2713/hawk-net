@@ -14,7 +14,7 @@ cd android
 ./gradlew :hawk-net:fastSimRun -Pscenario=static-stand -Ppeers=500 -Pseeds=1..10 -Pradio=dense
 ```
 
-Available scenarios: `fully-connected`, `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing`, `stands-to-pit`. Metrics JSON is written to `android/hawk-net/build/sim-fast/` (override with `-Pout=dir`). Once an algorithm change looks good in `fastSimRun`, validate the full stack (wire framing, crypto, faults, and invariants) with `testDebugUnitTest` and `simRun` below.
+Available scenarios: `fully-connected`, `static-stand`, `many-publishers`, `relay-buffer-pressure`, `late-joiner`, `sparse-bridge`, `dense-crowd-routing`, `stands-to-pit`, `stands-to-pit-staggered`. Metrics JSON is written to `android/hawk-net/build/sim-fast/` (override with `-Pout=dir`). Once an algorithm change looks good in `fastSimRun`, validate the full stack (wire framing, crypto, faults, and invariants) with `testDebugUnitTest` and `simRun` below.
 
 ### Fast stands-to-pit sweeps (#92)
 
@@ -532,6 +532,65 @@ On seed 7 ranked and adaptive missed the same ten pairs across six Records publi
 [Seed 5 comparison against strict Focus](simulation-reports/stands-to-pit-p300-s5-dense-adaptive-vs-strict.html). In the adaptive run the last Record was published at 888.194 seconds. It reached a walker at 896.916 seconds, but the first pit-side Peer stored it at 1,183.933 seconds. Subscriber 287 received it with 2.317 seconds left. Subscriber 286 missed it. All six walkers eventually carried that Record, so the remaining miss occurred despite successful pickup.
 
 The five 1,000-Peer static runs reproduced the strict Focus trace hashes exactly, delivering 525/525 pairs at a mean 7,355 bytes per delivery. This is a regression check on seeds 1–5. The 20-seed strict result above does not establish adaptive performance on the other seeds.
+
+### Walker coverage and contact timing
+
+The original `stands-to-pit` scenario still uses random walker schedules. In
+`stands-to-pit-staggered`, each walker leaves the stands once every 14 minutes
+and starts the return trip seven minutes later. Six walkers give one outbound
+departure every 140 seconds. The cycle is already running at time zero. Travel
+at 1.4 m/s between random points in the two zones leaves the remaining time
+for dwell. This changes starting phases, destinations and dwell together.
+
+Run from `android/`. Both scenario names also work with `fastSimRun`.
+
+```sh
+./gradlew -q :hawk-net:walkerCoverage
+routing=member-sync,hop-reset,focus-adaptive,anchors,copy-tickets,compact-manifest,compact-want,coalesce-sync
+for scenario in stands-to-pit stands-to-pit-staggered; do
+  ./gradlew :hawk-net:simRun -Pscenario="$scenario" -Ppeers=300 -Pseeds=5..7 -Pradio=dense -Pjson=all -Pout="build/pit/$scenario" -Prouting="$routing"
+done
+```
+
+**Radio reachability.** At each two-second position update the coverage task
+shares every available Record instantly across each connected component and
+retains copies between updates. It ignores scan loss, airtime, session limits,
+routing decisions and eviction. The three-walker variant disables every other
+walker while keeping all stationary Peers and publications fixed. Counts pool
+Record–pit subscriber pairs across [seeds 1–20](simulation-reports/walker-coverage-p300.csv)
+at 300 Peers with a 100 m gap. These are optimistic contact opportunities.
+
+| Schedule | Active walkers | Within 5 min | By 20 min run end |
+|---|---:|---:|---:|
+| Random | 3 | 1,859 / 2,596 | 2,481 / 2,596 |
+| Staggered | 3 | 2,568 / 2,596 | 2,596 / 2,596 |
+| Random | 6 | 2,394 / 2,596 | 2,527 / 2,596 |
+| Staggered | 6 | 2,596 / 2,596 | 2,596 / 2,596 |
+
+**Full simulation.** Six walkers, dense radio, Adaptive Focus, no injected
+faults. Seeds 5 and 7 had known delivery gaps. Seed 6 serves as a control.
+For each seed the two runs matched on stationary coordinates, roles, Record
+UUIDs, Channels, origins and publication times. Latency p95 covers delivered
+pit pairs only. Bytes per delivered Record includes both zones.
+
+| Seed | Schedule | Within 5 min | Delivered | Pit p95 | Bytes per delivery |
+|---|---|---:|---:|---:|---:|
+| 5 | Random | 83 | 115 / 116 | 427 s | 620,747 |
+| 5 | Staggered | 116 | 116 / 116 | 174 s | 583,905 |
+| 6 | Random | 128 | 128 / 128 | 269 s | 567,983 |
+| 6 | Staggered | 128 | 128 / 128 | 188 s | 565,648 |
+| 7 | Random | 120 | 120 / 130 | 213 s | 632,099 |
+| 7 | Staggered | 127 | 130 / 130 | 199 s | 555,174 |
+
+With random departures on seed 7 even instant forwarding reached only 122/130.
+In the [staggered seed 7 trace](simulation-reports/stands-to-pit-staggered-p300-s7-dense.html),
+all three late pairs came from Peer 111's Record published at 301.309 s.
+Walkers 297 and 298 received it within five seconds. Walker 297 sent other
+Records to pit Peers 246, 242 and 259 around 493–497 s, before the 601.309 s
+deadline. The first pit copy of Peer 111's Record arrived 461.675 s after
+publication via walker 299. Check retention and Record selection on walker
+297 during those contacts next. The three paired runs are too
+small to estimate reliability across all seeds or under real walking delays.
 
 ## Propagation reports (#88)
 

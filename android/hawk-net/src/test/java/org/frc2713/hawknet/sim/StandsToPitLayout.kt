@@ -83,10 +83,10 @@ internal class StandsToPitLayout private constructor(
         fun teamsFor(peerCount: Int) = (peerCount / 9).coerceIn(2, 60)
         fun walkersFor(peerCount: Int) = max(2, peerCount / 50)
 
-        fun seeded(peerCount: Int, durationMs: Long, seed: Long) =
-            build(peerCount, durationMs, SimSeeds(seed).splittable("${SimSeeds.WORKLOAD}/layout"))
+        fun seeded(peerCount: Int, durationMs: Long, seed: Long, staggered: Boolean = false) =
+            build(peerCount, durationMs, SimSeeds(seed).splittable("${SimSeeds.WORKLOAD}/layout"), staggered)
 
-        fun build(peerCount: Int, durationMs: Long, random: SplittableRandom): StandsToPitLayout {
+        fun build(peerCount: Int, durationMs: Long, random: SplittableRandom, staggered: Boolean = false): StandsToPitLayout {
             val walkerCount = walkersFor(peerCount)
             var teams = teamsFor(peerCount)
             // Per team: 6-10 subscribers, 1-3 of them in the pit. Drop teams until they fit.
@@ -137,7 +137,35 @@ internal class StandsToPitLayout private constructor(
                 SimPosition(random.nextDouble() * standsWidth, random.nextDouble() * standsDepth)
             }
 
-            val walkers = walkerPeers.map { peer ->
+            // Start the cycle before t=0 so a short run also sees walkers in both zones.
+            // Each leg starts seven minutes after the last. Travel time comes out of dwell.
+            fun shuttle(index: Int, peer: Int): Walker {
+                val leg = VenueScenario.MATCH_CADENCE_MS
+                val cycle = 2 * leg
+                var departure = cycle * index / walkerCount - cycle
+                var inPit = false
+                var here = pointIn(false)
+                val times = arrayListOf(departure)
+                val points = arrayListOf(here)
+                while (departure < durationMs) {
+                    inPit = !inPit
+                    val there = pointIn(inPit)
+                    val travel = ceil(here.distanceTo(there) * 1000 / WALK_SPEED_M_PER_S).toLong()
+                    check(leg - travel in MIN_DWELL_MS..MAX_DWELL_MS)
+                    times.add(departure + travel)
+                    points.add(there)
+                    departure += leg
+                    times.add(departure)
+                    points.add(there)
+                    here = there
+                }
+                val route = Walker(peer, times.toLongArray(), points)
+                positions[peer] = route.positionAt(0)
+                val first = times.indexOfFirst { it > 0 }
+                return Walker(peer, longArrayOf(0L) + times.drop(first).toLongArray(), listOf(positions[peer]) + points.drop(first))
+            }
+
+            val walkers = if (staggered) walkerPeers.mapIndexed(::shuttle) else walkerPeers.map { peer ->
                 var inPit = random.nextBoolean()
                 var here = pointIn(inPit)
                 var at = 0L

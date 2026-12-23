@@ -382,52 +382,59 @@ internal enum class VenueScenario(val stresses: String, val defaultPeers: Int, p
         override fun invariants(faults: SimFaultSchedule) =
             super.invariants(faults).filterNot { it is StandardInvariants.BoundedConvergence }
 
-        override fun run(params: VenueScenarioParams): VenueScenarioResult {
-            val duration = params.durationMs ?: defaultDurationMs
-            val layout = StandsToPitLayout.seeded(params.peerCount, duration, params.seed)
-            val topology = MovingPlacedTopology(layout.positions, layout.walkers.map { it.peer }.toSet(), params.seed)
-            return params.execute(this, topology) { venue, _ ->
-                val peers = venue.addPeers(layout.peerCount, engineConfig)
-                val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/publish")
-                val channels = (0 until layout.teams).map { t ->
-                    val channel = venue.channel("team-$t")
-                    (layout.near[t] + layout.far[t]).forEach { venue.join(peers[it], channel) }
-                    forEachTeamPublish(random, duration) { at, size ->
-                        venue.publish(peers[layout.near[t].first()], channel, atMs = at, payloadBytes = size)
-                    }
-                    channel
-                }
-                fun walk() {
-                    layout.moveWalkers(venue.sim.nowMs)
-                    venue.sim.schedule(WALK_STEP_MS, "walk") { walk() }
-                }
-                walk()
-                val wire = SimFrameCounter().also { venue.sim.addObserver(it) }
-                val relayBytes = ArrayList<Double>()
-                val anchorCounts = ArrayList<Double>()
-                val relays = layout.spectators + layout.walkers.map { it.peer }
-                VenueScenarioHooks(
-                    eligible = { p -> layout.near.none { it.first() == p.index } },
-                    sample = {
-                        venue.peers.forEach { relayBytes.add(it.engine.stats.value.relayBufferBytes.toDouble()) }
-                        relays.forEach { anchorCounts.add(peers[it].engine.anchorCount().toDouble()) }
-                    },
-                ) {
-                    layout.deliveryMetrics(channels.map { it.expectedUuids.size }, wire.totalBytes, relayBytes, anchorCounts) { t, m ->
-                        val ch = channels[t]
-                        val expected = ch.expectedUuids.toSet()
-                        venue.sim.call(peers[m]) { observeRecords(ch.requireId()).first() }
-                            .filter { it.uuid in expected }
-                            .map { (it.receivedAtMs - it.createdAtMs).toDouble() }
-                    } + ("layout" to layout.toMap())
-                }
-            }
-        }
+        override fun run(params: VenueScenarioParams) = runPit(params)
 
         override fun defaultFaults(peers: Int, durationMs: Long) = SimFaultSchedule(
             SimFault.InterferenceBurst(firstHalf(durationMs), durationMs = 20_000L, lossProbability = 0.3),
         )
+    },
+    STANDS_TO_PIT_STAGGERED("stands-to-pit with evenly spaced walker departures", 40, defaultMinutes = 20) {
+        override fun run(params: VenueScenarioParams) = runPit(params)
+        override fun invariants(faults: SimFaultSchedule) = STANDS_TO_PIT.invariants(faults)
+        override fun defaultFaults(peers: Int, durationMs: Long) = STANDS_TO_PIT.defaultFaults(peers, durationMs)
     };
+
+    protected fun runPit(params: VenueScenarioParams): VenueScenarioResult {
+        val duration = params.durationMs ?: defaultDurationMs
+        val layout = StandsToPitLayout.seeded(params.peerCount, duration, params.seed, this == STANDS_TO_PIT_STAGGERED)
+        val topology = MovingPlacedTopology(layout.positions, layout.walkers.map { it.peer }.toSet(), params.seed)
+        return params.execute(this, topology) { venue, _ ->
+            val peers = venue.addPeers(layout.peerCount, engineConfig)
+            val random = venue.sim.seeds.splittable("${SimSeeds.WORKLOAD}/publish")
+            val channels = (0 until layout.teams).map { t ->
+                val channel = venue.channel("team-$t")
+                (layout.near[t] + layout.far[t]).forEach { venue.join(peers[it], channel) }
+                forEachTeamPublish(random, duration) { at, size ->
+                    venue.publish(peers[layout.near[t].first()], channel, atMs = at, payloadBytes = size)
+                }
+                channel
+            }
+            fun walk() {
+                layout.moveWalkers(venue.sim.nowMs)
+                venue.sim.schedule(WALK_STEP_MS, "walk") { walk() }
+            }
+            walk()
+            val wire = SimFrameCounter().also { venue.sim.addObserver(it) }
+            val relayBytes = ArrayList<Double>()
+            val anchorCounts = ArrayList<Double>()
+            val relays = layout.spectators + layout.walkers.map { it.peer }
+            VenueScenarioHooks(
+                eligible = { p -> layout.near.none { it.first() == p.index } },
+                sample = {
+                    venue.peers.forEach { relayBytes.add(it.engine.stats.value.relayBufferBytes.toDouble()) }
+                    relays.forEach { anchorCounts.add(peers[it].engine.anchorCount().toDouble()) }
+                },
+            ) {
+                layout.deliveryMetrics(channels.map { it.expectedUuids.size }, wire.totalBytes, relayBytes, anchorCounts) { t, m ->
+                    val ch = channels[t]
+                    val expected = ch.expectedUuids.toSet()
+                    venue.sim.call(peers[m]) { observeRecords(ch.requireId()).first() }
+                        .filter { it.uuid in expected }
+                        .map { (it.receivedAtMs - it.createdAtMs).toDouble() }
+                } + ("layout" to layout.toMap())
+            }
+        }
+    }
 
     abstract fun run(params: VenueScenarioParams): VenueScenarioResult
 

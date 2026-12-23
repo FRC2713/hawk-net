@@ -102,3 +102,12 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }
+
+tasks.register<JavaExec>("walkerCoverage") {
+    group = "verification"
+    description = "Compare ideal time-ordered walker coverage over 20 paired stands-to-pit seeds."
+    dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac")
+    val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
+    classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
+    mainClass.set("org.frc2713.hawknet.sim.WalkerCoverage")
+}
