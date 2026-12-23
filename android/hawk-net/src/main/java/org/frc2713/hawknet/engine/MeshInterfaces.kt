@@ -320,6 +320,7 @@ internal data class RoutingOptions(
     val anchors: Boolean = false,
     val sharedAnchors: Boolean = false,
     val copyTickets: Boolean = false,
+    val compactManifest: Boolean = false,
 ) {
     init {
         require(!sharedAnchors || anchors) { "shared-anchors requires anchors" }
@@ -339,6 +340,7 @@ internal data class RoutingOptions(
 
         /** Simulator flag names (`-Prouting=a,b`), mapped to the option each turns on. `hop-limit-<n>` is also accepted. */
         val FLAGS: Map<String, (RoutingOptions) -> RoutingOptions> = linkedMapOf(
+            "compact-manifest" to { it.copy(compactManifest = true) },
             "copy-tickets" to { it.copy(copyTickets = true) },
             "anchors" to { it.copy(anchors = true) },
             "shared-anchors" to { it.copy(sharedAnchors = true) },
@@ -381,6 +383,7 @@ internal data class RoutingOptions(
             FocusMode.STRICT -> add("focus-strict")
             FocusMode.OFF -> Unit
         }
+        if (compactManifest) add("compact-manifest")
         if (copyTickets) add("copy-tickets")
         if (anchors) add("anchors")
         if (sharedAnchors) add("shared-anchors")

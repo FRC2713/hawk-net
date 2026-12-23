@@ -32,6 +32,7 @@ import org.frc2713.hawknet.engine.withAnchors
 import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.HawkNetCrypto
 import org.frc2713.hawknet.protocol.HawkNetProtocol
+import org.frc2713.hawknet.protocol.packedUuid
 
 /**
  * Lightweight, payload-free Record stored by [FastPropagationNode].
@@ -494,6 +495,16 @@ internal class FastPropagationNode(
                 val extended = channel.withAnchors(owner, foreignGradients[channel.channelIdHex])
                 manifest[i] = extended
                 modeledBytes += 1 + 4 * extended.anchors.orEmpty().size
+            }
+        }
+        if (config.routing.compactManifest) {
+            // Raw compact upper estimate: header, encoding marker, CRC, channel count.
+            modeledBytes = 15
+            for (ch in manifest) {
+                modeledBytes += 19 + (ch.anchors?.let { 1 + 4 * it.size } ?: 0)
+                modeledBytes += if (ch.uuids.size > HawkNetProtocol.MANIFEST_INLINE_THRESHOLD) 64 else {
+                    4 + ch.uuids.sumOf { if (packedUuid(it) == null) 1 + it.toByteArray().size else 17 }
+                }
             }
         }
         return FastManifestBuild(manifest, bucketedChannels, modeledBytes)

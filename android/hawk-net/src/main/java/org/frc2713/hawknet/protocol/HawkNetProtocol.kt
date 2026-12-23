@@ -531,9 +531,22 @@ private fun ByteArrayOutputStream.putInt(v: Int) {
     write(v and 0xFF)
 }
 
-private fun ByteArrayOutputStream.putUuidList(uuids: List<String>, label: String) {
+// Zero is an otherwise invalid UUID length. Only pack IDs with an exact text round trip.
+internal fun packedUuid(text: String): UUID? {
+    if (text.length != 36) return null
+    val id = try { UUID.fromString(text) } catch (_: IllegalArgumentException) { return null }
+    return id.takeIf { it.toString() == text }
+}
+
+private fun ByteArrayOutputStream.putUuidList(uuids: List<String>, label: String, compact: Boolean = false) {
     putInt(uuids.size)
     for (uuid in uuids) {
+        val packed = if (compact) packedUuid(uuid) else null
+        if (packed != null) {
+            write(0)
+            write(ByteBuffer.allocate(16).putLong(packed.mostSignificantBits).putLong(packed.leastSignificantBits).array())
+            continue
+        }
         val uuidBytes = uuid.toByteArray(Charsets.UTF_8)
         require(uuidBytes.isNotEmpty() && uuidBytes.size <= HawkNetProtocol.MAX_UUID_BYTES) {
             "$label UUID length invalid: ${uuidBytes.size}"
@@ -543,7 +556,7 @@ private fun ByteArrayOutputStream.putUuidList(uuids: List<String>, label: String
     }
 }
 
-private fun ByteBuffer.getUuidList(label: String): List<String> {
+private fun ByteBuffer.getUuidList(label: String, compact: Boolean = false): List<String> {
     require(remaining() >= 4) { "Truncated $label uuidCount" }
     val uuidCount = int
     require(uuidCount >= 0) { "Negative uuidCount in $label" }
@@ -551,6 +564,11 @@ private fun ByteBuffer.getUuidList(label: String): List<String> {
     for (j in 0 until uuidCount) {
         require(remaining() >= 1) { "Truncated $label UUID length" }
         val uuidLen = get().toInt() and 0xFF
+        if (compact && uuidLen == 0) {
+            require(remaining() >= 16) { "Truncated packed UUID" }
+            uuids.add(UUID(long, long).toString())
+            continue
+        }
         require(uuidLen in 1..HawkNetProtocol.MAX_UUID_BYTES && remaining() >= uuidLen) {
             "Invalid $label UUID length: $uuidLen"
         }
@@ -582,7 +600,7 @@ internal object ManifestCodec {
      *     If isBucketed == 1 (bucketed, uuidCount > 32):
      *       64B bucketHashes (16 x 4B big-endian int32)
      */
-    fun encode(channels: List<ChannelManifest>): ByteArray {
+    fun encode(channels: List<ChannelManifest>, compact: Boolean = false): ByteArray {
         require(channels.size <= 0xFFFF) { "Manifest channel count exceeds 65535" }
         val out = ByteArrayOutputStream()
         out.putShort(channels.size)
@@ -613,13 +631,13 @@ internal object ManifestCodec {
                     out.putInt(bucketHash)
                 }
             } else {
-                out.putUuidList(ch.uuids, label = "Manifest")
+                out.putUuidList(ch.uuids, label = "Manifest", compact = compact)
             }
         }
         return out.toByteArray()
     }
 
-    fun decode(bytes: ByteArray, allowAnchors: Boolean = false): List<ChannelManifest> {
+    fun decode(bytes: ByteArray, allowAnchors: Boolean = false, compact: Boolean = false): List<ChannelManifest> {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
         require(buf.remaining() >= 2) { "Truncated manifest header" }
         val channelCount = buf.short.toInt() and 0xFFFF
@@ -666,7 +684,7 @@ internal object ManifestCodec {
                     ),
                 )
             } else {
-                val uuids = buf.getUuidList(label = "manifest")
+                val uuids = buf.getUuidList(label = "manifest", compact = compact)
                 channels.add(
                     ChannelManifest(
                         channelIdHex = HawkNetProtocol.toHex(idBytes),
@@ -770,14 +788,20 @@ internal object FrameCodec {
         return (attPayload - HawkNetProtocol.FRAME_HEADER_BYTES).coerceAtLeast(12)
     }
 
-    fun encode(message: HawkNetMessage, transferId: Int, mtu: Int): List<ByteArray> {
+    fun encode(message: HawkNetMessage, transferId: Int, mtu: Int, compactManifest: Boolean = false): List<ByteArray> {
         val frameType: Byte
         val bodyBytes: ByteArray
 
         when (message) {
             is HawkNetMessage.Manifest -> {
                 frameType = HawkNetProtocol.FRAME_MANIFEST
-                bodyBytes = wrapWithCrcAndGzip(ManifestCodec.encode(message.channels))
+                val raw = ManifestCodec.encode(message.channels, compactManifest)
+                val zipped = wrapWithCrcAndGzip(raw)
+                bodyBytes = when {
+                    !compactManifest -> zipped
+                    raw.size + 4 <= zipped.size -> byteArrayOf(0) + wrapWithCrc(raw)
+                    else -> byteArrayOf(1) + zipped
+                }
             }
             is HawkNetMessage.Want -> {
                 frameType = HawkNetProtocol.FRAME_WANT
@@ -878,7 +902,11 @@ internal object FrameCodec {
     }
 }
 
-internal class FrameReassembler(private val allowAnchors: Boolean = false, private val withTickets: Boolean = false) {
+internal class FrameReassembler(
+    private val allowAnchors: Boolean = false,
+    private val withTickets: Boolean = false,
+    private val compactManifest: Boolean = false,
+) {
     private data class Key(val frameType: Byte, val transferId: Int)
     private class InFlight(val totalChunks: Int) {
         val chunks: HashMap<Int, ByteArray> = HashMap()
@@ -956,8 +984,16 @@ internal class FrameReassembler(private val allowAnchors: Boolean = false, priva
         return when (frameType) {
             HawkNetProtocol.FRAME_SYNC_DONE -> HawkNetMessage.SyncDone
             HawkNetProtocol.FRAME_MANIFEST -> {
-                val raw = FrameCodec.unwrapAndVerify(body)
-                HawkNetMessage.Manifest(ManifestCodec.decode(raw, allowAnchors))
+                val raw = if (!compactManifest) FrameCodec.unwrapAndVerify(body) else {
+                    require(body.size >= 5) { "Truncated compact Manifest" }
+                    val payload = body.copyOfRange(1, body.size)
+                    when (body[0].toInt()) {
+                        0 -> FrameCodec.unwrapAndVerifyUncompressed(payload)
+                        1 -> FrameCodec.unwrapAndVerify(payload)
+                        else -> error("Unknown Manifest compression")
+                    }
+                }
+                HawkNetMessage.Manifest(ManifestCodec.decode(raw, allowAnchors, compactManifest))
             }
             HawkNetProtocol.FRAME_WANT -> {
                 val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)

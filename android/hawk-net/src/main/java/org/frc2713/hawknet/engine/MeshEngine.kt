@@ -494,6 +494,7 @@ internal class MeshEngine(
             getLocalManifestSnapshot = { buildLocalManifestSnapshot().also { local = it.manifest } },
             computeWantedUuids = { remote -> computeWantedUuids(remote, focus) },
             allowAnchors = config.routing.anchors,
+            compactManifest = config.routing.compactManifest,
             tickets = tickets,
             gradients = preSessionGradients,
             focusSession = { focus },
