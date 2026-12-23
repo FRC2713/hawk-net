@@ -504,7 +504,10 @@ internal class MeshEngine(
                 if (config.routing.focus != FocusMode.OFF) {
                     val peer = peerIdHex ?: peerTracker.snapshot().firstOrNull { it.address == remoteAddress }?.peerIdHex
                     val mode = peerTracker.focusMode(config.routing.focus, clock())
-                    focus = FocusSession(mode, focusHistory, peer ?: remoteAddress, local, remote)
+                    focus = FocusSession(
+                        mode, focusHistory, peer ?: remoteAddress, local, remote,
+                        peer?.let { peerTracker[it]?.firstSeenMs },
+                    )
                 }
                 recordRemoteManifest(
                     peerIdHex = peerIdHex,

@@ -588,9 +588,71 @@ all three late pairs came from Peer 111's Record published at 301.309 s.
 Walkers 297 and 298 received it within five seconds. Walker 297 sent other
 Records to pit Peers 246, 242 and 259 around 493–497 s, before the 601.309 s
 deadline. The first pit copy of Peer 111's Record arrived 461.675 s after
-publication via walker 299. Check retention and Record selection on walker
-297 during those contacts next. The three paired runs are too
+publication via walker 299. The next section examines those contacts.
+The three paired runs are too
 small to estimate reliability across all seeds or under real walking delays.
+
+### Record selection at a new contact
+
+In the staggered seed 7 Adaptive Focus run, walker 297 accepted Peer 111's
+Record at 304.430 s. Temporary logging in the sender's Focus history showed
+that Peers 158, 156 and 103 consumed all three fallback slots by 305.982 s.
+Pit Peers 246, 242 and 259 requested that Record about three minutes later.
+All three requests reached the same full recipient list. Raising the Record's
+priority in the send queue alone would still leave those requests ineligible.
+
+The experimental `focus-reserved` mode uses Adaptive Focus's discovery window
+and candidate ordering. During a ranked window a Peer without subscriptions
+can use its first two non-progress slots for any eligible neighbour. For the
+third distinct recipient it requires a first local advertisement later than
+the local receipt time of that Record. An unknown discovery time cannot
+qualify. Stale eviction followed by rediscovery can qualify a familiar Peer.
+Both timestamps come from the holder's clock. No position, walker identity,
+remote clock or additional wire data is needed.
+
+Subscriber delivery, progress toward an Anchor, Spray, Copy Tickets and hop
+limits keep their existing rules. A failed send releases its reservation.
+The cap stays at three distinct fallback recipients per holder and Record.
+The default routing mode is unchanged.
+
+Reproduce the full runs from `android/` with 300 Peers, dense radio, no injected
+faults and identical layouts and publications for each paired seed.
+
+```sh
+for scenario in stands-to-pit stands-to-pit-staggered; do
+  for mode in focus-adaptive focus-reserved; do
+    routing="member-sync,hop-reset,$mode,anchors,copy-tickets,compact-manifest,compact-want,coalesce-sync"
+    ./gradlew :hawk-net:simRun -Pscenario="$scenario" -Ppeers=300 -Pseeds=5..7 -Pradio=dense -Pjson=all -Pout="build/selection/$scenario/$mode" -Prouting="$routing"
+  done
+done
+```
+
+Counts are pit subscriber–Record pairs within five minutes and by run end.
+Cost is wire bytes per delivered Record across both zones.
+
+| Schedule | Seed | Pairs | On time, adaptive → reserved | Delivered, adaptive → reserved | Pit p95 (s), adaptive → reserved | Cost, adaptive → reserved |
+|---|---:|---:|---:|---:|---:|---:|
+| Random | 5 | 116 | 83 → 85 | 115 → 116 | 427 → 419 | 620,747 → 628,227 |
+| Random | 6 | 128 | 128 → 128 | 128 → 128 | 269 → 258 | 567,983 → 567,521 |
+| Random | 7 | 130 | 120 → 120 | 120 → 120 | 213 → 213 | 632,099 → 631,238 |
+| Staggered | 5 | 116 | 116 → 114 | 116 → 116 | 174 → 177 | 583,905 → 592,832 |
+| Staggered | 6 | 128 | 128 → 128 | 128 → 128 | 188 → 188 | 565,648 → 560,897 |
+| Staggered | 7 | 130 | 127 → 128 | 130 → 130 | 199 → 205 | 555,174 → 567,642 |
+
+In the [seed 7 comparison](simulation-reports/stands-to-pit-staggered-p300-s7-dense-reserved-vs-adaptive.html),
+walker 297 forwarded Peer 111's Record to Peer 243 at 488.841 s. All three
+subscribers received it within 209 s of publication. A different Record from
+Peer 64 arrived 28–30 s late at two subscribers. On staggered seed 5, Peer
+168's Record reached the pit after 153 s but its two subscribers waited over
+304 s. This leaves a distribution delay inside the pit.
+
+Across these six selected runs, reserving on Relay Peers gained one on-time
+pair (703 vs 702 of 748) and one eventual delivery (738 vs 737). The mean
+of the six bytes-per-delivery values increased 0.65%. A preliminary variant
+that reserved on every holder reached 701 pairs on time and 738 by run end,
+with 2.69% higher mean cost than Adaptive Focus. Keep the reservation
+experimental. The gain is small and the staggered runs together lost one
+on-time pair. Test more seeds before adopting it.
 
 ## Propagation reports (#88)
 

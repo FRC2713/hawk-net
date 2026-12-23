@@ -102,7 +102,7 @@ internal class FastPropagationNode(
         if (config.routing.focus == FocusMode.OFF) return null
         focusHistory.retain(recordsByKey.keys)
         val mode = peerTracker.focusMode(config.routing.focus, sim.epochNowMs)
-        return FocusSession(mode, focusHistory, peer, local.manifest, remote.manifest)
+        return FocusSession(mode, focusHistory, peer, local.manifest, remote.manifest, peerTracker[peer]?.firstSeenMs)
     }
 
     private val transportAdapter = object : MeshTransport {
@@ -587,13 +587,15 @@ internal class FastPropagationNode(
                 val key = RecordKey(rec.channelIdHex, rec.uuid)
                 val share = tickets.outgoing(key, gradients[key.channelIdHex],
                     remoteManifest.firstOrNull { it.channelIdHex == key.channelIdHex }) ?: return@mapNotNull null
-                if (focus != null && !focus.allow(key, rec.hopCount, share)) return@mapNotNull null
+                if (focus != null && !focus.allow(key, rec.hopCount, share, rec.receivedAtMs)) return@mapNotNull null
                 rec.copy(copyTickets = share)
             }
         }
         if (focus != null) {
             result.sortBy { focus.priority(it.channelIdHex) }
-            result.removeAll { !focus.allow(RecordKey(it.channelIdHex, it.uuid), it.hopCount) }
+            result.removeAll {
+                !focus.allow(RecordKey(it.channelIdHex, it.uuid), it.hopCount, receivedAtMs = it.receivedAtMs)
+            }
         }
         return result
     }

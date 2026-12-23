@@ -349,6 +349,7 @@ internal data class RoutingOptions(
             "anchors" to { it.copy(anchors = true) },
             "shared-anchors" to { it.copy(sharedAnchors = true) },
             "focus-ranked" to { it.copy(focus = FocusMode.RANKED) },
+            "focus-reserved" to { it.copy(focus = FocusMode.RESERVED) },
             "focus-adaptive" to { it.copy(focus = FocusMode.ADAPTIVE) },
             "focus-strict" to { it.copy(focus = FocusMode.STRICT) },
             "member-sync" to { it.copy(memberSyncIgnoresHopLimit = true) },
@@ -385,6 +386,7 @@ internal data class RoutingOptions(
         }
         when (focus) {
             FocusMode.RANKED -> add("focus-ranked")
+            FocusMode.RESERVED -> add("focus-reserved")
             FocusMode.ADAPTIVE -> add("focus-adaptive")
             FocusMode.STRICT -> add("focus-strict")
             FocusMode.OFF -> Unit

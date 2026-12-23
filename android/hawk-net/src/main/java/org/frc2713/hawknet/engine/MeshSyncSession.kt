@@ -206,7 +206,7 @@ private class SyncSessionEndpoint(
                                 key, callbacks.gradients[key.channelIdHex],
                                 remoteManifest?.firstOrNull { it.channelIdHex == key.channelIdHex },
                             ) ?: continue
-                            if (focus != null && !focus.allow(key, env.hopCount, share)) continue
+                            if (focus != null && !focus.allow(key, env.hopCount, share, env.receivedAtMs)) continue
                             val record = env.toRecordEnvelope()
                             send(HawkNetMessage.Record(if (share == null) record else record.copy(copyTickets = share)))
                             focus?.sent(key)

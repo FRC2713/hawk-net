@@ -71,4 +71,43 @@ class FocusRoutingTest {
         assertTrue(strict.allow(key, 2))
         assertTrue(session("2", 1, FocusMode.STRICT).allow(key, 3))
     }
+
+    @Test
+    fun lastFallbackRequiresLaterDiscoveryAndStillCountsPendingReservations() {
+        fun contact(id: String, firstSeen: Long?, hops: Int = 2) = FocusSession(
+            FocusMode.RESERVED, history, id, listOf(channel(a, 2)), listOf(channel(a, hops)), firstSeen,
+        )
+        fun FocusSession.send() = allow(key, 3, share = 0, receivedAtMs = 100L)
+        for (id in listOf("1", "2")) {
+            val current = contact(id, 50)
+            assertTrue(current.send())
+            current.sent(key)
+        }
+        assertTrue(contact("1", 50).send())
+        assertFalse(contact("3", 100).send())
+        assertFalse(contact("4", null).send())
+        val pending = contact("5", 101)
+        assertTrue(pending.send())
+        assertFalse(contact("6", 110).send())
+        pending.finish(sent = false)
+        val later = contact("6", 110)
+        assertTrue(later.send())
+        later.sent(key)
+        assertFalse(contact("7", 120).send())
+        assertTrue(contact("8", 50, hops = 1).send())
+        assertTrue(contact("9", 50, hops = 0).send())
+        assertTrue(contact("10", 50).allow(key, 3, share = 1, receivedAtMs = 100))
+    }
+
+    @Test
+    fun subscribedHolderKeepsAllThreeFallbackSlotsForKnownNeighbours() {
+        for (i in 1..4) {
+            val current = FocusSession(
+                FocusMode.RESERVED, history, "peer$i",
+                listOf(channel(a, 2), channel(b, 0)), listOf(channel(a, 2)), firstSeenMs = 10,
+            )
+            assertEquals(i <= 3, current.allow(key, 3, share = 0, receivedAtMs = 100))
+            current.sent(key)
+        }
+    }
 }

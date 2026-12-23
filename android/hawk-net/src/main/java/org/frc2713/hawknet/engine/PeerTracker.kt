@@ -28,6 +28,8 @@ internal class TrackedPeer(
     @Volatile
     private var cachedWeInitiate: Boolean? = null
 
+    val firstSeenMs = lastSeenMs
+
     // Keep this separate from retry backoff, which resets on digest changes.
     @Volatile var lastCompletedMs: Long? = null
 
@@ -77,9 +79,10 @@ internal class PeerTracker(
     @Volatile private var rankedUntilMs = 0L
 
     fun focusMode(mode: FocusMode, nowMs: Long): FocusMode = when {
-        mode != FocusMode.ADAPTIVE -> mode
-        nowMs < rankedUntilMs -> FocusMode.RANKED
-        else -> FocusMode.STRICT
+        !mode.adaptive -> mode
+        nowMs >= rankedUntilMs -> FocusMode.STRICT
+        mode == FocusMode.RESERVED -> mode
+        else -> FocusMode.RANKED
     }
 
     fun snapshot(): List<TrackedPeer> = peers.values.toList()
@@ -337,7 +340,7 @@ internal class PeerTracker(
                     peerIdHex = peer.peerIdHex,
                     rssi = peer.rssi,
                     sharesSubscribedChannel = peer.remoteSubscribedChannelIds.any { it in localSubscribedChannelIds },
-                    preferFirstContact = config.routing.focus == FocusMode.ADAPTIVE &&
+                    preferFirstContact = config.routing.focus.adaptive &&
                         nowMs < rankedUntilMs && peer.lastCompletedMs == null,
                     lastSyncAttemptMs = peer.lastSyncAttemptMs,
                     linkHealth = peer.linkHealth,

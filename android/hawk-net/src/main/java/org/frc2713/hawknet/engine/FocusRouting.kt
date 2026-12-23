@@ -3,7 +3,11 @@ package org.frc2713.hawknet.engine
 import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 
-internal enum class FocusMode { OFF, RANKED, STRICT, ADAPTIVE }
+internal enum class FocusMode {
+    OFF, RANKED, STRICT, ADAPTIVE, RESERVED;
+
+    val adaptive: Boolean get() = this == ADAPTIVE || this == RESERVED
+}
 
 /** Each holder tracks at most three distinct non-progress recipients per stored Record. */
 internal class FocusHistory {
@@ -18,10 +22,10 @@ internal class FocusHistory {
 
     /** A pending send occupies a slot until it succeeds or is released. */
     @Synchronized
-    fun reserve(key: RecordKey, peer: String): Boolean {
+    fun reserve(key: RecordKey, peer: String, allowLast: Boolean = true): Boolean {
         val peers = recipients.getOrPut(key) { mutableMapOf() }
         peers[peer]?.let { return it == Status.SENT }
-        if (peers.size >= 3) return false
+        if (peers.size >= 3 || (!allowLast && peers.size >= 2)) return false
         peers[peer] = Status.PENDING
         return true
     }
@@ -42,9 +46,11 @@ internal class FocusSession(
     private val peer: String,
     localManifest: List<ChannelManifest>,
     remoteManifest: List<ChannelManifest>,
+    private val firstSeenMs: Long? = null,
 ) {
     private val local = localManifest.associateBy { it.channelIdHex }
     private val remote = remoteManifest.associateBy { it.channelIdHex }
+    private val reserveLast = mode == FocusMode.RESERVED && localManifest.none { it.isSubscribed }
     private val pending = mutableSetOf<RecordKey>()
 
     private fun distance(channel: ChannelManifest?): Int = when {
@@ -72,12 +78,15 @@ internal class FocusSession(
     }
 
     // Only non-progress Focus consumes slots. Hop count includes any subscriber reset.
-    fun allow(key: RecordKey, sendHops: Int, share: Int? = null): Boolean {
+    fun allow(key: RecordKey, sendHops: Int, share: Int? = null, receivedAtMs: Long? = null): Boolean {
         val spray = share?.let { it > 0 } ?: (sendHops <= HawkNetProtocol.SPRAY_MAX_HOPS)
         if (spray || priority(key.channelIdHex) != Priority.FALLBACK) return true
         if (mode == FocusMode.STRICT || mode == FocusMode.ADAPTIVE) return false
         if (mode == FocusMode.OFF) return true
-        if (!history.reserve(key, peer)) return false
+        // Keep the last fallback for a neighbour discovered after this copy arrived.
+        val allowLast = !reserveLast ||
+            (firstSeenMs != null && receivedAtMs != null && firstSeenMs > receivedAtMs)
+        if (!history.reserve(key, peer, allowLast)) return false
         pending.add(key)
         return true
     }

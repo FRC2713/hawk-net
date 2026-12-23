@@ -65,4 +65,17 @@ class AdaptiveFocusTest {
         assertEquals(member, scorer.selectBest(listOf(member, fresh)))
         assertEquals(known, scorer.selectBest(listOf(known, fresh.copy(linkHealth = PeerLinkHealth(1)))))
     }
+
+    @Test
+    fun reservedModeUsesDiscoveryTimeAndTheAdaptiveWindow() {
+        val routing = RoutingOptions.parse("focus-reserved")
+        assertEquals("focus-reserved", routing.flagNames())
+        see("00000002", 1)
+        assertEquals(FocusMode.STRICT, tracker.focusMode(routing.focus, 20_000))
+        see("00000003", 30_000)
+        see("00000003", 50_000)
+        assertEquals(30_000L, tracker["00000003"]!!.firstSeenMs)
+        assertEquals(FocusMode.RESERVED, tracker.focusMode(routing.focus, 50_000))
+        assertEquals(FocusMode.STRICT, tracker.focusMode(routing.focus, 330_000))
+    }
 }
