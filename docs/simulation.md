@@ -81,6 +81,8 @@ The dense parameters are uncalibrated placeholders until the device bench measur
 | `hop-reset` | #80 | Subscribers reset the Foreign Hop Count: a subscriber sends its Channel's Records with a hop count of at most 3, so they go out in Focus and the hop limit counts only hops since the last subscriber. A publisher's own Records (hop count 0) still Spray. |
 | `hop-reset-0` | #80 | As `hop-reset`, but resets to 0, so Records Spray again from every subscriber. |
 | `shared-anchors` | #83 | Nearby subscribers advertise one Anchor per Channel. Requires `anchors`. |
+| `compact-want` | Experiment | Request inline Records by position in the opening Manifest. Enable on all Peers together. |
+| `coalesce-sync` | Experiment | Wait 30 seconds between successful initiation and the next attempt with the same Peer unless the Peers share a subscription. |
 | `compact-manifest` | Experiment | Pack canonical UUIDs and choose the smaller of raw and gzip per Manifest. Enable on all Peers together. |
 | `copy-tickets` | #84 | Replace the hop-based Spray decision with four Copy Tickets per publish. All Peers in a run must agree on this option. |
 | `anchors` | #82 | Exchange up to four Anchor gradients per Foreign Channel. Combine with `focus-ranked` or `focus-strict` for progress toward any Anchor. |
@@ -459,6 +461,41 @@ done
 With routing fixed, the encoding reduced Manifest bytes by 39.1% and overall bytes per delivery by 20.4%. Frame count fell just 1%. Strict Focus at the original hop limit was the least expensive configuration here to deliver every pair, still 21.1% over main. Reducing the limit to seven brought it under the five-seed +10% ceiling but lost six pairs on seed 1 and three on seed 2. Keep the default unchanged pending #85.
 
 A separate full `stands-to-pit` check used 300 Peers, dense radio, seed 5 and the same combined ranked options with and without `compact-manifest`. Manifest bytes fell from 209,743,796 to 177,518,050 (15.4%). Bytes per delivery fell from 685,127 to 604,665. Pit delivery rose from 111/116 to 116/116, while on-time delivery stayed at 74.14%. Mean pit latency rose from 171 to 182 seconds. One seed cannot establish the effect across venues.
+
+## WANT traffic and repeat Sync Sessions
+
+Both switches default to off. With `compact-want`, the sender numbers the inline UUIDs in the received opening Manifest in Channel order, starting at zero. The receiver uses its unchanged local snapshot, even if its store changed during the session. A WANT with marker 2 carries a CRC and a sequence of unsigned 16-bit big-endian positions in request order. An empty request needs no positions. If any requested ID is absent from that snapshot (for example after bucket resolution), or the snapshot exceeds 65,536 inline entries, the entire list uses the compact Manifest UUID format with raw or gzip framing. The receiver checks the CRC, length and index bounds. The fast simulator estimates two bytes per position and assumes full packed IDs for nonempty requests to a Peer with bucketed Channels.
+
+With `coalesce-sync`, a successful outgoing session starts a 30-second window for that Peer. Changes to either State Digest during the window can accumulate before the next outgoing session. Known shared subscriptions bypass this delay. Incoming sessions, initial contacts and failure backoff are unaffected. A short repeat encounter may end before a deferred transfer can start.
+
+The full simulator counts a session in `syncSessions.completedWithoutRecords` when both ends sent SYNC_DONE and neither sent a RECORD frame. Such sessions can still convey routing information. The count estimates opportunities to reduce traffic.
+
+Run from `android/`:
+
+```sh
+base=member-sync,hop-reset,focus-strict,anchors,copy-tickets,compact-manifest
+for extra in none compact-want coalesce-sync compact-want,coalesce-sync; do
+  ./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..5 -Pradio=dense -Pjson=all -Pout="build/want/$extra" -Prouting="$base,$extra"
+done
+for extra in none compact-want,coalesce-sync; do
+  ./gradlew :hawk-net:simRun -Pscenario=stands-to-pit -Ppeers=300 -Pseed=5 -Pradio=dense -Pjson=all -Pout="build/pit/$extra" -Prouting="$base,$extra"
+done
+```
+
+[Compare seed 1 with the strict Focus control](simulation-reports/dense-crowd-routing-p1000-s1-dense-want-vs-compact.html). The control uses compact Manifests, Copy Tickets, Anchors, Member Sync and hop reset. Each row totals the subscriber–Record pairs delivered over five seeds. The other columns are per-seed means, rounded to the nearest unit.
+
+| Added options | Delivered | WANT bytes | Sessions | Completed without Records | Bytes per delivery |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Neither | 525/525 | 269,570 | 2,605 | 1,442 | 9,564 |
+| Indexed WANT | 525/525 | 77,454 | 2,710 | 1,497 | 8,063 |
+| Relay batching | 525/525 | 261,951 | 2,505 | 1,345 | 9,308 |
+| Both | 525/525 | 70,816 | 2,480 | 1,340 | 7,355 |
+
+With both options enabled, WANT traffic fell 73.7%, completed sessions without Records fell 7.0%, and bytes per delivery fell 23.1%. Indexed WANT alone increased the session count. Wire size changes timing, which can change subsequent Peer selection. Two earlier designs missed deliveries. A ten-second wait after empty sessions with packed UUIDs reached 524/525, and an eight-second relay window with indexed WANT reached 523/525.
+
+Extending the combined run to `-Pseeds=1..20` delivered 2,100/2,100 pairs, with full delivery at each distance from one to seven hops. All traces were complete. Against the 20-seed #87 baseline, mean bytes per delivered Record fell from 7,787 to 7,004 (−10.1%), and mean p95 Relay Buffer occupancy rose from 696 to 710 bytes (+2.0%). Both costs meet the dense-crowd targets.
+
+On the 300-Peer moving-relay check (seed 5), adding both switches to strict Focus increased pit deliveries from 96/116 to 104/116 and on-time deliveries from 71 to 73. WANT traffic fell from 18,010,617 to 3,787,066 bytes. Total sessions fell from 135,242 to 125,439, but sessions without Records barely changed (105,747 to 105,029). Bytes per delivery fell from 1,434,740 to 1,217,640. Pit p95 latency rose from 438 to 519 seconds. This single seed still missed 12 deliveries. Keep both switches experimental while evaluating mobile routing separately.
 
 ## Propagation reports (#88)
 

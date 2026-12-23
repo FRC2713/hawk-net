@@ -209,7 +209,13 @@ internal class FastPropagationSim(
 
         // Model total wire bytes (MANIFEST + optional BUCKET_REQ/UUIDS + WANT + RECORDs + SYNC_DONE)
         var wireBytes = (clientManifestBuild.modeledWireBytes + serverManifestBuild.modeledWireBytes).toLong()
-        wireBytes += (clientWants.size + serverWants.size) * 22L + 32L // WANT + SYNC_DONE headers
+        val wanted = clientWants.size + serverWants.size
+        // Inline positions cost two bytes each. Approximate bucket replies with full packed IDs.
+        fun wantBytes(count: Int, remote: FastManifestBuild): Long =
+            if (count == 0 || remote.bucketedChannelCount == 0) 13L + count * 2L else 17L + count * 17L
+        wireBytes += if (client.config.routing.compactWant) {
+            wantBytes(clientWants.size, serverManifestBuild) + wantBytes(serverWants.size, clientManifestBuild) + 16L
+        } else wanted * 22L + 32L
         if (client.config.routing.copyTickets) wireBytes += serverToClient.size + clientToServer.size
         for (rec in serverToClient) wireBytes += rec.wireSizeBytes + 12L
         for (rec in clientToServer) wireBytes += rec.wireSizeBytes + 12L

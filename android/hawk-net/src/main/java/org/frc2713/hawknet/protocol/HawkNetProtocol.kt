@@ -788,7 +788,14 @@ internal object FrameCodec {
         return (attPayload - HawkNetProtocol.FRAME_HEADER_BYTES).coerceAtLeast(12)
     }
 
-    fun encode(message: HawkNetMessage, transferId: Int, mtu: Int, compactManifest: Boolean = false): List<ByteArray> {
+    fun encode(
+        message: HawkNetMessage,
+        transferId: Int,
+        mtu: Int,
+        compactManifest: Boolean = false,
+        compactWant: Boolean = false,
+        remoteManifest: List<ChannelManifest>? = null,
+    ): List<ByteArray> {
         val frameType: Byte
         val bodyBytes: ByteArray
 
@@ -796,16 +803,17 @@ internal object FrameCodec {
             is HawkNetMessage.Manifest -> {
                 frameType = HawkNetProtocol.FRAME_MANIFEST
                 val raw = ManifestCodec.encode(message.channels, compactManifest)
-                val zipped = wrapWithCrcAndGzip(raw)
-                bodyBytes = when {
-                    !compactManifest -> zipped
-                    raw.size + 4 <= zipped.size -> byteArrayOf(0) + wrapWithCrc(raw)
-                    else -> byteArrayOf(1) + zipped
-                }
+                bodyBytes = if (compactManifest) wrapCompact(raw) else wrapWithCrcAndGzip(raw)
             }
             is HawkNetMessage.Want -> {
                 frameType = HawkNetProtocol.FRAME_WANT
-                bodyBytes = wrapWithCrcAndGzip(message.uuids.joinToString("\n").toByteArray(Charsets.UTF_8))
+                bodyBytes = if (compactWant) {
+                    indexedWant(message.uuids, remoteManifest) ?: run {
+                        val out = ByteArrayOutputStream()
+                        out.putUuidList(message.uuids, "WANT", compact = true)
+                        wrapCompact(out.toByteArray())
+                    }
+                } else wrapWithCrcAndGzip(message.uuids.joinToString("\n").toByteArray(Charsets.UTF_8))
             }
             is HawkNetMessage.Record -> {
                 frameType = HawkNetProtocol.FRAME_RECORD
@@ -845,6 +853,29 @@ internal object FrameCodec {
             frames.add(frame)
         }
         return frames
+    }
+
+    // Both endpoints retain the immutable opening Manifest. Never index bucket replies.
+    private fun indexedWant(ids: List<String>, manifest: List<ChannelManifest>?): ByteArray? {
+        if (manifest == null) return null
+        val positions = HashMap<String, Int>()
+        if (ids.isNotEmpty()) {
+            var index = 0
+            for (channel in manifest) for (id in channel.uuids) {
+                if (index > 0xffff) return null
+                positions[id] = index++
+            }
+        }
+        val raw = ByteArrayOutputStream()
+        for (id in ids) raw.putShort(positions[id] ?: return null)
+        return byteArrayOf(2) + wrapWithCrc(raw.toByteArray())
+    }
+
+    private fun wrapCompact(raw: ByteArray): ByteArray {
+        // A gzip member alone needs at least 18 bytes.
+        if (raw.size < 18) return byteArrayOf(0) + wrapWithCrc(raw)
+        val zipped = wrapWithCrcAndGzip(raw)
+        return if (raw.size + 4 <= zipped.size) byteArrayOf(0) + wrapWithCrc(raw) else byteArrayOf(1) + zipped
     }
 
     private fun wrapWithCrc(raw: ByteArray): ByteArray {
@@ -906,6 +937,8 @@ internal class FrameReassembler(
     private val allowAnchors: Boolean = false,
     private val withTickets: Boolean = false,
     private val compactManifest: Boolean = false,
+    private val compactWant: Boolean = false,
+    private val localManifest: () -> List<ChannelManifest>? = { null },
 ) {
     private data class Key(val frameType: Byte, val transferId: Int)
     private class InFlight(val totalChunks: Int) {
@@ -980,22 +1013,43 @@ internal class FrameReassembler(
         return decodeMessage(frameType, combined)
     }
 
+    private fun unwrapCompact(body: ByteArray): ByteArray {
+        require(body.size >= 5) { "Truncated compact message" }
+        val payload = body.copyOfRange(1, body.size)
+        return when (body[0].toInt()) {
+            0 -> FrameCodec.unwrapAndVerifyUncompressed(payload)
+            1 -> FrameCodec.unwrapAndVerify(payload)
+            else -> throw IllegalArgumentException("Unknown compression")
+        }
+    }
+
     private fun decodeMessage(frameType: Byte, body: ByteArray): HawkNetMessage? {
         return when (frameType) {
             HawkNetProtocol.FRAME_SYNC_DONE -> HawkNetMessage.SyncDone
             HawkNetProtocol.FRAME_MANIFEST -> {
-                val raw = if (!compactManifest) FrameCodec.unwrapAndVerify(body) else {
-                    require(body.size >= 5) { "Truncated compact Manifest" }
-                    val payload = body.copyOfRange(1, body.size)
-                    when (body[0].toInt()) {
-                        0 -> FrameCodec.unwrapAndVerifyUncompressed(payload)
-                        1 -> FrameCodec.unwrapAndVerify(payload)
-                        else -> error("Unknown Manifest compression")
-                    }
-                }
+                val raw = if (compactManifest) unwrapCompact(body) else FrameCodec.unwrapAndVerify(body)
                 HawkNetMessage.Manifest(ManifestCodec.decode(raw, allowAnchors, compactManifest))
             }
             HawkNetProtocol.FRAME_WANT -> {
+                if (compactWant) {
+                    if (body.firstOrNull()?.toInt() == 2) {
+                        val raw = FrameCodec.unwrapAndVerifyUncompressed(body.copyOfRange(1, body.size))
+                        require(raw.size % 2 == 0) { "Truncated WANT index" }
+                        val manifest = requireNotNull(localManifest())
+                        if (raw.isEmpty()) return HawkNetMessage.Want(emptyList())
+                        val ids = manifest.flatMap { it.uuids }
+                        val input = ByteBuffer.wrap(raw)
+                        return HawkNetMessage.Want(List(raw.size / 2) {
+                            val index = input.short.toInt() and 0xffff
+                            require(index < ids.size) { "Invalid WANT index" }
+                            ids[index]
+                        })
+                    }
+                    val buf = ByteBuffer.wrap(unwrapCompact(body))
+                    val ids = buf.getUuidList("WANT", compact = true)
+                    require(!buf.hasRemaining()) { "Trailing bytes in WANT" }
+                    return HawkNetMessage.Want(ids)
+                }
                 val raw = String(FrameCodec.unwrapAndVerify(body), Charsets.UTF_8)
                 val uuids = if (raw.isEmpty()) emptyList() else raw.split("\n").filter { it.isNotEmpty() }
                 HawkNetMessage.Want(uuids)

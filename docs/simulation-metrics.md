@@ -113,6 +113,7 @@ All times are virtual ms since the run started, unless a field says otherwise. P
   "syncSessions": {
     "connectAttempts": 0, "connectFailures": 0,    // GATT connects started by clients / connects that failed (any reason)
     "sessions": 0,                                 // connections that opened
+    "completedWithoutRecords": 0,                  // completed sessions with no RECORD frames in either direction
     "completed": 0,                                // closed after both sides sent SYNC_DONE
     "incomplete": 0,                               // closed without both SYNC_DONE frames
     "openAtEnd": 0,

@@ -26,6 +26,7 @@ internal data class MeshSyncCallbacks(
     val log: (String) -> Unit,
     val allowAnchors: Boolean = false,
     val compactManifest: Boolean = false,
+    val compactWant: Boolean = false,
     val tickets: CopyTickets? = null,
     val gradients: Map<String, ChannelGradient> = emptyMap(),
     val focusSession: () -> FocusSession? = { null },
@@ -64,7 +65,13 @@ private class SyncSessionEndpoint(
 ) {
     private val transferCounter = AtomicInteger(1)
     private val writeMutex = Mutex()
-    private val reassembler = FrameReassembler(callbacks.allowAnchors, callbacks.tickets != null, callbacks.compactManifest)
+    private val reassembler = FrameReassembler(
+        allowAnchors = callbacks.allowAnchors,
+        withTickets = callbacks.tickets != null,
+        compactManifest = callbacks.compactManifest,
+        compactWant = callbacks.compactWant,
+        localManifest = { localSnapshot?.manifest },
+    )
     private var remoteManifest: List<ChannelManifest>? = null
     private var manifestReceived = false
     private var bucketReqReceived = false
@@ -93,7 +100,10 @@ private class SyncSessionEndpoint(
     fun log(message: String) = callbacks.log("$role: $message")
 
     suspend fun send(message: HawkNetMessage) {
-        val frames = FrameCodec.encode(message, transferCounter.getAndIncrement(), connection.mtu, callbacks.compactManifest)
+        val frames = FrameCodec.encode(
+            message, transferCounter.getAndIncrement(), connection.mtu,
+            callbacks.compactManifest, callbacks.compactWant, remoteManifest,
+        )
         writeMutex.withLock {
             for (frame in frames) {
                 connection.sendFrame(frame)
