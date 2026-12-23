@@ -28,6 +28,9 @@ internal class TrackedPeer(
     @Volatile
     private var cachedWeInitiate: Boolean? = null
 
+    // Keep this separate from retry backoff, which resets on digest changes.
+    @Volatile var lastCompletedMs: Long? = null
+
     /** Cached result of `HawkNetProtocol.shouldInitiate(localPeerIdHex, peerIdHex)`; both IDs are immutable. */
     fun weInitiate(localPeerIdHex: String): Boolean {
         cachedWeInitiate?.let { return it }
@@ -297,6 +300,9 @@ internal class PeerTracker(
                 )
                 val pastCooldown = peer.lastSyncAttemptMs == 0L || (nowMs - peer.lastSyncAttemptMs) >= cooldownMs
                 val sharesSubscribed = peer.remoteSubscribedChannelIds.any { it in localSubscribedChannelIds }
+                val lastCompleted = peer.lastCompletedMs
+                val batching = config.routing.coalesceSync && !sharesSubscribed &&
+                    lastCompleted != null && nowMs - lastCompleted < 30_000L
                 val mismatchElapsedMs = (nowMs - (peer.mismatchSinceMs ?: nowMs)).coerceAtLeast(0L)
                 val deferredByBackbone = localIsNonBackbone &&
                     hasHealthyBackboneOrPreferredNearby &&
@@ -307,6 +313,7 @@ internal class PeerTracker(
                     peer.digestHex != peer.lastSyncedRemoteDigestHex &&
                     peer.weInitiate(localPeerIdHex) &&
                     pastCooldown &&
+                    !batching &&
                     !deferredByBackbone
             }
             .map { peer ->

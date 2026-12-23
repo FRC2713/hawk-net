@@ -38,6 +38,7 @@ internal class SimMetrics(
 
     // Sync Sessions
     private class OpenSession(val client: Int, val server: Int, val openedAtMs: Long) {
+        var sentRecord = false
         val syncDoneFrom = HashSet<Int>(2)
     }
 
@@ -56,6 +57,7 @@ internal class SimMetrics(
         fun toArray(size: Int) = IntArray(size) { get(it) }
     }
 
+    private var completedWithoutRecords = 0
     private val openSessions = HashMap<Long, OpenSession>()
     private val attempts = PerPeer()
     private val connectFailures = PerPeer()
@@ -146,11 +148,13 @@ internal class SimMetrics(
                 framesByType.merge(type, 1L, Long::plus)
                 bytesByType.merge(type, frame.size.toLong(), Long::plus)
                 airtimeUs += estimateGattAirtimeUs(frame.size)
+                if (frame[1] == HawkNetProtocol.FRAME_RECORD) openSessions[event.connectionId]?.sentRecord = true
                 if (frame[1] == HawkNetProtocol.FRAME_SYNC_DONE) openSessions[event.connectionId]?.syncDoneFrom?.add(event.from)
             }
             is SimEvent.ConnectionClosed -> {
                 val session = openSessions.remove(event.connectionId) ?: return
                 sessionDurationsMs.add(event.atMs - session.openedAtMs)
+                if (session.syncDoneFrom.size == 2 && !session.sentRecord) completedWithoutRecords++
                 val counts = if (session.syncDoneFrom.size == 2) completed else incomplete
                 counts.inc(session.client)
                 counts.inc(session.server)
@@ -245,6 +249,7 @@ internal class SimMetrics(
                 "connectAttempts" to attempts.sum(),
                 "connectFailures" to connectFailures.sum(),
                 "sessions" to initiated.sum(),
+                "completedWithoutRecords" to completedWithoutRecords,
                 "completed" to completed.sum() / 2,
                 "incomplete" to incomplete.sum() / 2,
                 "openAtEnd" to openSessions.size,

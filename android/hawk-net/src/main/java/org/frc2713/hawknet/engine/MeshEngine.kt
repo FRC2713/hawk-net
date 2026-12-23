@@ -495,6 +495,7 @@ internal class MeshEngine(
             computeWantedUuids = { remote -> computeWantedUuids(remote, focus) },
             allowAnchors = config.routing.anchors,
             compactManifest = config.routing.compactManifest,
+            compactWant = config.routing.compactWant,
             tickets = tickets,
             gradients = preSessionGradients,
             focusSession = { focus },
@@ -914,6 +915,7 @@ internal class MeshEngine(
                             }
                             candidate.isSyncing = false
                             candidate.lastSyncAttemptMs = clock()
+                            if (sessionResult.completed) candidate.lastCompletedMs = candidate.lastSyncAttemptMs
                         }
                         activeSyncPeerId = null
                         evaluateTrickle(clock())

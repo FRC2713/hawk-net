@@ -367,6 +367,7 @@ internal class FastPropagationNode(
                 }
                 tracked.isSyncing = false
                 tracked.lastSyncAttemptMs = sim.epochNowMs
+                if (completed) tracked.lastCompletedMs = tracked.lastSyncAttemptMs
                 activeSyncPeerId = null
                 trickle.evaluate(sim.epochNowMs)
             },
