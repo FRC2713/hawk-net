@@ -163,13 +163,13 @@ The schema covers only the frame types that appear in a run. Unknown types are k
 
 `SimPathTracer` (`SimPathTracer.kt`) records how every copy of every Record travelled. It reads RECORD and MANIFEST frames on the wire, the store tap, `joinedChannels`, and the topology. It doesn't read engine internals. The trace depends only on the event order, so the same seed and commit give the same trace.
 
-Each hop is classified by today's v1 rules (`PROTOCOL.md` §5-6; vocabulary from `GLOSSARY.md`, Routing):
+The tracer uses v1 rules unless the run enables `copy-tickets` (#84).
 
 | Kind | When |
 |---|---|
 | `memberSync` | Sender and receiver both subscribe to the Record's Channel at delivery. |
-| `spray` | Otherwise, the sender sent the Envelope at hop count ≤ `SPRAY_MAX_HOPS` (2), so it travelled without a gradient. |
-| `focus` | Otherwise. Past spray range, the hop only happens because the receiver advertised a gradient or a subscription. |
+| `spray` | A non-Member Sync send with a positive ticket share in #84 mode, or hop count ≤ `SPRAY_MAX_HOPS` (2) in v1. |
+| `focus` | Other transfers to a subscriber or a Peer advertising a gradient. These carry zero tickets in #84 mode. |
 | `origin`, `promoted`, `unknown` | The publisher's own copy; a Relay Buffer copy that became subscribed on join; a store with no matching RECORD delivery (a tracer gap, expected to be 0). |
 
 At each Focus hop, the trace records the sender's and receiver's Routing Gradient as each advertised it in its last Manifest on that link: `minHopsToSubscriber` (0 = subscribed, 255 = unknown) and `encounterScore`. A Channel missing from a Manifest shows as 255 / 0.
@@ -178,6 +178,7 @@ At each Focus hop, the trace records the sender's and receiver's Routing Gradien
 "routingTrace": {
   "kinds": ["origin", "memberSync", "spray", "focus", "promoted", "unknown"],  // index = arrivals.kind code
   "channels": [{ "channelIdHex": "...", "members": [0, 5, 6] }],              // members at the end of the run
+  "blindRelayCopies": 0,                          // stored relay arrivals without a positive receiver gradient
   "incompletePaths": 0,                            // copies whose path could not be followed back to the publisher
   "stretchByHopDistance": {                        // per shortest hop distance from the publisher; "none" = no path at publish
     "5": { "copies": 1, "pathLength": {...}, "stretch": {...},                 // stretch = path length - hop distance

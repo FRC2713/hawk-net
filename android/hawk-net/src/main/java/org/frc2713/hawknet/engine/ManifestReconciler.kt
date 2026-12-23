@@ -119,7 +119,7 @@ internal object ManifestReconciler {
         if (isMemberSyncServe(!stored.isRelayBuffer, remoteChannel, routing)) return true
         val envelope = forSending(stored, routing)
         if (!isForwardable(envelope, nowMs, config)) return false
-        if (envelope.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
+        if (routing.copyTickets || envelope.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
         if (remoteManifest == null) return true
         if (remoteChannel == null) return false
         return remoteChannel.isSubscribed ||

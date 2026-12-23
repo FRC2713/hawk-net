@@ -75,6 +75,7 @@ internal class MeshEngine(
     private var currentLocalWillingness: RelayWillingness = resolveLocalWillingness(powerStateProvider.currentState())
     private val encounterTable = EncounterTable(config.routing.anchors)
     internal fun anchorCount(): Int = encounterTable.anchorCount()
+    private val tickets = if (config.routing.copyTickets) CopyTickets() else null
     private val focusHistory = FocusHistory()
     private val peerTracker = PeerTracker(
         localPeerIdHex = identity.peerIdHex,
@@ -392,6 +393,7 @@ internal class MeshEngine(
         if (!inserted) {
             throw DuplicateRecordException(channelIdHex = channelIdHex, uuid = uuid)
         }
+        tickets?.publish(RecordKey(channelIdHex, uuid))
         cachePlaintext(channelIdHex, uuid, envelope.payloadBytes, plaintext)
         refreshStorageStats()
         if (_isRunning.value) {
@@ -492,6 +494,8 @@ internal class MeshEngine(
             getLocalManifestSnapshot = { buildLocalManifestSnapshot().also { local = it.manifest } },
             computeWantedUuids = { remote -> computeWantedUuids(remote, focus) },
             allowAnchors = config.routing.anchors,
+            tickets = tickets,
+            gradients = preSessionGradients,
             focusSession = { focus },
             getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote) },
             onRemoteManifest = { remote ->
@@ -566,6 +570,7 @@ internal class MeshEngine(
                 localKnownSubscribedKeys.add(key)
             }
         }
+        tickets?.retain(localKnownAllKeys)
         if (focus != null) focusHistory.retain(localKnownAllKeys)
         return ManifestReconciler.computeWantedUuids(
             focus = focus,
@@ -654,7 +659,8 @@ internal class MeshEngine(
             } else {
                 encounterTable.hasPositiveGradient(envelope.channelIdHex, now)
             }
-            if (envelope.hopCount > HawkNetProtocol.SPRAY_MAX_HOPS && !hasPositiveGradient) {
+            val spray = envelope.copyTickets?.let { it > 0 } ?: (envelope.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS)
+            if (!spray && !hasPositiveGradient) {
                 appendLog("Dropped hop-${envelope.hopCount} foreign envelope ${envelope.uuid.take(8)}: zero gradient")
                 return false
             }
@@ -667,6 +673,7 @@ internal class MeshEngine(
         }
 
         if (inserted) {
+            tickets?.received(RecordKey(envelope.channelIdHex, envelope.uuid), envelope.copyTickets ?: 0)
             if (_isRunning.value) {
                 recordTrickleActivity("incoming record")
             }

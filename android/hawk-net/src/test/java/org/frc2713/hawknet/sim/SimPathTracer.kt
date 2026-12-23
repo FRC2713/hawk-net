@@ -8,10 +8,8 @@ import org.frc2713.hawknet.protocol.HawkNetMessage
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 
 /**
- * How a copy of a Record reached a Peer, classified by today's v1 rules. The names follow the routing vocabulary
- * proposed for `GLOSSARY.md` in #76 (branch `docs/routing-glossary`), where Spray and Focus are defined for the
- * redesign (Copy Tickets, per-Anchor gradients). Here they mean the v1 rules: Spray = sent within
- * [HawkNetProtocol.SPRAY_MAX_HOPS], Focus = sent past it.
+ * With Copy Tickets a positive share marks Spray. Otherwise v1 uses the sent hop count.
+ * Member Sync takes precedence in both modes.
  */
 internal enum class SimHopKind(val jsonName: String) {
     /** The publisher's own copy. */
@@ -20,10 +18,10 @@ internal enum class SimHopKind(val jsonName: String) {
     /** Sender and receiver both subscribe to the Record's Channel. */
     MEMBER_SYNC("memberSync"),
 
-    /** Foreign Carriage sent at hop count <= [HawkNetProtocol.SPRAY_MAX_HOPS]: no gradient needed (v1 rule). */
+    /** Positive ticket share, or a v1 send within [HawkNetProtocol.SPRAY_MAX_HOPS]. */
     SPRAY("spray"),
 
-    /** Foreign Carriage sent past spray range: only forwarded because the receiver advertised a gradient (v1 rule). */
+    /** Directed transfer to a subscriber or a Peer advertising a gradient. */
     FOCUS("focus"),
 
     /** A Relay Buffer copy that became subscribed when its Peer joined the Channel. */
@@ -107,7 +105,7 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
 
     private class Pending(
         val from: Int,
-        val sentHopCount: Int,
+        val spray: Boolean,
         val sender: SimGradient?,
         val receiver: SimGradient?,
     )
@@ -136,6 +134,7 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
     private val recordReassemblers = HashMap<Pair<Long, Int>, FrameReassembler>()
     private val closedLinks = HashSet<Long>()
     private val manifests = HashMap<Long, LinkManifests>()
+    private var blindRelayCopies = 0
     private val deliveredCopies = ArrayList<SimCopyTrace>()
 
     private var adjacency: Array<IntArray>? = null
@@ -160,14 +159,17 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
             }
             is SimEvent.FrameDelivered -> if (event.frameType == HawkNetProtocol.FRAME_RECORD) {
                 val link = event.connectionId to event.from
-                val reassembler = recordReassemblers.getOrPut(link) { FrameReassembler(allowAnchors = true) }
+                val reassembler = recordReassemblers.getOrPut(link) {
+                    FrameReassembler(allowAnchors = true, withTickets = sim.peers[event.from].config.routing.copyTickets)
+                }
                 val message = runCatching { reassembler.onFrame(event.frame) }.getOrNull()
                 if (event.connectionId in closedLinks && reassembler.inFlightCount == 0) recordReassemblers.remove(link)
                 val env = (message as? HawkNetMessage.Record)?.envelope ?: return
-                val routes = if (env.hopCount > HawkNetProtocol.SPRAY_MAX_HOPS) manifests[event.connectionId] else null
+                val spray = env.copyTickets?.let { it > 0 } ?: (env.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS)
+                val routes = manifests[event.connectionId]
                 pending[event.to to RecordKey(env.channelIdHex, env.uuid)] = Pending(
-                    event.from, env.hopCount,
-                    routes?.gradient(event.from, env.channelIdHex),
+                    event.from, spray,
+                    if (spray) null else routes?.gradient(event.from, env.channelIdHex),
                     routes?.gradient(event.to, env.channelIdHex),
                 )
             }
@@ -234,9 +236,14 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
         val channel = trace.key.channelIdHex
         val kind = when {
             isMember(sent.from, channel) && isMember(peer, channel) -> SimHopKind.MEMBER_SYNC
-            sent.sentHopCount <= HawkNetProtocol.SPRAY_MAX_HOPS -> SimHopKind.SPRAY
+            sent.spray -> SimHopKind.SPRAY
             else -> SimHopKind.FOCUS
         }
+        // Use the same definition in both modes. A v1 short hop can already have a route.
+        val receiver = sent.receiver
+        if (envelope.isRelayBuffer && receiver != null &&
+            (receiver.encounterScore == 0 || receiver.minHopsToSubscriber == HawkNetProtocol.UNKNOWN_HOPS)
+        ) blindRelayCopies++
         val focus = kind == SimHopKind.FOCUS
         return SimArrival(
             peer = peer,
@@ -310,6 +317,7 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
             "channels" to channels.map { ch ->
                 linkedMapOf("channelIdHex" to ch, "members" to sim.peers.indices.filter { isMember(it, ch) })
             },
+            "blindRelayCopies" to blindRelayCopies,
             "incompletePaths" to deliveredCopies.count { !it.complete },
             "stretchByHopDistance" to stretchByHopDistance(),
             "copies" to deliveredCopies.map { copy ->

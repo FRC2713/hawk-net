@@ -79,7 +79,9 @@ internal object StandardInvariants {
                 }
                 is SimEvent.FrameSent -> {
                     if (event.frameType != HawkNetProtocol.FRAME_RECORD) return
-                    val reassembler = reassemblers.getOrPut(event.connectionId to event.from) { FrameReassembler(allowAnchors = true) }
+                    val reassembler = reassemblers.getOrPut(event.connectionId to event.from) {
+                        FrameReassembler(allowAnchors = true, withTickets = sim.peers[event.from].config.routing.copyTickets)
+                    }
                     val message = runCatching { reassembler.onFrame(event.frame) }.getOrNull() as? HawkNetMessage.Record ?: return
                     check(event.from, event.to, message.envelope)
                 }

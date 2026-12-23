@@ -72,8 +72,9 @@ internal class FocusSession(
     }
 
     // Only non-progress Focus consumes slots. Hop count includes any subscriber reset.
-    fun allow(key: RecordKey, sendHops: Int): Boolean {
-        if (sendHops <= HawkNetProtocol.SPRAY_MAX_HOPS || priority(key.channelIdHex) != Priority.FALLBACK) return true
+    fun allow(key: RecordKey, sendHops: Int, share: Int? = null): Boolean {
+        val spray = share?.let { it > 0 } ?: (sendHops <= HawkNetProtocol.SPRAY_MAX_HOPS)
+        if (spray || priority(key.channelIdHex) != Priority.FALLBACK) return true
         if (mode == FocusMode.STRICT) return false
         if (mode == FocusMode.OFF) return true
         if (!history.reserve(key, peer)) return false
