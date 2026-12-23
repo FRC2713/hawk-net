@@ -349,6 +349,7 @@ internal data class RoutingOptions(
             "anchors" to { it.copy(anchors = true) },
             "shared-anchors" to { it.copy(sharedAnchors = true) },
             "focus-ranked" to { it.copy(focus = FocusMode.RANKED) },
+            "focus-adaptive" to { it.copy(focus = FocusMode.ADAPTIVE) },
             "focus-strict" to { it.copy(focus = FocusMode.STRICT) },
             "member-sync" to { it.copy(memberSyncIgnoresHopLimit = true) },
             "hop-reset" to { it.copy(subscriberHopReset = HawkNetProtocol.SPRAY_MAX_HOPS + 1) },
@@ -384,6 +385,7 @@ internal data class RoutingOptions(
         }
         when (focus) {
             FocusMode.RANKED -> add("focus-ranked")
+            FocusMode.ADAPTIVE -> add("focus-adaptive")
             FocusMode.STRICT -> add("focus-strict")
             FocusMode.OFF -> Unit
         }

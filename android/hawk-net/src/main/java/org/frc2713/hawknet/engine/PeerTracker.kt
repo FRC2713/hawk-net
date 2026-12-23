@@ -71,6 +71,17 @@ internal class PeerTracker(
 
     operator fun get(peerIdHex: String): TrackedPeer? = peers[peerIdHex]
 
+    // A new neighbour after initial discovery can be a short-lived bridge. Use only
+    // locally observed advertisements, never positions or simulator roles.
+    private var firstContactMs: Long? = null
+    @Volatile private var rankedUntilMs = 0L
+
+    fun focusMode(mode: FocusMode, nowMs: Long): FocusMode = when {
+        mode != FocusMode.ADAPTIVE -> mode
+        nowMs < rankedUntilMs -> FocusMode.RANKED
+        else -> FocusMode.STRICT
+    }
+
     fun snapshot(): List<TrackedPeer> = peers.values.toList()
 
     fun anchorResolver(routing: RoutingOptions): ((String) -> String)? = when {
@@ -95,6 +106,8 @@ internal class PeerTracker(
 
     fun clear() {
         synchronized(capacityLock) {
+            firstContactMs = null
+            rankedUntilMs = 0L
             peers.clear()
             lruOrder.clear()
         }
@@ -151,6 +164,9 @@ internal class PeerTracker(
                             )
                         }
                     }
+                    val start = firstContactMs
+                    if (start == null) firstContactMs = nowMs
+                    else if (nowMs - start >= 25_000L) rankedUntilMs = nowMs + 300_000L
                     lruOrder[peerIdHex] = created
                     peers.putIfAbsent(peerIdHex, created)
                 }
@@ -321,6 +337,8 @@ internal class PeerTracker(
                     peerIdHex = peer.peerIdHex,
                     rssi = peer.rssi,
                     sharesSubscribedChannel = peer.remoteSubscribedChannelIds.any { it in localSubscribedChannelIds },
+                    preferFirstContact = config.routing.focus == FocusMode.ADAPTIVE &&
+                        nowMs < rankedUntilMs && peer.lastCompletedMs == null,
                     lastSyncAttemptMs = peer.lastSyncAttemptMs,
                     linkHealth = peer.linkHealth,
                     relayWillingness = peer.relayWillingness,

@@ -51,6 +51,7 @@ internal data class SyncCandidate(
     val lastSyncAttemptMs: Long,
     val linkHealth: PeerLinkHealth,
     val relayWillingness: RelayWillingness = RelayWillingness.NORMAL,
+    val preferFirstContact: Boolean = false,
 )
 
 /**
@@ -68,7 +69,12 @@ internal class LinkQualityCandidateScorer : SyncCandidateScorer {
         candidates.minWithOrNull(comparator())
 
     fun priorityTier(candidate: SyncCandidate): Int =
-        if (candidate.sharesSubscribedChannel && candidate.linkHealth.consecutiveFailures == 0) 1 else 0
+        when {
+            candidate.linkHealth.consecutiveFailures > 0 -> 0
+            candidate.sharesSubscribedChannel -> 2
+            candidate.preferFirstContact -> 1
+            else -> 0
+        }
 
     fun effectiveScore(candidate: SyncCandidate): Double {
         val etxPenalty = (1.0 - candidate.linkHealth.successRateEwma.coerceIn(0.0, 1.0)) * ETX_PENALTY_DB

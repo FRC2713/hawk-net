@@ -3,7 +3,7 @@ package org.frc2713.hawknet.engine
 import org.frc2713.hawknet.protocol.ChannelManifest
 import org.frc2713.hawknet.protocol.HawkNetProtocol
 
-internal enum class FocusMode { OFF, RANKED, STRICT }
+internal enum class FocusMode { OFF, RANKED, STRICT, ADAPTIVE }
 
 /** Each holder tracks at most three distinct non-progress recipients per stored Record. */
 internal class FocusHistory {
@@ -75,7 +75,7 @@ internal class FocusSession(
     fun allow(key: RecordKey, sendHops: Int, share: Int? = null): Boolean {
         val spray = share?.let { it > 0 } ?: (sendHops <= HawkNetProtocol.SPRAY_MAX_HOPS)
         if (spray || priority(key.channelIdHex) != Priority.FALLBACK) return true
-        if (mode == FocusMode.STRICT) return false
+        if (mode == FocusMode.STRICT || mode == FocusMode.ADAPTIVE) return false
         if (mode == FocusMode.OFF) return true
         if (!history.reserve(key, peer)) return false
         pending.add(key)

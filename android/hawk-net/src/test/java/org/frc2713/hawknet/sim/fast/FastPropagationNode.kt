@@ -101,7 +101,8 @@ internal class FastPropagationNode(
     internal fun focusSession(peer: String, local: FastManifestBuild, remote: FastManifestBuild): FocusSession? {
         if (config.routing.focus == FocusMode.OFF) return null
         focusHistory.retain(recordsByKey.keys)
-        return FocusSession(config.routing.focus, focusHistory, peer, local.manifest, remote.manifest)
+        val mode = peerTracker.focusMode(config.routing.focus, sim.epochNowMs)
+        return FocusSession(mode, focusHistory, peer, local.manifest, remote.manifest)
     }
 
     private val transportAdapter = object : MeshTransport {
