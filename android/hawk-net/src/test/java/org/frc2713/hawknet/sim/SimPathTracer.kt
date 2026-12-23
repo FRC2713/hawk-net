@@ -112,13 +112,13 @@ internal class SimPathTracer : SimProbe, SimObserver, SimStoreListener {
 
     // A close at one end still allows queued frames to reach the other. Keep both Manifests
     // until the second close, then retain only the scalar gradients on pending deliveries.
-    private class LinkManifests {
+    private inner class LinkManifests {
         val frames = HashMap<Int, ArrayList<ByteArray>>()
         val decoded = HashMap<Int, Map<String, ChannelManifest>>()
 
         fun gradient(peer: Int, channel: String): SimGradient {
             val manifest = decoded.getOrPut(peer) {
-                val reassembler = FrameReassembler(allowAnchors = true)
+                val reassembler = FrameReassembler(allowAnchors = true, compactManifest = sim.peers[peer].config.routing.compactManifest)
                 var last: List<ChannelManifest> = emptyList()
                 frames[peer].orEmpty().forEach { frame ->
                     (runCatching { reassembler.onFrame(frame) }.getOrNull() as? HawkNetMessage.Manifest)?.let { last = it.channels }

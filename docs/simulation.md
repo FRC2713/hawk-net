@@ -81,6 +81,7 @@ The dense parameters are uncalibrated placeholders until the device bench measur
 | `hop-reset` | #80 | Subscribers reset the Foreign Hop Count: a subscriber sends its Channel's Records with a hop count of at most 3, so they go out in Focus and the hop limit counts only hops since the last subscriber. A publisher's own Records (hop count 0) still Spray. |
 | `hop-reset-0` | #80 | As `hop-reset`, but resets to 0, so Records Spray again from every subscriber. |
 | `shared-anchors` | #83 | Nearby subscribers advertise one Anchor per Channel. Requires `anchors`. |
+| `compact-manifest` | Experiment | Pack canonical UUIDs and choose the smaller of raw and gzip per Manifest. Enable on all Peers together. |
 | `copy-tickets` | #84 | Replace the hop-based Spray decision with four Copy Tickets per publish. All Peers in a run must agree on this option. |
 | `anchors` | #82 | Exchange up to four Anchor gradients per Foreign Channel. Combine with `focus-ranked` or `focus-strict` for progress toward any Anchor. |
 | `focus-ranked` | #81 | Prefer progress and cap non-progress Focus at three recipients per holder and Record. |
@@ -427,6 +428,37 @@ done
 All 20 runs passed the simulator invariants with zero incomplete paths. Copy Tickets alone lost one pair overall. The combined configuration preserved delivery and cut blind relay copies by 90%, yet saved only 0.63% of bytes per delivery. It still costs 102.5% more than main, well above the +10% target. MANIFEST traffic averaged 871,723 bytes per run in the combined ticket mode versus 373,929 on main. These five seeds are a screening comparison, not the 20-seed validation required for #85.
 
 In the cold-start test a publisher and an empty relay meet before the destination is reachable. After 30 seconds the publisher goes out of range and the relay meets the subscriber. Both modes delivered in 20/20 ideal-radio seeds, with one blind relay copy each. This checks one disconnected hand-off, not arbitrary partitions.
+
+## Compact Manifests
+
+The v1 Manifest encodes each inline UUID as length-prefixed UTF-8 and always uses gzip. With `compact-manifest`, a zero length marks a 16-byte binary UUID. Only exact lowercase canonical UUIDs qualify. All other IDs retain their original bytes, order and spelling. Bucket hashes, Channel digests, Anchor entries and other message types are unchanged. A one-byte marker before the CRC selects raw (0) or gzip (1), whichever is smaller. CRC verification covers the decoded Manifest in both cases. This internal experiment requires matching settings on both endpoints. It is off by default.
+
+The fast simulator estimates compact sizes before compression with one frame header. Use the full simulator for wire cost, especially with multi-frame Manifests. Smaller frames can change timing and the subsequent set of Sync Sessions.
+
+From `android/`, reproduce the five paired full runs per mode with:
+
+```sh
+combo=member-sync,hop-reset,focus-ranked,anchors,copy-tickets
+strict=member-sync,hop-reset,focus-strict,anchors,copy-tickets,compact-manifest
+for mode in none "$combo" "$combo,compact-manifest" "$combo,compact-manifest,hop-limit-7" "$strict" "$strict,hop-limit-7"; do
+  ./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..5 -Pradio=dense -Pjson=all -Pout="build/compact/$mode" -Prouting="$mode"
+done
+```
+
+[Compare seed 1 with and without compact Manifests](simulation-reports/dense-crowd-routing-p1000-s1-dense-compact-vs-tickets.html). Delivery totals count subscriber–Record pairs. The other columns are means over seeds 1–5. The main and combined control rows reuse the #84 measurements. All runs used the dense radio.
+
+| 1,000-Peer configuration | Delivered | Manifest frames | Manifest bytes | Bytes per delivery |
+| --- | ---: | ---: | ---: | ---: |
+| Main | 505/525 | 2,995 | 373,929 | 7,900 |
+| Combined with Copy Tickets | 525/525 | 5,983 | 871,723 | 15,996 |
+| Combined + compact | 525/525 | 5,923 | 531,298 | 12,732 |
+| Combined + compact, hop limit 7 | 525/525 | 5,101 | 460,456 | 11,422 |
+| Compact with strict Focus | 525/525 | 5,209 | 470,012 | 9,564 |
+| Compact with strict Focus, hop limit 7 | 516/525 | 4,435 | 392,686 | 8,405 |
+
+With routing fixed, the encoding reduced Manifest bytes by 39.1% and overall bytes per delivery by 20.4%. Frame count fell just 1%. Strict Focus at the original hop limit was the least expensive configuration here to deliver every pair, still 21.1% over main. Reducing the limit to seven brought it under the five-seed +10% ceiling but lost six pairs on seed 1 and three on seed 2. Keep the default unchanged pending #85.
+
+A separate full `stands-to-pit` check used 300 Peers, dense radio, seed 5 and the same combined ranked options with and without `compact-manifest`. Manifest bytes fell from 209,743,796 to 177,518,050 (15.4%). Bytes per delivery fell from 685,127 to 604,665. Pit delivery rose from 111/116 to 116/116, while on-time delivery stayed at 74.14%. Mean pit latency rose from 171 to 182 seconds. One seed cannot establish the effect across venues.
 
 ## Propagation reports (#88)
 
