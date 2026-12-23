@@ -251,11 +251,12 @@ internal object FastSimScenarios {
         )
     }
 
-    private fun standsToPit(params: FastSimRunParams): FastSimOutcome {
+    private fun standsToPit(params: FastSimRunParams, staggered: Boolean): FastSimOutcome {
         val seeds = SimSeeds(params.seed)
-        val layout = StandsToPitLayout.seeded(params.peers, params.durationMs, params.seed)
+        val layout = StandsToPitLayout.seeded(params.peers, params.durationMs, params.seed, staggered)
         val topology = FastWalkingTopology(layout, params.seed)
-        return runLoop("stands-to-pit", params, topology, requireConvergence = false) { sim, channels, _, samples ->
+        val name = if (staggered) "stands-to-pit-staggered" else "stands-to-pit"
+        return runLoop(name, params, topology, requireConvergence = false) { sim, channels, _, samples ->
             val peers = List(layout.peerCount) { sim.addPeer() }
             val random = seeds.splittable("${SimSeeds.WORKLOAD}/publish")
             repeat(layout.teams) { t ->
@@ -288,7 +289,11 @@ internal object FastSimScenarios {
 
     init {
         val pit = VenueScenario.STANDS_TO_PIT
-        register(FastSimScenarioSpec("stands-to-pit", pit.stresses, pit.defaultPeers, pit.defaultDurationMs, ::standsToPit))
+        register(FastSimScenarioSpec("stands-to-pit", pit.stresses, pit.defaultPeers, pit.defaultDurationMs) { standsToPit(it, false) })
+        val shuttle = VenueScenario.STANDS_TO_PIT_STAGGERED
+        register(FastSimScenarioSpec("stands-to-pit-staggered", shuttle.stresses, shuttle.defaultPeers, shuttle.defaultDurationMs) {
+            standsToPit(it, true)
+        })
         register(
             FastSimScenarioSpec(
                 name = "fully-connected",

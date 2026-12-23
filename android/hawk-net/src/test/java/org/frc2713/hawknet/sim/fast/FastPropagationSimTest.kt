@@ -35,6 +35,7 @@ class FastPropagationSimTest {
             "sparse-bridge" to 12,
             "dense-crowd-routing" to 40,
             "stands-to-pit" to 40,
+            "stands-to-pit-staggered" to 40,
         )
         for (name in FastSimScenarios.names) {
             val outcome = FastSimRunner.run(
