@@ -87,6 +87,7 @@ The dense parameters are uncalibrated placeholders until the device bench measur
 | `copy-tickets` | #84 | Replace the hop-based Spray decision with four Copy Tickets per publish. All Peers in a run must agree on this option. |
 | `anchors` | #82 | Exchange up to four Anchor gradients per Foreign Channel. Combine with `focus-ranked` or `focus-strict` for progress toward any Anchor. |
 | `focus-ranked` | #81 | Prefer progress and cap non-progress Focus at three recipients per holder and Record. |
+| `focus-adaptive` | Experiment | Use strict Focus in a stable neighbourhood and temporarily rank fallback transfers after discovering new Peers. |
 | `focus-strict` | #81 | Reference variant that drops all non-progress Focus transfers to non-subscribers. |
 | `hop-limit-<n>` | #80 | Replaces the hop limit (`RelayBufferConfig.maxHops`, default 8) with `n`, and this Peer's publishes carry `n` as their Envelope `maxHops`. For sweeping the limit. |
 
@@ -496,6 +497,41 @@ With both options enabled, WANT traffic fell 73.7%, completed sessions without R
 Extending the combined run to `-Pseeds=1..20` delivered 2,100/2,100 pairs, with full delivery at each distance from one to seven hops. All traces were complete. Against the 20-seed #87 baseline, mean bytes per delivered Record fell from 7,787 to 7,004 (−10.1%), and mean p95 Relay Buffer occupancy rose from 696 to 710 bytes (+2.0%). Both costs meet the dense-crowd targets.
 
 On the 300-Peer moving-relay check (seed 5), adding both switches to strict Focus increased pit deliveries from 96/116 to 104/116 and on-time deliveries from 71 to 73. WANT traffic fell from 18,010,617 to 3,787,066 bytes. Total sessions fell from 135,242 to 125,439, but sessions without Records barely changed (105,747 to 105,029). Bytes per delivery fell from 1,434,740 to 1,217,640. Pit p95 latency rose from 438 to 519 seconds. This single seed still missed 12 deliveries. Keep both switches experimental while evaluating mobile routing separately.
+
+## Adaptive Focus for moving relays
+
+The engine starts with strict Focus. After a 25-second discovery period measured from the first observed Peer, each newly tracked Peer opens a five-minute window of ranked Focus. A Peer rediscovered after stale expiry also counts. The window applies to the whole local neighbourhood. During it, healthy candidates with a shared subscription still come first, followed by healthy Peers with no completed outgoing session, then other eligible candidates. The existing per-Record fallback limit, Copy Tickets and hop limits still apply. The mode uses local advertisements only. Delayed discovery or scan losses can trigger a window even without physical movement.
+
+The two time intervals are experimental choices. On seed 5 a 60-second window without first-contact priority reached 109/116 pit pairs at 831,268 bytes per delivery. The longer window and priority change were tested together, so this comparison cannot separate their effects.
+
+From `android/`:
+
+```sh
+for mode in focus-strict focus-ranked focus-adaptive; do
+  routing="member-sync,hop-reset,$mode,anchors,copy-tickets,compact-manifest,compact-want,coalesce-sync"
+  for seed in 5 7; do
+    ./gradlew :hawk-net:simRun -Pscenario=stands-to-pit -Ppeers=300 -Pseed="$seed" -Pradio=dense -Pjson=all -Pout="build/pit/$mode" -Prouting="$routing"
+  done
+done
+./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..5 -Pradio=dense -Pjson=all -Pout=build/static -Prouting=member-sync,hop-reset,focus-adaptive,anchors,copy-tickets,compact-manifest,compact-want,coalesce-sync
+```
+
+Full simulator, dense radio, 300 Peers. The strict seed 5 control reuses the WANT experiment. All six runs retained 100% in-group delivery and had zero incomplete paths.
+
+| Seed | Focus | Pit pairs | Within five minutes | Pit p95 latency | Bytes per delivery |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 5 | Strict | 104/116 | 73 | 519 s | 1,217,640 |
+| 5 | Ranked | 113/116 | 86 | 427 s | 585,406 |
+| 5 | Adaptive | 115/116 | 83 | 427 s | 620,747 |
+| 7 | Strict | 106/130 | 104 | 255 s | 1,283,610 |
+| 7 | Ranked | 120/130 | 120 | 212 s | 545,256 |
+| 7 | Adaptive | 120/130 | 120 | 213 s | 632,099 |
+
+On seed 7 ranked and adaptive missed the same ten pairs across six Records published between 826 and 899 seconds. All six reached walkers 294, 295, 296 and 299, none of whom completed another trip to the pit before the 1,200-second cutoff. The traces show a late contact gap. They do not establish that no other handoff was possible. These two difficult seeds are diagnostic, not a representative sweep. Adaptive remains off by default.
+
+[Seed 5 comparison against strict Focus](simulation-reports/stands-to-pit-p300-s5-dense-adaptive-vs-strict.html). In the adaptive run the last Record was published at 888.194 seconds. It reached a walker at 896.916 seconds, but the first pit-side Peer stored it at 1,183.933 seconds. Subscriber 287 received it with 2.317 seconds left. Subscriber 286 missed it. All six walkers eventually carried that Record, so the remaining miss occurred despite successful pickup.
+
+The five 1,000-Peer static runs reproduced the strict Focus trace hashes exactly, delivering 525/525 pairs at a mean 7,355 bytes per delivery. This is a regression check on seeds 1–5. The 20-seed strict result above does not establish adaptive performance on the other seeds.
 
 ## Propagation reports (#88)
 
