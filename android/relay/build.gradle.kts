@@ -36,8 +36,20 @@ android {
         applicationId = "org.frc2713.hawknet.relay"
         minSdk = 31
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.0.3"
+        // CI passes -PrelayVersion=<x.y.z> from the relay-v* tag; versionCode is then
+        // major*10000 + minor*100 + patch, which stays above the hand-set codes (<= 5).
+        val tagVersion = (findProperty("relayVersion") as String?)?.takeIf { it.isNotBlank() }
+        if (tagVersion != null) {
+            val parts = Regex("""^(\d+)\.(\d+)\.(\d+)$""").matchEntire(tagVersion)?.destructured?.toList()
+                ?: error("relayVersion must be x.y.z, got '$tagVersion'")
+            val (major, minor, patch) = parts.map { it.toInt() }
+            require(minor < 100 && patch < 100) { "relayVersion minor and patch must be < 100" }
+            versionCode = major * 10000 + minor * 100 + patch
+            versionName = tagVersion
+        } else {
+            versionCode = 5
+            versionName = "1.0.3"
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
