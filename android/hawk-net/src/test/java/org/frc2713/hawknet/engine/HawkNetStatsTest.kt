@@ -14,6 +14,46 @@ import java.util.concurrent.atomic.AtomicLong
 class HawkNetStatsTest {
 
     @Test
+    fun incomingBurstUsesMetadataAndFlushesCountsBeforeDigestDebounce() = runBlocking {
+        val bus = SimulatedMeshBus()
+        val backing = InMemoryMeshLocalStore()
+        val counts = AtomicLong()
+        val snapshots = AtomicLong()
+        val receiverStore = object : MeshLocalStore by backing {
+            override suspend fun getAllEnvelopes(): List<StoredEnvelope> = error("Full payload scan")
+            override suspend fun getManifestMetadata(): List<EnvelopeMetadata> {
+                snapshots.incrementAndGet()
+                return backing.getManifestMetadata()
+            }
+
+            override suspend fun countSubscribedRecords(subscribedChannelIds: Set<String>): Int {
+                counts.incrementAndGet()
+                return backing.countSubscribedRecords(subscribedChannelIds)
+            }
+        }
+        val config = fastTestConfig().copy(digestDebounceMs = 10_000L)
+        val sender = MeshEngine(PeerIdentity.fromHex("00000001"), InMemoryMeshLocalStore(),
+            bus.registerPeer("00000001", address = "SIM:A"), config = config)
+        val receiver = MeshEngine(PeerIdentity.fromHex("00000002"), receiverStore,
+            bus.registerPeer("00000002", address = "SIM:B"), config = config)
+        try {
+            bus.setLink("SIM:A", "SIM:B")
+            val channel = sender.createChannel("Stats")
+            receiver.joinFromUri(channel.toInviteUri())
+            repeat(50) { channel.publish(RecordTypes.MATCH_REPORT, "{}") }
+            counts.set(0)
+            sender.start()
+            receiver.start()
+            awaitUntil { receiver.stats.value.subscribedRecordCount == 50 }
+            assertTrue(snapshots.get() > 0)
+            assertTrue("Unexpected aggregate count: ${counts.get()}", counts.get() < 10)
+        } finally {
+            sender.close()
+            receiver.close()
+        }
+    }
+
+    @Test
     fun localPublishAndClearUpdateSubscribedRecordCount() = runBlocking {
         val nowMs = AtomicLong(1_000_000L)
         val bus = SimulatedMeshBus()

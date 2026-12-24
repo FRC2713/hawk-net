@@ -126,13 +126,13 @@ class HawkNetUplinkBridge(
         var lastError: Throwable? = null
         var lastErrorStatusCode: Int? = null
         var lastErrorBody: String? = null
-        val uploadedUuids = ArrayList<String>()
+        val uploadedUuids = LinkedHashSet<String>()
         val headers = buildJsonHeaders(config.headers)
 
         try {
             for (item in items) {
                 val uuid = uuidOf(item)
-                if (uploadedStore.isUploaded(endpointKey, uuid)) {
+                if (uuid in uploadedUuids || uploadedStore.isUploaded(endpointKey, uuid)) {
                     skipped++
                     continue
                 }

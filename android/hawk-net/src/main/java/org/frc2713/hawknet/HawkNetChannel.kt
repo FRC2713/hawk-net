@@ -22,7 +22,7 @@ class DuplicateRecordException(
 class HawkNetChannel internal constructor(
     val channelIdHex: String,
     val name: String?,
-    private val keyBytes: ByteArray,
+    private val inviteKey: InviteKey,
     private val engine: MeshEngine,
 ) {
     /**
@@ -67,8 +67,24 @@ class HawkNetChannel internal constructor(
      */
     suspend fun clearLocalRecords() = engine.clearLocalRecords(channelIdHex)
 
-    private val keyLock = Any()
-    private var revoked: Boolean = false
+    internal class InviteKey(private val bytes: ByteArray) {
+        private var revoked = false
+
+        @Synchronized
+        fun encode(name: String?): String {
+            check(!revoked) { "Channel has been left; invite URI is revoked" }
+            return ChannelInvite.encodeUri(bytes, name)
+        }
+
+        @Synchronized
+        fun revoke() {
+            revoked = true
+            bytes.fill(0)
+        }
+    }
+
+    internal fun withName(name: String?): HawkNetChannel =
+        if (this.name == name) this else HawkNetChannel(channelIdHex, name, inviteKey, engine)
 
     /**
      * Encodes this Channel's 256-bit key and optional label as a shareable
@@ -76,27 +92,12 @@ class HawkNetChannel internal constructor(
      *
      * @throws IllegalStateException if [leave] has been called on this Channel.
      */
-    fun toInviteUri(): String = synchronized(keyLock) {
-        check(!revoked) { "Channel $channelIdHex has been left; invite URI is revoked" }
-        ChannelInvite.encodeUri(keyBytes, name)
-    }
+    fun toInviteUri(): String = inviteKey.encode(name)
 
-    /**
-     * Unsubscribes from this Channel and removes its persisted key from local storage.
-     */
-    suspend fun leave() {
-        engine.leaveChannel(channelIdHex)
-        revoke()
-    }
+    /** Unsubscribes from this Channel and removes its persisted key from local storage. */
+    suspend fun leave() = engine.leaveChannel(channelIdHex)
 
-    internal fun revoke() {
-        synchronized(keyLock) {
-            if (!revoked) {
-                revoked = true
-                keyBytes.fill(0)
-            }
-        }
-    }
+    internal fun revoke() = inviteKey.revoke()
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

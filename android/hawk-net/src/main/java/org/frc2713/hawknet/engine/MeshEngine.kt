@@ -69,6 +69,7 @@ internal class MeshEngine(
     private val advMutex = Mutex()
     private val channelMutex = Mutex()
     private val statsMutex = Mutex()
+    private val storageStatsDirty = AtomicBoolean(false)
     @Volatile
     private var currentRelayRole: HawkNetRelayRole = config.relayRole
     @Volatile
@@ -148,6 +149,7 @@ internal class MeshEngine(
     private var cachedRelayBufferBytes: Long = 0L
     private val recordsRelayedForOthers = AtomicLong(0L)
     private var schedulerJob: Job? = null
+    private val digestDebounce = DigestDebounce(config.digestDebounceMs)
     private var digestRefreshJob: Job? = null
     private var lastAdvertisedDigestHex: String? = null
     private var lastAdvertisedFlags: Int? = null
@@ -187,15 +189,19 @@ internal class MeshEngine(
 
         override fun onIncomingConnection(connection: MeshConnection) {
             scope.launch {
-                MeshSyncSession.runServer(
-                    connection = connection,
-                    callbacks = buildSyncCallbacks(
-                        peerIdHex = null,
-                        remoteAddress = connection.remoteAddress,
-                    ),
-                    timeoutMs = config.sessionTimeoutMs,
-                    idleFrameTimeoutMs = config.sessionIdleFrameTimeoutMs,
-                )
+                try {
+                    MeshSyncSession.runServer(
+                        connection = connection,
+                        callbacks = buildSyncCallbacks(
+                            peerIdHex = null,
+                            remoteAddress = connection.remoteAddress,
+                        ),
+                        timeoutMs = config.sessionTimeoutMs,
+                        idleFrameTimeoutMs = config.sessionIdleFrameTimeoutMs,
+                    )
+                } finally {
+                    flushStorageStats()
+                }
             }
         }
 
@@ -301,14 +307,14 @@ internal class MeshEngine(
             val effectiveName = cleanName ?: existing?.stored?.name
             val stored = StoredChannel(
                 channelIdHex = channelIdHex,
-                keyBytes = keyCopy,
+                keyBytes = existing?.stored?.keyBytes ?: keyCopy,
                 name = effectiveName,
                 joinedAtMs = existing?.stored?.joinedAtMs ?: clock(),
             )
             store.upsertChannel(stored)
             encounterTable.removeChannel(channelIdHex)
-            promoteBufferedEnvelopesForChannel(channelIdHex, keyCopy)
-            val created = buildHandle(stored)
+            promoteBufferedEnvelopesForChannel(channelIdHex, stored.keyBytes)
+            val created = existing?.handle?.withName(effectiveName) ?: buildHandle(stored)
             channelsById[channelIdHex] = ChannelEntry(stored, created)
             publishJoinedChannels()
             appendLog("Joined channel ${channelIdHex.take(8)}${effectiveName?.let { " ($it)" } ?: ""}")
@@ -499,7 +505,9 @@ internal class MeshEngine(
             tickets = tickets,
             gradients = preSessionGradients,
             focusSession = { focus },
-            getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote) },
+            getForwardableEnvelopes = { uuids, remote ->
+                store.forwardableEnvelopes(uuids, remote, focus, config.routing, effectiveRelayBufferConfig(), clock)
+            },
             onRemoteManifest = { remote ->
                 if (config.routing.focus != FocusMode.OFF) {
                     val peer = peerIdHex ?: peerTracker.snapshot().firstOrNull { it.address == remoteAddress }?.peerIdHex
@@ -553,7 +561,7 @@ internal class MeshEngine(
         val now = clock()
         return ManifestReconciler.buildLocalManifestSnapshot(
             subscribedChannelIds = channelsById.keys.toSet(),
-            envelopes = store.getAllEnvelopes(),
+            envelopes = store.getManifestMetadata(),
             nowMs = now,
             config = effectiveRelayBufferConfig(),
             foreignGradients = encounterTable.gradientsSnapshot(now),
@@ -584,32 +592,6 @@ internal class MeshEngine(
             maxForeignPullPerSession = effectiveRelayBufferConfig().maxForeignPullPerSession,
             foreignEncounterScores = encounterTable.scoresSnapshot(clock()),
         )
-    }
-
-    private suspend fun getForwardableEnvelopesInOrder(
-        uuids: List<String>,
-        remoteManifest: List<ChannelManifest>,
-    ): List<StoredEnvelope> {
-        if (uuids.isEmpty()) return emptyList()
-        val uniqueUuids = MeshSyncSession.normalizeWantedUuids(uuids)
-        val now = clock()
-        val effectiveConfig = effectiveRelayBufferConfig()
-        val byUuid = store.getByUuids(uniqueUuids).groupBy { it.uuid }
-        val result = ArrayList<StoredEnvelope>(uniqueUuids.size)
-        for (uuid in uniqueUuids) {
-            val matches = byUuid[uuid] ?: continue
-            val forwardable = matches.filter { env ->
-                ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig, config.routing)
-            }
-            val outgoing = forwardable.map { ManifestReconciler.forSending(it, config.routing) }
-            if (outgoing.size <= 1) {
-                result.addAll(outgoing)
-            } else {
-                // Deliver subscribed/verified envelopes before relay-buffer entries when UUIDs collide across channels.
-                result.addAll(outgoing.sortedBy { it.isRelayBuffer })
-            }
-        }
-        return result
     }
 
     private suspend fun handleReceivedRecord(
@@ -672,7 +654,11 @@ internal class MeshEngine(
                 hopCountOverride = nextHopCount,
                 isRelayBuffer = true,
             )
-            relayBuffer.storeForeignEnvelope(stored, now)
+            val result = relayBuffer.storeForeignEnvelope(stored, now)
+            if (!result.inserted && result.changed) {
+                markStorageChanged()
+            }
+            result.inserted
         }
 
         if (inserted) {
@@ -685,11 +671,7 @@ internal class MeshEngine(
                 activeSessionDirtiedByOtherSource = true
             }
             peerTracker.onLocalRecordsReceived()
-            refreshStorageStats()
-            scheduleDigestRefresh()
-        } else if (memberEntry == null) {
-            // Foreign store attempts can prune expired Relay Buffer entries even if the incoming envelope was rejected.
-            refreshStorageStats()
+            markStorageChanged()
         }
         return inserted
     }
@@ -755,7 +737,7 @@ internal class MeshEngine(
     private fun buildHandle(stored: StoredChannel): HawkNetChannel = HawkNetChannel(
         channelIdHex = stored.channelIdHex,
         name = stored.name,
-        keyBytes = stored.keyBytes.copyOf(),
+        inviteKey = HawkNetChannel.InviteKey(stored.keyBytes.copyOf()),
         engine = this,
     )
 
@@ -765,10 +747,11 @@ internal class MeshEngine(
             .map { it.handle }
     }
 
-    private fun scheduleDigestRefresh() {
+    private fun scheduleDigestRefresh() = digestDebounce.restart { waitMs, token ->
         digestRefreshJob?.cancel()
         digestRefreshJob = scope.launch {
-            delay(config.digestDebounceMs)
+            delay(waitMs)
+            if (!digestDebounce.isCurrent(token)) return@launch
             refreshDigestAndAdvertising()
             publishPeerList()
         }
@@ -921,6 +904,7 @@ internal class MeshEngine(
                         activeSyncPeerId = null
                         evaluateTrickle(clock())
                         publishPeerList()
+                        flushStorageStats()
                     }
                 }
             }
@@ -961,8 +945,24 @@ internal class MeshEngine(
         publishStats()
     }
 
-    private suspend fun refreshStorageStats() {
+    private fun markStorageChanged() {
+        // Bound stats latency even during a continuous stream that delays the digest.
+        if (storageStatsDirty.compareAndSet(false, true)) {
+            scope.launch {
+                delay(500L)
+                flushStorageStats()
+            }
+        }
+        scheduleDigestRefresh()
+    }
+
+    private suspend fun flushStorageStats() {
+        if (storageStatsDirty.get()) refreshStorageStats(onlyIfDirty = true)
+    }
+
+    private suspend fun refreshStorageStats(onlyIfDirty: Boolean = false) {
         statsMutex.withLock {
+            if (!storageStatsDirty.getAndSet(false) && onlyIfDirty) return
             val subscribedIds = channelsById.keys.toSet()
             val subscribedCount = store.countSubscribedRecords(subscribedIds)
             val relaySnapshot = relayBuffer.snapshot()

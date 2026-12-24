@@ -20,6 +20,23 @@ import java.util.concurrent.atomic.AtomicLong
 class RelayBufferAndSyncTest {
 
     @Test
+    fun rejectedAdmissionReportsExpiredDeletion() = runBlocking {
+        val store = InMemoryMeshLocalStore()
+        val live = StoredEnvelope("a", "high", 1, 0, 1000L, 60, 1, 8, ByteArray(100), 1000L, true)
+        val expired = live.copy(uuid = "b", ttlSec = 1, payloadBytes = ByteArray(1))
+        store.insertIgnore(live)
+        store.insertIgnore(expired)
+        val cap = (live.wireSizeBytes() + expired.wireSizeBytes()).toLong()
+        val manager = RelayBufferManager(store, RelayBufferConfig(cap, cap)) { id, _ ->
+            if (id == "high") 100 else 0
+        }
+        val result = manager.storeForeignEnvelope(live.copy(channelIdHex = "low"), 3000L)
+        assertFalse(result.inserted)
+        assertTrue(result.changed)
+        assertEquals(listOf("a"), store.getAllUuidsSorted())
+    }
+
+    @Test
     fun defaultRelayBufferConfigMatchesSpecGuardrails() {
         val defaults = RelayBufferConfig()
         assertEquals(4L * 1024L * 1024L, defaults.maxTotalBytes)
@@ -1101,10 +1118,10 @@ class RelayBufferAndSyncTest {
         val withinSkew = foreignEnv("00000000-0000-0000-0000-000000000003", nowMs + RelayBufferManager.MAX_FUTURE_CLOCK_SKEW_MS)
         val legitimate = foreignEnv("00000000-0000-0000-0000-000000000004", nowMs - 1_000L)
 
-        assertFalse("Long.MAX_VALUE createdAtMs must be rejected", manager.storeForeignEnvelope(spoofed, nowMs))
-        assertFalse("createdAtMs beyond max future skew must be rejected", manager.storeForeignEnvelope(tooFarFuture, nowMs))
-        assertTrue("createdAtMs within max future skew must be accepted", manager.storeForeignEnvelope(withinSkew, nowMs))
-        assertTrue("Normal foreign record must be accepted", manager.storeForeignEnvelope(legitimate, nowMs))
+        assertFalse("Long.MAX_VALUE createdAtMs must be rejected", manager.storeForeignEnvelope(spoofed, nowMs).inserted)
+        assertFalse("createdAtMs beyond max future skew must be rejected", manager.storeForeignEnvelope(tooFarFuture, nowMs).inserted)
+        assertTrue("createdAtMs within max future skew must be accepted", manager.storeForeignEnvelope(withinSkew, nowMs).inserted)
+        assertTrue("Normal foreign record must be accepted", manager.storeForeignEnvelope(legitimate, nowMs).inserted)
 
         // Even if a future-timestamped foreign envelope was already present in storage,
         // ManifestReconciler must clamp its sort timestamp so it does not sort ahead of newer valid records.

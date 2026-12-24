@@ -6,6 +6,10 @@ import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.engine.ChannelGradient
 import org.frc2713.hawknet.engine.CopyTickets
+import org.frc2713.hawknet.engine.DigestDebounce
+import org.frc2713.hawknet.engine.EnvelopeMetadata
+import org.frc2713.hawknet.engine.RelayMetadata
+import org.frc2713.hawknet.engine.RelayPolicy
 import org.frc2713.hawknet.engine.DevicePowerState
 import org.frc2713.hawknet.engine.EncounterTable
 import org.frc2713.hawknet.engine.FocusHistory
@@ -40,18 +44,18 @@ import org.frc2713.hawknet.protocol.packedUuid
  * algorithms without allocating or encrypting payload byte arrays.
  */
 internal data class FastStoredRecord(
-    val uuid: String,
-    val channelIdHex: String,
-    val createdAtMs: Long,
-    val ttlSec: Int,
-    val hopCount: Int,
-    val maxHops: Int,
+    override val uuid: String,
+    override val channelIdHex: String,
+    override val createdAtMs: Long,
+    override val ttlSec: Int,
+    override val hopCount: Int,
+    override val maxHops: Int,
     /** Modeled Envelope wire size in bytes (header + UUID + sealed payload), used for Relay Buffer caps & airtime. */
-    val wireSizeBytes: Int,
-    val receivedAtMs: Long,
-    val isRelayBuffer: Boolean,
+    override val wireSizeBytes: Int,
+    override val receivedAtMs: Long,
+    override val isRelayBuffer: Boolean,
     val copyTickets: Int? = null,
-)
+) : EnvelopeMetadata, RelayMetadata
 
 internal data class FastManifestBuild(
     val manifest: List<ChannelManifest>,
@@ -146,7 +150,7 @@ internal class FastPropagationNode(
 
     // Scheduling & active session state
     private var runGeneration: Int = 0
-    private var digestRefreshPending: Boolean = false
+    private val digestDebounce = DigestDebounce(config.digestDebounceMs)
     private var lastAdvertisedDigestHex: String? = null
     private var lastAdvertisedWillingness: RelayWillingness? = null
     internal var activeSyncPeerId: String? = null
@@ -173,7 +177,6 @@ internal class FastPropagationNode(
         isStarted = false
         runGeneration++
         activeSyncPeerId = null
-        digestRefreshPending = false
         lastAdvertisedDigestHex = null
         lastAdvertisedWillingness = null
         peerTracker.clear()
@@ -380,13 +383,10 @@ internal class FastPropagationNode(
         peerTracker.onLocalDigestChanged(localDigestHex, sim.epochNowMs)
     }
 
-    private fun scheduleDigestRefresh() {
-        if (digestRefreshPending) return
-        digestRefreshPending = true
+    private fun scheduleDigestRefresh() = digestDebounce.restart { waitMs, token ->
         val gen = runGeneration
-        sim.queue.schedule(config.digestDebounceMs) {
-            if (!isStarted || gen != runGeneration) return@schedule
-            digestRefreshPending = false
+        sim.queue.schedule(waitMs) {
+            if (!isStarted || gen != runGeneration || !digestDebounce.isCurrent(token)) return@schedule
             refreshDigestAndAdvertise()
         }
     }
@@ -458,7 +458,7 @@ internal class FastPropagationNode(
             val forwardable = if (map == null || map.isEmpty()) {
                 emptyList()
             } else {
-                map.values.filter { isForwardableFast(it, now, relayCfg) }
+                map.values.filter { ManifestReconciler.isForwardable(it, now, relayCfg) }
             }
             val gradient = foreignGradients[channelId]
             val hasEncounter = gradient != null && gradient.encounterScore >= EncounterTable.MANIFEST_INCLUSION_THRESHOLD
@@ -560,7 +560,7 @@ internal class FastPropagationNode(
             var subscribedFirst: FastStoredRecord? = null
             var extras: ArrayList<FastStoredRecord>? = null
             for (stored in matches) {
-                if (!isForwardableToRemoteFast(stored, remoteManifest, now, relayCfg)) continue
+                if (!ManifestReconciler.isForwardableToRemote(stored, remoteManifest, now, relayCfg, config.routing)) continue
                 val rec = forSending(stored)
                 if (added == 0) {
                     subscribedFirst = rec
@@ -585,7 +585,7 @@ internal class FastPropagationNode(
             if (focus != null) result.sortBy { focus.priority(it.channelIdHex) }
             return result.mapNotNull { rec ->
                 val key = RecordKey(rec.channelIdHex, rec.uuid)
-                val share = tickets.outgoing(key, gradients[key.channelIdHex],
+                val share = tickets.preview(key, gradients[key.channelIdHex],
                     remoteManifest.firstOrNull { it.channelIdHex == key.channelIdHex }) ?: return@mapNotNull null
                 if (focus != null && !focus.allow(key, rec.hopCount, share)) return@mapNotNull null
                 rec.copy(copyTickets = share)
@@ -596,6 +596,17 @@ internal class FastPropagationNode(
             result.removeAll { !focus.allow(RecordKey(it.channelIdHex, it.uuid), it.hopCount) }
         }
         return result
+    }
+
+    /** The fast simulator plans and charges synchronously, before any other session can start. */
+    internal fun chargeAttempts(records: List<FastStoredRecord>, byteBudget: Long) {
+        val balances = tickets ?: return
+        var remaining = byteBudget
+        for (rec in records) {
+            if (remaining <= 0L) break
+            balances.debit(RecordKey(rec.channelIdHex, rec.uuid), checkNotNull(rec.copyTickets))
+            remaining -= rec.wireSizeBytes + 13L // framing plus the Copy Ticket byte
+        }
     }
 
     internal fun receiveRecord(
@@ -660,101 +671,24 @@ internal class FastPropagationNode(
         return inserted
     }
 
-    // ---- exact RelayBufferManager eviction logic ----
+    private fun storeForeignRecord(candidate: FastStoredRecord, nowMs: Long, relayCfg: RelayBufferConfig): Boolean {
+        if (!RelayPolicy.eligible(candidate, candidate.wireSizeBytes, nowMs, relayCfg)) return false
+        if (recordsByKey.containsKey(RecordKey(candidate.channelIdHex, candidate.uuid))) return false
 
-    private fun storeForeignRecord(
-        candidate: FastStoredRecord,
-        nowMs: Long,
-        relayCfg: RelayBufferConfig,
-    ): Boolean {
-        if (ManifestReconciler.isHopLimitReached(candidate.hopCount, candidate.maxHops, relayCfg)) return false
-        if (candidate.createdAtMs > nowMs + RelayBufferManager.MAX_FUTURE_CLOCK_SKEW_MS) return false
-        if (ManifestReconciler.isForeignExpired(candidate.createdAtMs, candidate.receivedAtMs, candidate.ttlSec, nowMs, relayCfg)) {
-            return false
+        val entries = recordsByKey.values.filter { it.isRelayBuffer }
+        val plan = RelayPolicy.plan(
+            candidate.channelIdHex, candidate.wireSizeBytes.toLong(), entries, nowMs, relayCfg, encounterTable::scoreFor,
+        )
+        if (plan.expired.isNotEmpty()) {
+            plan.expired.forEach(::removeRecord)
+            sim.metrics.onRelayExpired(plan.expired.size)
+            if (!plan.accepted) scheduleDigestRefresh()
         }
-        val incomingBytes = candidate.wireSizeBytes.toLong()
-        if (incomingBytes > relayCfg.maxPerChannelBytes || incomingBytes > relayCfg.maxTotalBytes) return false
-
-        val key = RecordKey(candidate.channelIdHex, candidate.uuid)
-        if (recordsByKey.containsKey(key)) return false
-
-        // Collect live relay records & prune expired
-        val expiredKeys = ArrayList<RecordKey>()
-        val live = ArrayList<FastStoredRecord>()
-        for (rec in recordsByKey.values) {
-            if (!rec.isRelayBuffer) continue
-            if (ManifestReconciler.isForeignExpired(rec.createdAtMs, rec.receivedAtMs, rec.ttlSec, nowMs, relayCfg)) {
-                expiredKeys.add(RecordKey(rec.channelIdHex, rec.uuid))
-            } else {
-                live.add(rec)
-            }
+        if (!plan.accepted) return false
+        if (plan.evicted.isNotEmpty()) {
+            plan.evicted.forEach(::removeRecord)
+            sim.metrics.onRelayEvicted(plan.evicted.size)
         }
-
-        // Oldest first for per-channel LRU
-        live.sortWith(RELAY_LRU_ORDER)
-
-        val evictionDeletes = ArrayList<RecordKey>()
-        var totalBytes = 0L
-        var channelBytes = 0L
-        for (item in live) {
-            val sz = item.wireSizeBytes.toLong()
-            totalBytes += sz
-            if (item.channelIdHex == candidate.channelIdHex) channelBytes += sz
-        }
-
-        // 1. Per-channel byte cap
-        if (channelBytes + incomingBytes > relayCfg.maxPerChannelBytes) {
-            val iter = live.iterator()
-            while (iter.hasNext() && channelBytes + incomingBytes > relayCfg.maxPerChannelBytes) {
-                val victim = iter.next()
-                if (victim.channelIdHex == candidate.channelIdHex) {
-                    val sz = victim.wireSizeBytes.toLong()
-                    evictionDeletes.add(RecordKey(victim.channelIdHex, victim.uuid))
-                    iter.remove()
-                    channelBytes -= sz
-                    totalBytes -= sz
-                }
-            }
-        }
-
-        // 2. Total Relay Buffer byte cap (lowest encounterScore first, LRU within tier)
-        if (totalBytes + incomingBytes > relayCfg.maxTotalBytes) {
-            val incomingScore = encounterTable.scoreFor(candidate.channelIdHex, nowMs)
-            val scoreCache = HashMap<String, Int>()
-            fun scoreOf(chId: String): Int = scoreCache.getOrPut(chId) { encounterTable.scoreFor(chId, nowMs) }
-
-            live.sortWith(
-                compareBy<FastStoredRecord> { scoreOf(it.channelIdHex) }
-                    .thenBy { it.receivedAtMs }
-                    .thenBy { it.createdAtMs }
-                    .thenBy { it.uuid },
-            )
-
-            val iter = live.iterator()
-            while (iter.hasNext() && totalBytes + incomingBytes > relayCfg.maxTotalBytes) {
-                val victim = iter.next()
-                if (scoreOf(victim.channelIdHex) > incomingScore) break
-                val sz = victim.wireSizeBytes.toLong()
-                evictionDeletes.add(RecordKey(victim.channelIdHex, victim.uuid))
-                iter.remove()
-                totalBytes -= sz
-            }
-        }
-
-        if (expiredKeys.isNotEmpty()) {
-            for (k in expiredKeys) removeRecord(k)
-            sim.metrics.onRelayExpired(expiredKeys.size)
-        }
-
-        if (totalBytes + incomingBytes > relayCfg.maxTotalBytes) {
-            return false
-        }
-
-        if (evictionDeletes.isNotEmpty()) {
-            for (k in evictionDeletes) removeRecord(k)
-            sim.metrics.onRelayEvicted(evictionDeletes.size)
-        }
-
         insertRecord(candidate)
         sim.metrics.onRelayStored(relayBufferBytes)
         return true
@@ -846,35 +780,10 @@ internal class FastPropagationNode(
         return toHex14(combined)
     }
 
-    private fun isForwardableFast(rec: FastStoredRecord, nowMs: Long, relayCfg: RelayBufferConfig): Boolean {
-        if (ManifestReconciler.isHopLimitReached(rec.hopCount, rec.maxHops, relayCfg)) return false
-        if (rec.isRelayBuffer && ManifestReconciler.isForeignExpired(rec.createdAtMs, rec.receivedAtMs, rec.ttlSec, nowMs, relayCfg)) {
-            return false
-        }
-        return true
-    }
-
     /** [stored] with the hop count it goes out with ([ManifestReconciler.sendHopCount], #80). */
     private fun forSending(stored: FastStoredRecord): FastStoredRecord {
         val hops = ManifestReconciler.sendHopCount(stored.hopCount, !stored.isRelayBuffer, config.routing)
         return if (hops == stored.hopCount) stored else stored.copy(hopCount = hops)
-    }
-
-    private fun isForwardableToRemoteFast(
-        stored: FastStoredRecord,
-        remoteManifest: List<ChannelManifest>,
-        nowMs: Long,
-        relayCfg: RelayBufferConfig,
-    ): Boolean {
-        val remoteChannel = remoteManifest.firstOrNull { it.channelIdHex == stored.channelIdHex }
-        if (ManifestReconciler.isMemberSyncServe(!stored.isRelayBuffer, remoteChannel, config.routing)) return true
-        val rec = forSending(stored)
-        if (!isForwardableFast(rec, nowMs, relayCfg)) return false
-        if (config.routing.copyTickets || rec.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
-        if (remoteChannel == null) return false
-        return remoteChannel.isSubscribed ||
-            remoteChannel.encounterScore > 0 ||
-            remoteChannel.minHopsToSubscriber < HawkNetProtocol.UNKNOWN_HOPS
     }
 
     companion object {
@@ -884,10 +793,6 @@ internal class FastPropagationNode(
 
         private val SUBSCRIBED_NEWEST_FIRST = compareByDescending<FastStoredRecord> { it.createdAtMs }
             .thenByDescending { it.receivedAtMs }
-            .thenBy { it.uuid }
-
-        private val RELAY_LRU_ORDER = compareBy<FastStoredRecord> { it.receivedAtMs }
-            .thenBy { it.createdAtMs }
             .thenBy { it.uuid }
 
         /** Matches [StoredEnvelope.wireSizeBytes] including AES-GCM IV + tag overhead. */

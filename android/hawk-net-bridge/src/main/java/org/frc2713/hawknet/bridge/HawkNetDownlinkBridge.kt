@@ -13,7 +13,6 @@ import org.frc2713.hawknet.RecordTypes
 import org.json.JSONArray
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 data class DownlinkRecord(
     val recordType: String,
@@ -95,17 +94,19 @@ class HawkNetDownlinkBridge(
     }
 
     private val pullMutex = Mutex()
-    private val etagByUrl = ConcurrentHashMap<String, String>()
+    private data class Destination(val url: String, val channelIdHex: String?)
+    private val etags = HashMap<Destination, String>()
 
     // Only touched under pullMutex. Access-ordered LRU so long-running bridges stay bounded while the
     // fingerprints of still-current items (re-seen every poll) are kept.
-    private val publishedFingerprintsByUrl = HashMap<String, LinkedHashMap<String, Unit>>()
+    private val publishedFingerprints = HashMap<Destination, LinkedHashMap<String, Unit>>()
 
     suspend fun pullOnce(
         channel: HawkNetChannel,
         config: DownlinkConfig,
         parser: (String) -> List<DownlinkRecord> = defaultParser(config.defaultRecordType),
-    ): DownlinkResult = pullOnce(
+    ): DownlinkResult = pullForDestination(
+        channel.channelIdHex,
         config = config,
         publish = { recordType, jsonPayload, uuid ->
             channel.publish(recordType = recordType, jsonPayload = jsonPayload, uuid = uuid)
@@ -117,11 +118,19 @@ class HawkNetDownlinkBridge(
         config: DownlinkConfig,
         publish: suspend (recordType: String, jsonPayload: String, uuid: String) -> Unit,
         parser: (String) -> List<DownlinkRecord> = defaultParser(config.defaultRecordType),
+    ): DownlinkResult = pullForDestination(null, config, publish, parser)
+
+    internal suspend fun pullForDestination(
+        channelIdHex: String?,
+        config: DownlinkConfig,
+        publish: suspend (String, String, String) -> Unit,
+        parser: (String) -> List<DownlinkRecord>,
     ): DownlinkResult = pullMutex.withLock {
+        val destination = Destination(config.endpointUrl, channelIdHex)
         val requestHeaders = buildMap {
             put("Accept", "application/json")
             putAll(config.headers)
-            val cachedEtag = etagByUrl[config.endpointUrl]
+            val cachedEtag = etags[destination]
             if (cachedEtag != null && keys.none { it.equals("If-None-Match", ignoreCase = true) }) {
                 put("If-None-Match", cachedEtag)
             }
@@ -171,12 +180,9 @@ class HawkNetDownlinkBridge(
                 .firstOrNull { it.key.equals("ETag", ignoreCase = true) }
                 ?.value,
         )
-        if (responseEtag != null) {
-            etagByUrl[config.endpointUrl] = responseEtag
-        }
 
         val records = parser(response.bodyAsString())
-        val seenFingerprints = publishedFingerprintsByUrl.getOrPut(config.endpointUrl) {
+        val seenFingerprints = publishedFingerprints.getOrPut(destination) {
             object : LinkedHashMap<String, Unit>(64, 0.75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?): Boolean =
                     size > maxFingerprintsPerEndpoint
@@ -197,6 +203,8 @@ class HawkNetDownlinkBridge(
             publishedCount++
         }
 
+        // A conditional retry is safe only once every Record has been published.
+        if (responseEtag == null) etags.remove(destination) else etags[destination] = responseEtag
         DownlinkResult(
             fetchedCount = records.size,
             publishedCount = publishedCount,
@@ -213,17 +221,9 @@ class HawkNetDownlinkBridge(
         parser: (String) -> List<DownlinkRecord> = defaultParser(config.defaultRecordType),
         onResult: (DownlinkResult) -> Unit = {},
         onError: (Throwable) -> Unit = {},
-    ): Job = startPolling(
-        scope = scope,
-        config = config,
-        intervalMs = intervalMs,
-        publish = { recordType, jsonPayload, uuid ->
-            channel.publish(recordType = recordType, jsonPayload = jsonPayload, uuid = uuid)
-        },
-        parser = parser,
-        onResult = onResult,
-        onError = onError,
-    )
+    ): Job = poll(scope, intervalMs, onResult, onError) {
+        pullOnce(channel, config, parser)
+    }
 
     fun startPolling(
         scope: CoroutineScope,
@@ -233,12 +233,22 @@ class HawkNetDownlinkBridge(
         parser: (String) -> List<DownlinkRecord> = defaultParser(config.defaultRecordType),
         onResult: (DownlinkResult) -> Unit = {},
         onError: (Throwable) -> Unit = {},
+    ): Job = poll(scope, intervalMs, onResult, onError) {
+        pullOnce(config, publish, parser)
+    }
+
+    private fun poll(
+        scope: CoroutineScope,
+        intervalMs: Long,
+        onResult: (DownlinkResult) -> Unit,
+        onError: (Throwable) -> Unit,
+        pull: suspend () -> DownlinkResult,
     ): Job {
         require(intervalMs > 0L) { "intervalMs must be > 0" }
         return scope.launch {
             while (isActive) {
                 try {
-                    val result = pullOnce(config = config, publish = publish, parser = parser)
+                    val result = pull()
                     onResult(result)
                     result.lastError?.let(onError)
                 } catch (e: CancellationException) {

@@ -61,6 +61,13 @@ internal class InMemoryMeshLocalStore : MeshLocalStore {
         return envelopes.values.filter { it.uuid in wanted }
     }
 
+    override suspend fun getWantedKeys(uuids: List<String>): List<StoredRecordKey> {
+        val wanted = uuids.toHashSet()
+        return envelopes.values.filter { it.uuid in wanted }.map { StoredRecordKey(it.channelIdHex, it.uuid, it.isRelayBuffer) }
+    }
+
+    override suspend fun getByKeys(keys: List<RecordKey>): List<StoredEnvelope> = keys.mapNotNull(envelopes::get)
+
     override suspend fun insertIgnore(envelope: StoredEnvelope): Boolean {
         val key = RecordKey(envelope.channelIdHex, envelope.uuid)
         val previous = envelopes.putIfAbsent(key, envelope)

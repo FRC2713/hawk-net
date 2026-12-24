@@ -57,11 +57,12 @@ internal object ManifestReconciler {
         hopCount >= minOf(envelopeMaxHops, config.maxHops)
 
     fun isForwardable(
-        envelope: StoredEnvelope,
+        envelope: EnvelopeMetadata,
         nowMs: Long,
         config: RelayBufferConfig,
+        hopCount: Int = envelope.hopCount,
     ): Boolean {
-        if (isHopLimitReached(envelope.hopCount, envelope.maxHops, config)) return false
+        if (isHopLimitReached(hopCount, envelope.maxHops, config)) return false
         if (envelope.isRelayBuffer && isForeignExpired(
                 createdAtMs = envelope.createdAtMs,
                 receivedAtMs = envelope.receivedAtMs,
@@ -109,7 +110,7 @@ internal object ManifestReconciler {
     }
 
     fun isForwardableToRemote(
-        stored: StoredEnvelope,
+        stored: EnvelopeMetadata,
         remoteManifest: List<ChannelManifest>?,
         nowMs: Long,
         config: RelayBufferConfig,
@@ -117,9 +118,9 @@ internal object ManifestReconciler {
     ): Boolean {
         val remoteChannel = remoteManifest?.firstOrNull { it.channelIdHex == stored.channelIdHex }
         if (isMemberSyncServe(!stored.isRelayBuffer, remoteChannel, routing)) return true
-        val envelope = forSending(stored, routing)
-        if (!isForwardable(envelope, nowMs, config)) return false
-        if (routing.copyTickets || envelope.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
+        val hops = sendHopCount(stored.hopCount, !stored.isRelayBuffer, routing)
+        if (!isForwardable(stored, nowMs, config, hops)) return false
+        if (routing.copyTickets || hops <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
         if (remoteManifest == null) return true
         if (remoteChannel == null) return false
         return remoteChannel.isSubscribed ||
@@ -134,14 +135,14 @@ internal object ManifestReconciler {
      */
     fun buildLocalManifestSnapshot(
         subscribedChannelIds: Set<String>,
-        envelopes: List<StoredEnvelope>,
+        envelopes: List<EnvelopeMetadata>,
         nowMs: Long,
         config: RelayBufferConfig,
         inlineThreshold: Int = HawkNetProtocol.MANIFEST_INLINE_THRESHOLD,
         foreignGradients: Map<String, ChannelGradient> = emptyMap(),
         anchorOwner: ((String) -> String)? = null,
     ): LocalManifestSnapshot {
-        val grouped = HashMap<String, MutableList<StoredEnvelope>>()
+        val grouped = HashMap<String, MutableList<EnvelopeMetadata>>()
         for (env in envelopes) {
             val isSubscribed = env.channelIdHex in subscribedChannelIds
             if (!isSubscribed) {
@@ -151,10 +152,10 @@ internal object ManifestReconciler {
         }
 
         val maxForeignCreatedAtMs = nowMs + RelayBufferManager.MAX_FUTURE_CLOCK_SKEW_MS
-        val newestFirst = compareByDescending<StoredEnvelope> { it.createdAtMs }
+        val newestFirst = compareByDescending<EnvelopeMetadata> { it.createdAtMs }
             .thenByDescending { it.receivedAtMs }
             .thenBy { it.uuid }
-        val foreignNewestFirst = compareByDescending<StoredEnvelope> {
+        val foreignNewestFirst = compareByDescending<EnvelopeMetadata> {
             minOf(it.createdAtMs, maxForeignCreatedAtMs)
         }
             .thenByDescending { it.receivedAtMs }
@@ -221,7 +222,7 @@ internal object ManifestReconciler {
 
     fun buildLocalManifest(
         subscribedChannelIds: Set<String>,
-        envelopes: List<StoredEnvelope>,
+        envelopes: List<EnvelopeMetadata>,
         nowMs: Long,
         config: RelayBufferConfig,
     ): List<ChannelManifest> = buildLocalManifestSnapshot(

@@ -42,7 +42,7 @@ Dense radio, 300 Peers, seeds 1 through 20. The fast sweep on `8deebf8` plus #92
 
 Across the same 20 seeds, mean pit delivery was 96.888% in the fast simulator and 96.806% in the full simulator. The gap of 0.082 percentage points meets the agreed tolerance. Seed 5 had the largest absolute gap at 1.724 percentage points. The fast model underestimated bytes per delivery by 9.5% (513,420 versus 567,559). On a fresh full-stack run of seed 1 at 300 Peers, both simulators delivered all 350 in-group and 120 pit pairs within five minutes.
 
-The fast simulator estimates bytes and airtime for each completed Sync Session and delivers Records in a batch. The full simulator transfers individual frames and counts bytes even for interrupted transfers. These differences can change which Records a walker carries when it leaves radio range. Confirm routing choices and cost limits with `simRun`.
+The fast simulator estimates bytes and airtime for each completed Sync Session and delivers Records in a batch. For the Copy Ticket experiment, a modeled disconnect charges only Records whose transmission started. The estimate uses elapsed airtime after control traffic and counts server-to-client Records first, then client-to-server Records. The full simulator transfers individual frames and counts bytes even for interrupted transfers. These differences can change which Records a walker carries when it leaves radio range. Confirm routing choices and cost limits with `simRun`.
 
 ## Validating a protocol change
 

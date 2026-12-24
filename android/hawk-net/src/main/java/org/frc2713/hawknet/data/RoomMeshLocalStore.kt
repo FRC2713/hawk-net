@@ -2,6 +2,7 @@ package org.frc2713.hawknet.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.frc2713.hawknet.engine.EnvelopeHeader
 import org.frc2713.hawknet.engine.MeshLocalStore
 import org.frc2713.hawknet.engine.RecordKey
 import org.frc2713.hawknet.engine.RelayBufferEntry
@@ -61,6 +62,8 @@ internal class RoomMeshLocalStore(
         return recordDao.getByChannel(channelIdHex).map { it.toStored() }
     }
 
+    override suspend fun getManifestMetadata(): List<EnvelopeHeader> = recordDao.getManifestMetadata()
+
     override suspend fun getAllEnvelopes(): List<StoredEnvelope> {
         return recordDao.getAll().map { it.toStored() }
     }
@@ -105,6 +108,16 @@ internal class RoomMeshLocalStore(
     override suspend fun getAllUuidsSorted(): List<String> {
         return recordDao.getAllUuidsSorted()
     }
+
+    override suspend fun getWantedKeys(uuids: List<String>): List<StoredRecordKey> =
+        uuids.chunked(500).flatMap { chunk ->
+            recordDao.getWantedKeys(chunk).map { StoredRecordKey(it.channelIdHex, it.uuid, it.isRelayBuffer) }
+        }
+
+    override suspend fun getByKeys(keys: List<RecordKey>): List<StoredEnvelope> =
+        keys.groupBy({ it.channelIdHex }, { it.uuid }).flatMap { (channel, uuids) ->
+            recordDao.getByChannelAndUuids(channel, uuids).map { it.toStored() }
+        }
 
     override suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope> {
         if (uuids.isEmpty()) return emptyList()
