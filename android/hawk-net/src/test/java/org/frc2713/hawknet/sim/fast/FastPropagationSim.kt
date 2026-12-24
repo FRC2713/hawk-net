@@ -18,6 +18,7 @@ import java.util.Random
  * simulation thread in event order. They must not touch the simulation or draw from its random streams.
  */
 internal interface FastSimObserver {
+    fun onAdvertisement(receiver: Int, lost: Boolean) {}
     fun onSessionOpened(clientIndex: Int, serverIndex: Int) {}
     fun onSessionClosed(clientIndex: Int, serverIndex: Int, completed: Boolean) {}
 
@@ -134,12 +135,14 @@ internal class FastPropagationSim(
     ) {
         val delay = radioModel.advertisementDelayMs(from, to, rssi, radioRandom)
         if (delay == null) {
+            observer?.onAdvertisement(to.index, lost = true)
             metrics.advertisementsLost++
             return
         }
         if (delay == 0L) {
             queue.schedule(0L) {
                 if (to.isStarted) {
+                    observer?.onAdvertisement(to.index, lost = false)
                     metrics.advertisementsDelivered++
                     to.onAdvertisementReceived(from, rssi, digestHex, willingness)
                 }
@@ -147,6 +150,7 @@ internal class FastPropagationSim(
         } else {
             queue.schedule(delay) {
                 if (to.isStarted) {
+                    observer?.onAdvertisement(to.index, lost = false)
                     metrics.advertisementsDelivered++
                     to.onAdvertisementReceived(from, rssi, digestHex, willingness)
                 }

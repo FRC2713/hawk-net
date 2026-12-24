@@ -14,6 +14,7 @@
   <div class="top-actions">
     <label for="venue">Venue</label>
     <select id="venue"></select>
+    <button id="generate" type="button">Generate event</button>
     <button id="load" type="button">Open layout</button>
     <button id="save" type="button">Save layout</button>
     <input id="load-file" type="file" accept=".json,application/json" hidden>
@@ -76,12 +77,25 @@
   <aside class="panel">
     <section id="summary" class="summary" aria-label="Record being followed"></section>
     <div class="panel-scroll">
+      <section id="channel-tools" hidden>
+        <form id="focus-form" class="row"><label for="focus">Channel</label>
+          <input id="focus" type="number" min="1" max="1000" required><button>Follow</button></form>
+        <label for="density">Venue overview</label>
+        <select id="density"><option value="peers">Crowd density</option><option value="sync">Active Sync Sessions</option><option value="delivery">Record holders</option></select>
+        <p class="note">Darker squares mean higher counts. Zoom in for individual Peers and live sessions. Only the selected Channel streams Record details.</p>
+      </section>
       <section id="inspector" hidden></section>
       <section class="publish">
         <label for="publish-team">Publish a Record for</label>
         <select id="publish-team"></select>
         <button type="button" id="publish">Publish</button>
       </section>
+      <section>
+        <details id="metrics"><summary>Venue results</summary><div id="results" class="stack"></div></details>
+        <div class="row"><button id="report">Save report</button><button id="seek">Replay to time</button></div>
+        <p class="note" id="target" hidden></p>
+      </section>
+      <p class="note" id="trimmed" hidden>Some earlier relay routes have expired from the map. Delivery results include the entire run.</p>
       <section id="details" hidden></section>
       <section id="steps" hidden></section>
       <section id="ideas"><h3>Try this</h3><ul></ul></section>
@@ -106,6 +120,24 @@
   <button type="button" id="restart" title="Same layout, time zero, no Records">Restart</button>
 </footer>
 
+<dialog id="generator">
+  <form id="event-form">
+    <h2>Generate event</h2>
+    <p>Teams share one Mesh on a 500 × 500 m floor. Each field has stands, pits and four walking routes. All fields use the same match clock.</p>
+    <div id="event-fields" class="stack"></div>
+    <strong id="population" aria-live="polite"></strong>
+    <p class="note">Replaces the current layout and starts paused. Save any edits first.</p>
+    <div class="row"><button type="button" id="cancel-event">Cancel</button><button class="primary" id="create-event">Generate</button></div>
+  </form>
+</dialog>
+<dialog id="replay">
+  <form id="replay-form">
+    <h2>Replay to time</h2>
+    <p>Restart the current layout and pause at the requested time. Manual actions during the previous run are excluded.</p>
+    <div class="field"><label for="seconds">Seconds from start</label><input id="seconds" type="number" min="0" max="86400" value="120" required></div>
+    <div class="row"><button type="button" id="cancel-replay">Cancel</button><button class="primary">Replay</button></div>
+  </form>
+</dialog>
 <dialog id="settings">
   <form method="dialog" id="settings-form">
     <h2>Settings</h2>

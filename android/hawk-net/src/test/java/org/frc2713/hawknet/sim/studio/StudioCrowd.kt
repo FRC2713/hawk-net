@@ -282,23 +282,40 @@ internal class StudioCrowd(private val seeds: SimSeeds) {
 
     /** People do not walk through each other. */
     private fun separate(movers: List<Body>) {
+        // Large crowds use a local collision pass. Each pair is considered once per step.
+        if (movers.size > 600) {
+            val cells = HashMap<Int, MutableList<Body>>()
+            for (b in movers) {
+                val x = kotlin.math.floor(b.x / PERSONAL_M).toInt()
+                val y = kotlin.math.floor(b.y / PERSONAL_M).toInt()
+                for (u in x - 1..x + 1) for (v in y - 1..y + 1) {
+                    for (a in cells[u * 4096 + v] ?: continue) separatePair(a, b)
+                }
+                cells.getOrPut(x * 4096 + y) { ArrayList() }.add(b)
+            }
+            return
+        }
         for (i in movers.indices) {
             val a = movers[i]
             for (j in i + 1 until movers.size) {
                 val b = movers[j]
-                val dx = b.x - a.x
-                if (abs(dx) > PERSONAL_M) continue
-                val dy = b.y - a.y
-                if (abs(dy) > PERSONAL_M) continue
-                val d = hypot(dx, dy)
-                if (d >= PERSONAL_M || d < 1e-6) continue
-                val push = (PERSONAL_M - d) * 0.15 / d
-                a.x -= dx * push
-                a.y -= dy * push
-                b.x += dx * push
-                b.y += dy * push
+                separatePair(a, b)
             }
         }
+    }
+
+    private fun separatePair(a: Body, b: Body) {
+        val dx = b.x - a.x
+        if (abs(dx) > PERSONAL_M) return
+        val dy = b.y - a.y
+        if (abs(dy) > PERSONAL_M) return
+        val d = hypot(dx, dy)
+        if (d >= PERSONAL_M || d < 1e-6) return
+        val push = (PERSONAL_M - d) * 0.15 / d
+        a.x -= dx * push
+        a.y -= dy * push
+        b.x += dx * push
+        b.y += dy * push
     }
 
     private companion object {

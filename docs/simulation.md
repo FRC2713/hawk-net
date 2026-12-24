@@ -31,6 +31,30 @@ Limits to keep in mind:
 
 The code is in `sim/studio/` (`StudioWorld` runs the scene, `StudioCrowd` moves people, `StudioServer` serves the page) with the page in `src/test/resources/sim-studio/`. The server listens on loopback only.
 
+### Championship scale
+
+Choose **Generate event** to replace the current scene with a paused competition. The default has 500 teams on 500 Channels. Each has six scouts in the stands and eight other subscribers in the pits. Another 2,500 Relay Peers walk along 32 aisles and 500 backbone relays stay put. The eight fields share one Mesh and one match clock on a 500 × 500 m floor. This is a synthetic stress test. All scouts publish after every match. Choose **Play** to start, or **End match now** and then **Play** to start the first publishing window immediately.
+
+- The generator accepts up to 10,000 Peers and Channel numbers 1 through 1,000. Lower other counts to make room for additional teams. Each subscriber belongs to one Channel.
+- Above 600 Peers, enter a Channel number and choose **Follow**. The server still simulates every team. All connected tabs share the same focus. Studio sends Record changes for the selected Channel and skips the full radio link list. Zoom out for relative counts per 10 m square (Peers, session initiators currently syncing or holders of the followed Record). Zoom in to see individual Peers and open sessions. Each Channel retains up to 4,096 recent relay hand-offs at scale. Earlier routes may be incomplete on reconnect. Subscriber arrivals remain available.
+- **Venue results** counts one delivery per Record and intended subscriber, excluding the publisher. Membership and location are taken at publication. The 30, 60 and 300 second rates include only Records old enough for that deadline. Percentiles use first arrivals among delivered pairs. Stands-to-pits counts use area names starting with “Stand” and “Pit”. Local advertisement loss uses the receiver’s area at the last topology refresh. Session counts use the initiator’s position. Modeled Relay Buffer bytes differ from JVM memory.
+- **Save report** includes every Channel, the metrics, layout and seed. **Open layout** accepts a report and offers to replay to its elapsed whole second. **Replay to time** runs the current layout from zero and pauses at the specified second. Manual actions and edits during the original run are not recorded. To reproduce a run, start from the final layout with **Restart** and let it run untouched.
+
+For batch runs, use JDK 21 from the Android project. Both Studio tasks allow up to 8 GiB of heap. Use absolute paths for files.
+
+```sh
+cd android
+./gradlew :hawk-net:studioBatch -Pseconds=375 -Poutput="$PWD/championship.json"
+./gradlew :hawk-net:studioBatch -Pteams=50 -Pscouts=6 -Pmembers=8 -Pwalkers=250 -Pbackbones=50 -Pfields=8 -Pseed=2 -Pseconds=80
+./gradlew :hawk-net:studioBatch -Playout="$PWD/championship.json" -Pseconds=375 -Pseed=3 -Poutput="$PWD/seed-3.json"
+```
+
+Without a layout the runner generates a championship. A layout or report supplies its own geometry, radio, seed and routing. Optional `-Pseed` and `-Prouting` override the run settings. The duration defaults to 120 seconds. Without `-Poutput` the runner prints metrics. The first match ends at 30 seconds and all reports publish by 73 seconds, so 375 seconds covers every five-minute deadline before the next match.
+
+The topology grid checks candidates within the original 100 m cutoff and retains link insertion order. Larger walking groups (over 600 walkers in the venue) use a local separation pass, so crowd motion can differ from the original all-pairs pass. Dense clusters still generate many real links and radio events. Spreading 10,000 Peers across the generated venue is much cheaper than putting them in a single room.
+
+In one local seed 1 run with the default layout, dense radio and default routing, 375 simulated seconds took 283.4 wall seconds excluding setup. Peak sampled process RSS was 4.2 GiB. Of 39,000 intended deliveries, 38,863 arrived within five minutes. By the end 23,895 of 24,000 stands-to-pits pairs had arrived. This run preceded the addition of per-area advertisement counters. These measurements cover a single match in the fast model. They do not establish all-day performance or real-world BLE reliability.
+
 ## Rapid iteration with the fast propagation simulator
 
 ```sh

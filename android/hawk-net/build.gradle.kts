@@ -98,7 +98,7 @@ tasks.register<JavaExec>("simStudio") {
     val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
     classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
     mainClass.set("org.frc2713.hawknet.sim.studio.StudioServer")
-    maxHeapSize = "2g"
+    maxHeapSize = "8g"
     workingDir = projectDir
     args(listOf("port").mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } })
 }
@@ -124,4 +124,17 @@ tasks.register<JavaExec>("walkerCoverage") {
     val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
     classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
     mainClass.set("org.frc2713.hawknet.sim.WalkerCoverage")
+}
+
+tasks.register<JavaExec>("studioBatch") {
+    group = "verification"
+    description = "Run a seeded Studio layout without a browser."
+    dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac")
+    val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
+    classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
+    mainClass.set("org.frc2713.hawknet.sim.studio.StudioBatch")
+    maxHeapSize = "8g"
+    for (key in listOf("teams", "scouts", "members", "walkers", "backbones", "fields", "seed", "seconds", "layout", "output", "routing")) {
+        providers.gradleProperty(key).orNull?.let { systemProperty(key, it) }
+    }
 }

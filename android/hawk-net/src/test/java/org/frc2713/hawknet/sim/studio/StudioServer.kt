@@ -34,12 +34,13 @@ internal class StudioSession {
     /** Virtual milliseconds per wall millisecond actually reached, which trails [speed] when the scene is heavy. */
     var actualSpeed = 0.0
         private set
+    private var stopAtMs: Long? = null
     private var debtMs = 0.0
     private val undo = ArrayDeque<StudioScene>()
     private var lastEdit = ""
     private var lastEditAt = 0L
 
-    enum class Changed { NOTHING, SCENE, RUN }
+    enum class Changed { NOTHING, SCENE, RUN, VIEW }
 
     class Reply(val changed: Changed, val body: JSONObject = JSONObject())
 
@@ -49,13 +50,18 @@ internal class StudioSession {
             debtMs = 0.0
             return
         }
-        debtMs += wallMs * speed
+        debtMs += wallMs.coerceAtMost(250.0) * speed
         val stopAt = System.nanoTime() + budgetNanos
         var ran = 0L
         while (debtMs >= StudioWorld.STEP_MS && System.nanoTime() < stopAt) {
             world.step()
             debtMs -= StudioWorld.STEP_MS
             ran += StudioWorld.STEP_MS
+            if (world.nowMs >= (stopAtMs ?: Long.MAX_VALUE)) {
+                paused = true
+                stopAtMs = null
+                break
+            }
         }
         // A scene too heavy for the asked speed runs slower; it does not store up time to race through later.
         debtMs = debtMs.coerceAtMost(StudioWorld.STEP_MS.toDouble())
@@ -64,7 +70,7 @@ internal class StudioSession {
 
     fun statusJson(into: JSONObject): JSONObject =
         into.put("paused", paused).put("speed", speed).put("actual", Math.round(actualSpeed * 10) / 10.0)
-            .put("canUndo", undo.isNotEmpty())
+            .put("canUndo", undo.isNotEmpty()).put("stopAt", stopAtMs ?: 0L)
 
     fun snapshot(): JSONObject = statusJson(world.snapshotJson())
         .put("venues", JSONArray(StudioScenes.titles.map { (k, v) -> JSONObject().put("key", k).put("title", v) }))
@@ -75,7 +81,7 @@ internal class StudioSession {
         val before = world.scene
         val reply = run(c)
         when (reply.changed) {
-            Changed.NOTHING -> Unit
+            Changed.NOTHING, Changed.VIEW -> Unit
             // Undo steps back through edits to one venue, not across a restart.
             Changed.RUN -> undo.clear()
             Changed.SCENE -> if (c.getString("type") != "undo") {
@@ -99,6 +105,8 @@ internal class StudioSession {
         }
         fun restart(next: StudioScene): Reply {
             world = StudioWorld(next)
+            stopAtMs = null
+            actualSpeed = 0.0
             debtMs = 0.0
             return Reply(Changed.RUN)
         }
@@ -109,8 +117,27 @@ internal class StudioSession {
 
         return when (val type = c.getString("type")) {
             "play" -> Reply(Changed.NOTHING).also {
+                if (c.has("paused")) stopAtMs = null
                 paused = c.optBoolean("paused", paused)
                 speed = StudioScene.number(c, "speed", speed).coerceIn(0.5, 120.0)
+            }
+            "championship" -> restart(championship(c)).also { paused = true }
+            "focus" -> {
+                val channel = c.getInt("channel")
+                require(s.peers.any { it.channel == channel }) { "No subscribers on that Channel" }
+                world.focus = channel
+                Reply(Changed.VIEW)
+            }
+            "report" -> Reply(Changed.NOTHING, world.report().put("layout", s.toJson()))
+            "replay" -> {
+                val seconds = c.getLong("seconds")
+                require(seconds in 0..86400) { "Choose a time within 24 hours" }
+                val focus = world.focus
+                restart(s).also {
+                    world.focus = focus
+                    paused = seconds == 0L
+                    if (!paused) stopAtMs = seconds * 1000
+                }
             }
             "restart" -> restart(s)
             "venue" -> restart(StudioScenes[c.getString("key")])
@@ -120,7 +147,7 @@ internal class StudioSession {
                 } catch (e: org.json.JSONException) {
                     throw IllegalArgumentException("That file is not a saved layout (${e.message})", e)
                 },
-            )
+            ).also { if (c.optBoolean("pause")) paused = true }
             "settings" -> {
                 val next = s.copy(
                     matchMinutes = StudioScene.number(c, "matchMinutes", s.matchMinutes),
@@ -135,7 +162,12 @@ internal class StudioSession {
                 edit(requireNotNull(undo.removeLastOrNull()) { "Nothing to undo" })
             }
             "endMatch" -> Reply(Changed.NOTHING).also { world.endMatch() }
-            "publish" -> Reply(Changed.NOTHING, JSONObject().put("no", world.publish(c.getInt("id")).no))
+            "publish" -> {
+                val record = world.publish(c.getInt("id"))
+                val switch = world.large && record.channel != world.focus
+                if (switch) world.focus = record.channel
+                Reply(if (switch) Changed.VIEW else Changed.NOTHING, JSONObject().put("no", record.no))
+            }
             "addPeers" -> {
                 val first = world.nextId(s.peers.map { it.id })
                 val points = StudioScene.pointsFromJson(c.getJSONArray("points"))
@@ -221,7 +253,7 @@ internal class StudioSession {
 
     /** Adds Relay Peers to [path], or takes the most recently added people off the floor, until it has [count]. */
     private fun withPeople(s: StudioScene, path: StudioPath, count: Int): StudioScene {
-        require(count in 0..200) { "A path takes 0 to 200 people" }
+        require(count in 0..StudioScene.MAX_PEERS) { "A path takes 0 to 10,000 people" }
         val on = s.peers.filter { it.pathId == path.id }
         if (count <= on.size) {
             val gone = on.drop(count).map { it.id }.toSet()
@@ -247,6 +279,7 @@ internal class StudioServer(port: Int) : AutoCloseable {
     private val viewers = CopyOnWriteArrayList<Viewer>()
     private var lastTick = System.nanoTime()
     private var lastLinks = 0L
+    private var lastFrame = 0L
 
     /** One open page. A page that stops reading is dropped; its EventSource reconnects and gets a new snapshot. */
     private inner class Viewer(private val connection: Socket) {
@@ -286,11 +319,13 @@ internal class StudioServer(port: Int) : AutoCloseable {
 
     private fun tick() {
         val now = System.nanoTime()
-        val wallMs = ((now - lastTick) / 1e6).coerceAtMost(250.0)
+        val wallMs = (now - lastTick) / 1e6
         lastTick = now
         // Nobody is watching, so hold the clock rather than run on unseen.
         if (viewers.isEmpty()) return
         session.play(wallMs)
+        if (session.world.large && now - lastFrame < 100_000_000L && !session.paused) return
+        lastFrame = now
         val links = now - lastLinks > 500_000_000L
         if (links) lastLinks = now
         broadcast("frame", session.statusJson(session.world.frameJson(withLinks = links)))
@@ -349,10 +384,18 @@ internal class StudioServer(port: Int) : AutoCloseable {
     }
 
     private fun apply(command: JSONObject): JSONObject {
+        val previousFocus = session.world.focus
+        val large = session.world.large
         val reply = session.handle(command)
         when (reply.changed) {
             StudioSession.Changed.NOTHING -> Unit
-            StudioSession.Changed.SCENE -> broadcast("scene", session.world.sceneJson())
+            StudioSession.Changed.SCENE -> {
+                if (large != session.world.large || previousFocus != session.world.focus) {
+                    broadcast("snapshot", session.snapshot())
+                    session.world.clearPending()
+                } else broadcast("scene", session.world.sceneJson())
+            }
+            StudioSession.Changed.VIEW,
             StudioSession.Changed.RUN -> {
                 broadcast("snapshot", session.snapshot())
                 session.world.clearPending()
@@ -418,6 +461,7 @@ internal class StudioServer(port: Int) : AutoCloseable {
             "css" to "text/css; charset=utf-8",
             "js" to "text/javascript; charset=utf-8",
             "svg" to "image/svg+xml",
+            "ttf" to "font/ttf",
             "woff2" to "font/woff2",
         )
 
