@@ -367,7 +367,7 @@ function pathPanel(path) {
   const people = model.scene.peers.filter((p) => p.pathId === path.id).length;
   return `<h2>Path</h2>
     <div class="field"><label for="path-name">Name</label><input id="path-name" type="text" maxlength="60" value="${esc(path.name)}"></div>
-    ${number('path-people', 'People on it', people, 0, 200)}
+    ${number('path-people', 'People on it', people, 0, 10000)}
     ${number('path-groupSize', 'Walk in groups of', path.groupSize, 1, 12)}
     ${number('path-speedMps', 'Walking speed, m/s', path.speedMps, 0.2, 4, 0.1)}
     ${number('path-spreadM', 'Stray from the line, m', path.spreadM, 0, 10, 0.5)}
@@ -397,7 +397,7 @@ function renderInspector(force = false) {
   const path = model.scene.paths.find((p) => p.id === sel.path), area = model.scene.areas.find((a) => a.id === sel.area);
   let html = '';
   if (tool === 'peers') html = placePanel();
-  else if (tool === 'path') html = `<h2>Draw a path</h2>${number('new-people', 'People to put on it', pathPeople, 0, 200)}<p class="note">You can change how they move after drawing.</p>`;
+  else if (tool === 'path') html = `<h2>Draw a path</h2>${number('new-people', 'People to put on it', pathPeople, 0, 10000)}<p class="note">You can change how they move after drawing.</p>`;
   else if (sel.peers.size) html = peersPanel();
   else if (path) html = pathPanel(path);
   else if (area) html = areaPanel(area);
@@ -535,7 +535,7 @@ function recordsHtml(r) {
     return `<li><button type="button" data-record="${q.no}" aria-current="${q === r}"><span>${teamName(q.channel)}</span><span class="n">${time(q.at)}</span>
       <span class="meter"><i style="width:${total ? (has / total) * 100 : 0}%"></i></span><span class="n">${has}/${total}</span></button></li>`;
   }).join('');
-  return `<div class="stack"><h3>All Records</h3><ul class="records" aria-label="Records">${rows}</ul>
+  return `<div class="stack"><h3>${model.focus ? teamName(model.focus) + ' Records' : 'All Records'}</h3><ul class="records" aria-label="Records">${rows}</ul>
     <label class="choice"><input type="checkbox" id="newest"${alwaysNewest ? ' checked' : ''}><span>Follow each new Record as it is published</span></label></div>`;
 }
 
@@ -583,6 +583,7 @@ $('publish').addEventListener('click', () => {
 
 function renderFollow() {
   if (!model.scene) return;
+  renderResults();
   redraw('summary', summaryHtml(view.follow));
   redraw('details', chartHtml(view.follow));
   redraw('steps', stepsHtml(view.follow));
@@ -644,7 +645,10 @@ $('load-file').addEventListener('change', async (e) => {
   if (!file) return;
   let scene;
   try { scene = JSON.parse(await file.text()); } catch { toast(`${file.name} is not a saved layout.`); return; }
-  act('load', { scene });
+  if (scene?.layout && scene.nowMs != null) {
+    $('seconds').value = Math.floor(scene.nowMs / 1000);
+    if (await act('load', {scene: scene.layout, pause: true})) $('replay').showModal();
+  } else act('load', { scene });
 });
 
 $('settings-open').addEventListener('click', () => {
@@ -674,6 +678,8 @@ $('settings').addEventListener('close', () => {
 canvas.addEventListener('blur', () => canvas.classList.remove('quiet'));
 
 function renderClock() {
+  $('target').hidden = !model.stopAt;
+  if (model.stopAt) setText($('target'), 'Replaying to ' + time(model.stopAt));
   setText($('clock'), time(model.now));
   setText($('match'), String(model.match));
   setText($('next'), time(model.nextMatch - model.now + 999));
@@ -697,7 +703,11 @@ connect({
     // Time going backwards means a restart rather than a reconnect.
     if (run.venue !== model.scene.name) lastRun = null;
     else if (model.now < run.now && run.results.size) lastRun = run;
-    startHidden = false;
+    $('channel-tools').hidden = !model.focus;
+    $('show-range').closest('label').hidden = !!model.focus;
+    $('focus').value = model.focus || 1;
+    startHidden = !!model.focus;
+    $('trimmed').hidden = !model.trimmed;
     view.follow = null;
     view.pulses = [];
     wanted = null;
@@ -706,12 +716,14 @@ connect({
     if (model.records.size) follow(Math.max(...model.records.keys()));
     view.fit();
     renderScene();
+    if (model.focus) $('publish-team').value = model.focus;
     renderClock();
     renderFollow();
   },
   scene() { renderScene(); renderInspector(); renderFollow(); renderClock(); },
   frame(published, changes) {
-    for (const r of published) if (r.no === wanted || alwaysNewest || !view.follow) follow(r.no);
+    const next = published.find(r => r.no === wanted) ?? (alwaysNewest ? published.at(-1) : !view.follow && published[0]);
+    if (next) follow(next.no);
     if (view.follow) for (const c of changes) if (c.length > 2 && c[0] === view.follow.no) view.pulse(c[1], c[2], c[3]);
     renderClock();
     const now = performance.now();
@@ -720,3 +732,77 @@ connect({
   online(up) { $('offline').hidden = up; },
 });
 setTool('select');
+
+// Venue generator, Channel selection and repeatable runs.
+const fields = [
+  ['teams', 'Teams (Channels)', 500, 1, 1000],
+  ['scouts', 'Scouts per team', 6, 1, 10000],
+  ['members', 'Other members per team', 8, 0, 10000],
+  ['walkers', 'Walking Relay Peers', 2500, 0, 10000],
+  ['backbones', 'Fixed backbone relays', 500, 0, 10000],
+  ['fields', 'Fields', 8, 1, 10],
+  ['seed', 'Random seed', 1, 0, 2147483647],
+];
+$('event-fields').innerHTML = fields.map(([key, ...args]) => number('event-' + key, ...args)).join('');
+const configuration = () => Object.fromEntries(fields.map(([key]) => [key, Number($('event-' + key).value)]));
+function population() {
+  const {teams, scouts, members, walkers, backbones} = configuration();
+  const total = teams * (scouts + members) + walkers + backbones;
+  setText($('population'), total.toLocaleString() + ' / 10,000 Peers');
+  $('create-event').disabled = total > 10000;
+}
+$('generate').onclick = () => { population(); $('generator').showModal(); };
+$('cancel-event').onclick = () => $('generator').close();
+$('event-form').oninput = population;
+$('event-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('generator').close();
+  toast('Building the venue…');
+  if (await act('championship', configuration())) $('toast').hidden = true;
+};
+$('density').onchange = (e) => { view.density = e.target.value; };
+$('focus-form').onsubmit = (e) => {
+  e.preventDefault();
+  act('focus', {channel: Number($('focus').value)});
+};
+$('seek').onclick = () => $('replay').showModal();
+$('cancel-replay').onclick = () => $('replay').close();
+$('replay-form').onsubmit = (e) => {
+  e.preventDefault();
+  $('replay').close();
+  act('replay', {seconds: Number($('seconds').value)});
+};
+$('report').onclick = async () => {
+  const report = await act('report');
+  if (!report) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(report)], {type: 'application/json'}));
+  a.download = 'studio-' + report.nowMs + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+function renderResults() {
+  const s = model.stats;
+  if (!s || !$('metrics').open) return;
+  const ratio = ({reached, total}) => total ? (100 * reached / total).toFixed(1) + '%' : '—';
+  const row = (label, value) => '<p><span>' + esc(label) + '</span><b>' + esc(value) + '</b></p>';
+  const slow = s.channels.filter(c => c.total).map(c => row(teamName(c.channel), ratio(c))).join('');
+  const losses = s.areas.filter(a => a.adsLost + a.adsDelivered > 0)
+    .map(a => ({name: a.name, rate: a.adsLost / (a.adsLost + a.adsDelivered)}))
+    .sort((a,b) => b.rate - a.rate).slice(0, 3);
+  const areas = s.areas.filter(a => a.sessions).sort((a,b) => b.sessions - a.sessions).slice(0, 3);
+  redraw('results', row('Published', s.published.toLocaleString()) +
+    row('Subscribers reached', ratio(s)) + row('Stands to pits', ratio({reached: s.pitReached, total: s.pitTotal})) +
+    [30,60,300].map(t => row('Within ' + t + ' s', ratio(s['within' + t]))).join('') +
+    '<small>Deadlines include only Records old enough to judge. Latency includes delivered copies only.</small>' +
+    [50,95,99].map(p => row('p' + p, s['p' + p + 'Ms'] == null ? '—' : (s['p' + p + 'Ms'] / 1000).toFixed(1) + ' s')).join('') +
+    row('Bytes per delivery', s.bytesPerDelivery?.toLocaleString() ?? '—') +
+    row('Relay Buffer use', ratio({reached: s.relayBytes, total: s.relayCapacity})) +
+    row('Relay storage', (s.relayBytes / 1048576).toFixed(1) + ' MiB') + row('Evictions', s.evictions.toLocaleString()) +
+    row('Advertisements lost', ratio({reached: s.adsLost, total: s.adsLost + s.adsDelivered})) +
+    (losses.length ? '<h3>Highest advertisement loss</h3>' + losses.map(a => row(a.name, (100 * a.rate).toFixed(2) + '%')).join('') : '') +
+    (slow ? '<h3>Lowest delivery rates</h3>' + slow : '') +
+    (areas.length ? '<h3>Most sessions initiated</h3>' + areas.map(a => row(a.name, a.sessions.toLocaleString())).join('') : ''));
+}
+$('metrics').ontoggle = renderResults;

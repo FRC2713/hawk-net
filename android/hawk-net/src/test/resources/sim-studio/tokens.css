@@ -1,0 +1,29 @@
+/* Generated from brand/tokens.json by npm run build. */
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/barlow-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/barlow-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 700; font-display: swap; src: url('fonts/barlow-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-style: italic; font-weight: 700; font-display: swap; src: url('fonts/barlow-latin-700-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-style: italic; font-weight: 700; font-display: swap; src: url('fonts/barlow-condensed-latin-700-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Open Sans'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/open-sans-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Open Sans'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/open-sans-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Roboto Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/roboto-mono-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Roboto Mono'; font-style: normal; font-weight: 700; font-display: swap; src: url('fonts/roboto-mono-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'SF Sports Night'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/sf-sports-night.ttf') format('truetype'); }
+:root {
+  --hawk-true-red: #BA0C2F;
+  --hawk-tone-red: #C91F43;
+  --hawk-charcoal: #333333;
+  --hawk-black: #000000;
+  --hawk-cool-grey-7: #A3A19E;
+  --hawk-light-grey: #F2F2F2;
+  --hawk-white: #FFFFFF;
+  --hawk-light-teal: #5FC7BA;
+  --hawk-font-heading: 'Barlow', Arial, sans-serif;
+  --hawk-font-major-heading: 'SF Sports Night', 'Barlow', Arial, sans-serif;
+  --hawk-font-display: 'SF Sports Night', 'Barlow Condensed', Arial, sans-serif;
+  --hawk-font-body: 'Open Sans', Arial, sans-serif;
+  --hawk-font-figures: 'Roboto Mono', monospace;
+  --hawk-cut-angle: 10deg;
+  --hawk-callout-rail: 4px;
+}
+.hawk-figures { font-family: var(--hawk-font-figures); font-variant-numeric: tabular-nums; }

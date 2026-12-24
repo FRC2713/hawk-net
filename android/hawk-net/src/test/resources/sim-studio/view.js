@@ -106,6 +106,7 @@ export class View {
   }
 
   draw(t) {
+    if (model.focus && t - this.last < 40) return;
     const dt = Math.min(100, t - this.last);
     this.last = t;
     const c = this.ctx;
@@ -121,9 +122,11 @@ export class View {
       p.dy += (p.y - p.dy) * ease;
     }
     this.drawFloor(c);
-    if (this.show.paths) this.drawPaths(c);
-    if (this.show.journey && this.follow) this.drawJourney(c);
-    this.drawConnections(c, t);
+    const overview = model.focus && this.scale < 4;
+    if (overview) this.drawDensity(c);
+    if (!overview && this.show.paths) this.drawPaths(c);
+    if (!overview && this.show.journey && this.follow) this.drawJourney(c);
+    if (!overview) this.drawConnections(c, t);
     if (this.show.routes && this.follow) this.drawRoutes(c);
     if (this.show.paths) this.drawPathNames(c);
     this.drawPeers(c);
@@ -232,7 +235,7 @@ export class View {
   /** Area names go on last, on a plate, so people and lines never run through them. */
   drawLabels(c) {
     c.font = 'italic 700 16px Barlow, Arial, sans-serif';
-    for (const a of model.scene.areas) this.plate(c, a.name.toUpperCase(), this.X(a.x) + 4, this.Y(a.y) - 11);
+    if (!model.focus || this.scale >= 4) for (const a of model.scene.areas) this.plate(c, a.name.toUpperCase(), this.X(a.x) + 4, this.Y(a.y) - 11);
     if (this.shown) {
       c.font = '600 14px "Open Sans", Arial, sans-serif';
       for (const id of [this.shown.to, this.shown.walker]) {
@@ -466,9 +469,39 @@ export class View {
     c.globalAlpha = 1;
   }
 
+  drawDensity(c) {
+    const cells = new Map();
+    const add = (p) => {
+      if (!p) return;
+      const key = Math.floor(p.dx / 10) * 1024 + Math.floor(p.dy / 10);
+      cells.set(key, (cells.get(key) || 0) + 1);
+    };
+    if (this.density === 'sync') {
+      for (const {a} of model.contacts.values()) add(model.peers.get(a));
+    } else if (this.density === 'delivery') {
+      if (this.follow) for (const id of this.follow.holders.keys()) add(model.peers.get(id));
+    } else for (const p of model.peers.values()) add(p);
+    const max = Math.max(1, ...cells.values());
+    c.fillStyle = CHARCOAL;
+    const size = 10 * this.scale;
+    for (const [key, count] of cells) {
+      c.globalAlpha = .12 + .65 * Math.sqrt(count / max);
+      c.fillRect(this.X(Math.floor(key / 1024) * 10), this.Y(key % 1024 * 10), size, size);
+    }
+    c.globalAlpha = 1;
+  }
+
   drawPeers(c) {
     const r = this.radius(), rec = this.follow;
-    const list = [...model.peers.values()].map((p) => ({ p, h: rec?.holders.get(p.id), sub: rec ? p.channel === rec.channel : p.channel !== null }));
+    const list = [];
+    for (const p of model.peers.values()) {
+      if (model.focus) {
+        const x = this.X(p.dx), y = this.Y(p.dy);
+        if (x < -25 || y < -25 || x > this.w + 25 || y > this.h + 25) continue;
+        if (this.scale < 4 && p.channel !== model.focus && !rec?.holders.has(p.id) && !this.selection.peers.has(p.id)) continue;
+      }
+      list.push({ p, h: rec?.holders.get(p.id), sub: rec ? p.channel === rec.channel : p.channel !== null });
+    }
     // Draw what matters on top: idle, then carrying, then subscribers.
     list.sort((a, b) => (a.sub * 2 + !!a.h) - (b.sub * 2 + !!b.h));
     c.textAlign = 'center';

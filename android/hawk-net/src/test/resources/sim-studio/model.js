@@ -53,7 +53,7 @@ function applyScene(scene) {
 }
 
 function applyClock(d) {
-  for (const k of ['now', 'match', 'nextMatch', 'paused', 'speed', 'actual', 'canUndo']) if (d[k] !== undefined) model[k] = d[k];
+  for (const k of ['now', 'match', 'nextMatch', 'paused', 'speed', 'actual', 'canUndo', 'focus', 'stats', 'stopAt']) if (d[k] !== undefined) model[k] = d[k];
 }
 
 /**
@@ -82,7 +82,9 @@ function applyPositions(flat, jump) {
     if (p.pathId === null) continue;
     let h = model.history.get(p.id);
     if (!h) model.history.set(p.id, (h = []));
-    const last = h[h.length - 1], [x, y] = footstep(p);
+    const last = h[h.length - 1];
+    if (model.focus && last && model.now - last[0] < 1000) continue;
+    const [x, y] = footstep(p);
     if (!last || Math.hypot(x - last[1], y - last[2]) > 0.8) h.push([model.now, x, y]);
     if (h.length > HISTORY_POINTS) h.splice(0, h.length - HISTORY_POINTS);
   }
@@ -206,6 +208,7 @@ export function connect(on) {
     const d = JSON.parse(e.data);
     for (const m of [model.peers, model.records, model.contacts, model.history]) m.clear();
     applyClock(d);
+    model.trimmed = d.trimmed;
     model.venues = d.venues;
     model.routingFlags = d.routingFlags;
     model.maxChannels = d.maxChannels;
@@ -230,6 +233,7 @@ export function connect(on) {
     applyClock(d);
     applyPositions(d.p, false);
     if (d.links) applyLinks(d.links);
+    if (model.focus) model.contacts.clear();
     applySessions(d.open, wall);
     if (d.sessions) applySessions(d.sessions, wall);
     const published = (d.records ?? []).map(addRecord);

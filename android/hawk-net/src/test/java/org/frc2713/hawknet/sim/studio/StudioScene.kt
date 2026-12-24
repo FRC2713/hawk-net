@@ -114,7 +114,7 @@ internal data class StudioScene(
                 .put("motion", p.motion.name).putOpt("channel", p.channel).putOpt("pathId", p.pathId)
         }))
         .put("paths", JSONArray(paths.map { p ->
-            JSONObject().put("id", p.id).put("name", p.name).put("points", pointsJson(p.points)).put("loop", p.loop)
+            JSONObject().put("id", p.id).put("name", p.name).put("points", JSONArray(p.points.map { JSONArray(listOf(it.xM, it.yM)) })).put("loop", p.loop)
                 .put("stops", JSONArray(p.stops)).put("groupSize", p.groupSize).put("speedMps", p.speedMps)
                 .put("pauseSec", p.pauseSec).put("spreadM", p.spreadM).put("departure", p.departure.name)
                 .put("groupsPerMatch", p.groupsPerMatch)
@@ -124,8 +124,8 @@ internal data class StudioScene(
         }))
 
     companion object {
-        const val MAX_PEERS = 600
-        const val MAX_CHANNELS = 24
+        const val MAX_PEERS = 10_000
+        const val MAX_CHANNELS = 1_000
         const val MAX_PATH_POINTS = 400
         private const val MAX_NAME = 60
 

@@ -170,7 +170,7 @@ class StudioWorldTest {
         val before = session.world.scene
         for (bad in listOf(
             """{"type":"nope"}""",
-            """{"type":"addPeers","points":[[1,1]],"role":"MEMBER","channel":99}""",
+            """{"type":"addPeers","points":[[1,1]],"role":"MEMBER","channel":1001}""",
             """{"type":"updatePeers","ids":[1],"motion":"PATH","pathId":77}""",
             """{"type":"updatePath","id":1,"speedMps":900}""",
             """{"type":"settings","routing":"warp-drive"}""",
