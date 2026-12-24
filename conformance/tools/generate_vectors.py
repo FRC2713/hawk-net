@@ -9,6 +9,8 @@ Usage: python3 conformance/tools/generate_vectors.py
 
 import hashlib
 import json
+import struct
+import zlib
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "vectors"
@@ -21,6 +23,8 @@ BUCKET_HASH_BYTES = 4
 PBKDF2_SALT = b"hawknet-v1-channel-key-derivation"
 PBKDF2_ITERATIONS = 600_000
 CHANNEL_ID_DOMAIN = b"hawknet-v1-channel-id:"
+FRAME_RECORD = 0x03
+FRAME_HEADER_BYTES = 8
 
 
 def sha256_over_sorted(uuids):
@@ -62,6 +66,42 @@ def derive_passphrase_key(passphrase):
     key = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), PBKDF2_SALT, PBKDF2_ITERATIONS, dklen=32)
     channel_id = hashlib.sha256(CHANNEL_ID_DOMAIN + key).digest()[:8]
     return key.hex(), channel_id.hex()
+
+
+def envelope(c):
+    uuid = c["uuid"].encode("utf-8")
+    payload = bytes.fromhex(c["payload"])
+    return (
+        bytes([PROTOCOL_VERSION, c["envelopeFlags"]])
+        + bytes.fromhex(c["channelId"])
+        + bytes([len(uuid)])
+        + uuid
+        + struct.pack(">qiBBi", c["createdAtMs"], c["ttlSec"], c["maxHops"], c["hopCount"], len(payload))
+        + payload
+    )
+
+
+def frames(frame_type, transfer_id, body, mtu):
+    max_chunk = max(min(max(mtu - 3, 20), 512) - FRAME_HEADER_BYTES, 12)
+    chunks = [body[i : i + max_chunk] for i in range(0, len(body), max_chunk)] or [b""]
+    return [
+        struct.pack(">BBHHH", PROTOCOL_VERSION, frame_type, transfer_id, i, len(chunks)) + chunk
+        for i, chunk in enumerate(chunks)
+    ]
+
+
+def record_case(name, mtu, transfer_id, **fields):
+    env = envelope(fields)
+    # RECORD bodies are CRC32 || raw Envelope: never gzipped, unlike every other message.
+    body = struct.pack(">I", zlib.crc32(env)) + env
+    return {
+        "name": name,
+        **fields,
+        "envelope": env.hex(),
+        "mtu": mtu,
+        "transferId": transfer_id,
+        "frames": [f.hex() for f in frames(FRAME_RECORD, transfer_id, body, mtu)],
+    }
 
 
 def uuid_n(n):
@@ -159,6 +199,33 @@ def main():
         "§4 Channel keys and passphrase derivation",
         "Passphrase -> 32-byte key (PBKDF2-HMAC-SHA256, 600,000 iterations) and 8-byte opaque channelId.",
         kdf_cases,
+    )
+
+    # Stand-in for a sealed payload (12B IV || ciphertext || 16B tag): relays never look inside it.
+    def sealed(n):
+        return bytes((i * 131 + 7) & 0xFF for i in range(n)).hex()
+
+    channel_id = kdf_cases[0]["channelIdHex"]
+    write(
+        "record-message.json",
+        "§3 framing and §5 Binary Envelope format",
+        "Envelope fields -> raw Envelope and the complete RECORD frames for one MTU, as lowercase hex. "
+        "payload is an opaque stand-in and does not decrypt.",
+        [
+            record_case(
+                "single_frame", 517, 1, envelopeFlags=0, channelId=channel_id, uuid=UUID_SETS["uuid4_style"][0],
+                createdAtMs=1_798_116_300_000, ttlSec=7200, maxHops=8, hopCount=0, payload=sealed(64),
+            ),
+            record_case(
+                "compressed_flag_multi_frame", 185, 513, envelopeFlags=1, channelId=channel_id,
+                uuid=UUID_SETS["uuid4_style"][2], createdAtMs=1_798_116_300_123, ttlSec=3600, maxHops=8, hopCount=2,
+                payload=sealed(700),
+            ),
+            record_case(
+                "minimum_mtu_and_payload", 23, 65535, envelopeFlags=0, channelId="0011223344556677", uuid="uuid-1",
+                createdAtMs=0, ttlSec=0, maxHops=255, hopCount=1, payload=sealed(28),
+            ),
+        ],
     )
 
 

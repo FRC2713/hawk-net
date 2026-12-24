@@ -23,5 +23,34 @@ jobs:
 
       - run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
 
-      - name: Run protocol core tests on the host
+      - name: Run protocol core tests and conformance vectors on the host
         run: make -C firmware/esp32 test
+
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware/esp32
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/esp32/platformio.ini') }}
+
+      - run: pip install platformio==6.2.0
+
+      - name: Build firmware
+        run: pio run -e xiao_esp32s3
+
+      - name: Check no Wi-Fi driver is linked (FRC venue rule)
+        run: |
+          nm=$(find ~/.platformio/packages -name 'xtensa-esp*-elf-nm' | head -n 1)
+          "$nm" .pio/build/xiao_esp32s3/firmware.elf > symbols.txt
+          grep -q ble_gap_adv_start symbols.txt
+          if grep -E ' [Tt] esp_wifi_(init|start|set_mode)' symbols.txt; then exit 1; fi

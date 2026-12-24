@@ -125,45 +125,6 @@ uint32_t crc32_ieee(const uint8_t* data, size_t len) {
     return static_cast<uint32_t>(::crc32(0L, data, static_cast<uInt>(len)));
 }
 
-std::vector<uint8_t> gzip_stored_wrap(const uint8_t* data, size_t len) {
-    constexpr size_t MAX_BLOCK = 65535;
-    size_t num_blocks = (len == 0) ? 1 : ((len + MAX_BLOCK - 1) / MAX_BLOCK);
-    std::vector<uint8_t> out;
-    out.reserve(10 + len + num_blocks * 5 + 8);
-
-    // RFC 1952 10-byte gzip header
-    const uint8_t hdr[10] = {0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff};
-    out.insert(out.end(), hdr, hdr + 10);
-
-    size_t pos = 0;
-    for (size_t b = 0; b < num_blocks; ++b) {
-        bool is_final = (b + 1 == num_blocks);
-        uint16_t chunk = static_cast<uint16_t>(std::min(MAX_BLOCK, len - pos));
-        uint16_t nchunk = static_cast<uint16_t>(~chunk);
-
-        out.push_back(is_final ? 0x01 : 0x00);  // BFINAL | BTYPE=00 (stored)
-        out.push_back(static_cast<uint8_t>(chunk & 0xFF));
-        out.push_back(static_cast<uint8_t>((chunk >> 8) & 0xFF));
-        out.push_back(static_cast<uint8_t>(nchunk & 0xFF));
-        out.push_back(static_cast<uint8_t>((nchunk >> 8) & 0xFF));
-        if (chunk > 0) {
-            out.insert(out.end(), data + pos, data + pos + chunk);
-            pos += chunk;
-        }
-    }
-
-    // RFC 1952 8-byte trailer: CRC32 (LE) + ISIZE (LE)
-    uint32_t crc = crc32_ieee(data, len);
-    uint32_t isize = static_cast<uint32_t>(len & 0xFFFFFFFFULL);
-    for (int i = 0; i < 4; ++i) {
-        out.push_back(static_cast<uint8_t>((crc >> (i * 8)) & 0xFF));
-    }
-    for (int i = 0; i < 4; ++i) {
-        out.push_back(static_cast<uint8_t>((isize >> (i * 8)) & 0xFF));
-    }
-    return out;
-}
-
 bool gzip_deflate(const uint8_t* data, size_t len, std::vector<uint8_t>& out) {
     z_stream zs{};
     if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
@@ -190,27 +151,48 @@ bool gzip_deflate(const uint8_t* data, size_t len, std::vector<uint8_t>& out) {
     return true;
 }
 
-bool encode_compressed_body(
-    const std::vector<uint8_t>& raw,
-    std::vector<uint8_t>& out_body,
-    bool use_stored_blocks) {
-    std::vector<uint8_t> gz;
-    if (use_stored_blocks) {
-        gz = gzip_stored_wrap(raw.data(), raw.size());
-    } else {
-        if (!gzip_deflate(raw.data(), raw.size(), gz)) {
-            return false;
-        }
-    }
+namespace {
 
-    uint32_t crc = crc32_ieee(raw.data(), raw.size());
-    out_body.clear();
-    out_body.reserve(4 + gz.size());
-    out_body.push_back(static_cast<uint8_t>((crc >> 24) & 0xFF));
-    out_body.push_back(static_cast<uint8_t>((crc >> 16) & 0xFF));
-    out_body.push_back(static_cast<uint8_t>((crc >> 8) & 0xFF));
-    out_body.push_back(static_cast<uint8_t>(crc & 0xFF));
-    out_body.insert(out_body.end(), gz.begin(), gz.end());
+std::vector<uint8_t> prefix_crc(uint32_t crc, const std::vector<uint8_t>& payload) {
+    std::vector<uint8_t> out;
+    out.reserve(4 + payload.size());
+    out.push_back(static_cast<uint8_t>((crc >> 24) & 0xFF));
+    out.push_back(static_cast<uint8_t>((crc >> 16) & 0xFF));
+    out.push_back(static_cast<uint8_t>((crc >> 8) & 0xFF));
+    out.push_back(static_cast<uint8_t>(crc & 0xFF));
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+}
+
+}  // namespace
+
+bool encode_compressed_body(const std::vector<uint8_t>& raw, std::vector<uint8_t>& out_body) {
+    std::vector<uint8_t> gz;
+    if (!gzip_deflate(raw.data(), raw.size(), gz)) {
+        return false;
+    }
+    out_body = prefix_crc(crc32_ieee(raw.data(), raw.size()), gz);
+    return true;
+}
+
+std::vector<uint8_t> encode_raw_body(const std::vector<uint8_t>& raw) {
+    return prefix_crc(crc32_ieee(raw.data(), raw.size()), raw);
+}
+
+bool decode_raw_body(const std::vector<uint8_t>& body, std::vector<uint8_t>& out_raw) {
+    out_raw.clear();
+    if (body.size() < 4) {
+        return false;
+    }
+    uint32_t expected_crc =
+        (static_cast<uint32_t>(body[0]) << 24) |
+        (static_cast<uint32_t>(body[1]) << 16) |
+        (static_cast<uint32_t>(body[2]) << 8) |
+        static_cast<uint32_t>(body[3]);
+    if (crc32_ieee(body.data() + 4, body.size() - 4) != expected_crc) {
+        return false;
+    }
+    out_raw.assign(body.begin() + 4, body.end());
     return true;
 }
 

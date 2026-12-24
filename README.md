@@ -100,7 +100,7 @@ hawk-net/
 └── LICENSE                 # MIT License
 ```
 
-Android is the reference implementation. The [ESP32 firmware](firmware/esp32/README.md) still speaks the `v1.0.0-alpha.1` wire format, so it can't exchange Records with current Peers yet. Apple support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
+Android is the reference implementation. The [ESP32 firmware](firmware/esp32/README.md) is a relay-only C++ implementation checked against the same conformance vectors. Apple support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
 
 ## Building and testing locally
 

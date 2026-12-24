@@ -94,13 +94,13 @@ void test_gzip_and_framing() {
     assert(max_chunk_for_mtu(185) == 174);
     assert(max_chunk_for_mtu(517) == 504);
 
-    // Multi-block stored gzip (> 65535 bytes) round-trips cleanly through zlib inflate
+    // gzip bodies round-trip
     std::vector<uint8_t> big(70000);
     for (size_t i = 0; i < big.size(); ++i) {
         big[i] = static_cast<uint8_t>((i * 131) & 0xFF);
     }
     std::vector<uint8_t> body;
-    assert(encode_compressed_body(big, body, true));
+    assert(encode_compressed_body(big, body));
     std::vector<uint8_t> decoded;
     assert(decode_compressed_body(body, decoded, MAX_DECOMPRESSED_BYTES));
     assert(decoded == big);
@@ -109,8 +109,17 @@ void test_gzip_and_framing() {
     body[0] ^= 0xFF;
     assert(!decode_compressed_body(body, decoded, MAX_DECOMPRESSED_BYTES));
 
+    // Raw RECORD bodies round-trip, and reject corruption and truncation
+    body = encode_raw_body(big);
+    assert(body.size() == big.size() + 4);
+    assert(decode_raw_body(body, decoded));
+    assert(decoded == big);
+    body[10] ^= 0xFF;
+    assert(!decode_raw_body(body, decoded));
+    assert(!decode_raw_body({0x00, 0x00, 0x00}, decoded));
+
     // Chunking and reassembly round-trip
-    body[0] ^= 0xFF;
+    body[10] ^= 0xFF;
     auto frames = chunk_message(FrameType::RECORD, 42, body, 517);
     assert(frames.size() > 1);
     FrameReassembler reasm;

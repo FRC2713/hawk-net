@@ -2,8 +2,10 @@ build/
 .pio/
 sdkconfig
 sdkconfig.old
+sdkconfig.xiao_esp32s3
 managed_components/
 dependencies.lock
 test_host/hawknet_tests
+test_host/conformance_tests
 *.o
 .DS_Store

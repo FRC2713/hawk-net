@@ -39,7 +39,7 @@ public:
     size_t records_sent() const { return sent_records_; }
 
 private:
-    void send_message(FrameType type, const std::vector<uint8_t>& raw, bool use_stored_blocks);
+    void send_message(FrameType type, const std::vector<uint8_t>& raw);
     void send_sync_done();
     void handle_manifest(const std::vector<uint8_t>& raw, int64_t now_ms);
     void handle_bucket_req(const std::vector<uint8_t>& raw, int64_t now_ms);

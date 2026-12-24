@@ -25,7 +25,8 @@ CONFIG_BT_NIMBLE_MSYS_2_BLOCK_SIZE=520
 CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192
 CONFIG_BT_NIMBLE_EXT_ADV=n
 
-# Explicitly disable Wi-Fi for FRC venue compliance
+# No Wi-Fi, for FRC venue compliance. ESP-IDF 6 ignores this setting (the symbol has no prompt), so what
+# keeps Wi-Fi out is never calling it: CI fails if the Wi-Fi driver is linked into the firmware.
 CONFIG_ESP_WIFI_ENABLED=n
 
 # Main task stack & FreeRTOS tick

@@ -45,6 +45,7 @@ constexpr size_t MIN_ENVELOPE_PAYLOAD_BYTES = 28;
 constexpr size_t MAX_ENVELOPE_PAYLOAD_BYTES = 33792;
 constexpr size_t MAX_DECOMPRESSED_BYTES = MAX_ENVELOPE_PAYLOAD_BYTES * 4;  // 135,168 B
 constexpr size_t MAX_UUID_LEN = 64;
+constexpr uint16_t MAX_CHUNKS_PER_TRANSFER = 11350;
 
 using PeerId = std::array<uint8_t, PEER_ID_BYTES>;
 using StateDigest = std::array<uint8_t, STATE_DIGEST_BYTES>;

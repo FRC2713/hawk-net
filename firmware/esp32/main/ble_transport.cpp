@@ -214,10 +214,10 @@ const struct ble_gatt_svc_def s_gatt_svcs[] = {
                 .val_handle = &s_tx_val_handle,
                 .cpfd = nullptr,
             },
-            {0},
+            {},
         },
     },
-    {0},
+    {},
 };
 
 // --- GATT Client discovery chain ---
