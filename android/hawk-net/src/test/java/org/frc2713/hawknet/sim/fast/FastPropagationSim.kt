@@ -14,6 +14,19 @@ import org.frc2713.hawknet.sim.SimSeeds
 import java.util.Random
 
 /**
+ * Watches Sync Sessions and Record movement as they happen, for live views (`simStudio`). Callbacks run on the
+ * simulation thread in event order. They must not touch the simulation or draw from its random streams.
+ */
+internal interface FastSimObserver {
+    fun onSessionOpened(clientIndex: Int, serverIndex: Int) {}
+    fun onSessionClosed(clientIndex: Int, serverIndex: Int, completed: Boolean) {}
+
+    /** [record] is the copy [toIndex] now stores, so its hop count includes this hop. */
+    fun onRecordStored(fromIndex: Int, toIndex: Int, record: FastStoredRecord) {}
+    fun onRecordRemoved(peerIndex: Int, record: FastStoredRecord) {}
+}
+
+/**
  * High-speed, deterministic propagation simulator for HawkNet.
  *
  * Runs the real production propagation algorithms ([org.frc2713.hawknet.engine.PeerTracker],
@@ -28,6 +41,7 @@ internal class FastPropagationSim(
     val radioModel: FastRadioModel = FastIdealRadio(),
     /** When set, replaces the routing options of every Peer's config (`-Prouting`, #76). */
     private val routing: RoutingOptions? = null,
+    internal val observer: FastSimObserver? = null,
 ) {
     val seeds = SimSeeds(seed)
     val queue = FastEventQueue(seeds.splittable(SimSeeds.TIES))
@@ -186,6 +200,7 @@ internal class FastPropagationSim(
         server: FastPropagationNode,
         onFinished: (completed: Boolean, throughputKBps: Double?) -> Unit,
     ) {
+        observer?.onSessionOpened(client.index, server.index)
         val clientPreGradients = client.snapshotPreSessionGradients()
         val serverPreGradients = server.snapshotPreSessionGradients()
 
@@ -239,6 +254,7 @@ internal class FastPropagationSim(
                 serverFocus?.finish(sent = false)
                 radioModel.onSessionClosed(client.index, server.index)
                 metrics.syncIncomplete++
+                observer?.onSessionClosed(client.index, server.index, completed = false)
                 onFinished(false, null)
             }
             return
@@ -249,16 +265,23 @@ internal class FastPropagationSim(
             val completed = client.isStarted && server.isStarted
             clientFocus?.finish(completed)
             serverFocus?.finish(completed)
+            observer?.onSessionClosed(client.index, server.index, completed)
             if (!completed) {
                 metrics.syncIncomplete++
                 onFinished(false, null)
             } else {
                 var deliveredCount = 0
                 for (rec in serverToClient) {
-                    if (client.receiveRecord(rec, server.peerIdHex, clientPreGradients)) deliveredCount++
+                    if (client.receiveRecord(rec, server.peerIdHex, clientPreGradients)) {
+                        deliveredCount++
+                        observer?.onRecordStored(server.index, client.index, client.storedRecord(rec.channelIdHex, rec.uuid)!!)
+                    }
                 }
                 for (rec in clientToServer) {
-                    if (server.receiveRecord(rec, client.peerIdHex, serverPreGradients)) deliveredCount++
+                    if (server.receiveRecord(rec, client.peerIdHex, serverPreGradients)) {
+                        deliveredCount++
+                        observer?.onRecordStored(client.index, server.index, server.storedRecord(rec.channelIdHex, rec.uuid)!!)
+                    }
                 }
                 metrics.onSessionCompleted(client.index, server.index, wireBytes, transferMs)
                 val throughputKBps = if (deliveredCount > 0 && wireBytes > 0L) {

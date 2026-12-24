@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HawkNet Sim Studio</title>
+<link rel="icon" href="wing-single-red.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <img class="mark" src="2713-white.svg" alt="Team 2713" width="110" height="32">
+  <h1>HawkNet Sim Studio</h1>
+  <div class="top-actions">
+    <label for="venue">Venue</label>
+    <select id="venue"></select>
+    <button id="load" type="button">Open layout</button>
+    <button id="save" type="button">Save layout</button>
+    <input id="load-file" type="file" accept=".json,application/json" hidden>
+    <button id="settings-open" type="button">Settings</button>
+  </div>
+</header>
+
+<main>
+  <nav class="rail" aria-label="Tools">
+    <button type="button" data-tool="select" aria-pressed="true" title="Select and move (V). On the map, the . and , keys step through Peers.">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 2-3 6z"/></svg><span>Select</span></button>
+    <button type="button" data-tool="peers" aria-pressed="false" title="Click to place Peers (N)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="13" r="6"/><path d="M19 3v7M15.5 6.5h7"/></svg><span>Peers</span></button>
+    <button type="button" data-tool="path" aria-pressed="false" title="Draw a path people follow (P)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19c5 0 4-7 9-7s4-7 9-7"/></svg><span>Path</span></button>
+    <button type="button" data-tool="area" aria-pressed="false" title="Drag out a labelled area (A)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12"/></svg><span>Area</span></button>
+    <hr>
+    <button type="button" id="undo" title="Undo (Cmd or Ctrl+Z)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10h-4"/></svg><span>Undo</span></button>
+  </nav>
+
+  <div class="floor-side">
+    <section class="stage" aria-label="Venue floor">
+      <canvas id="floor" tabindex="0" aria-label="Top-down venue map. Circles are Peers. Press period or comma to step through Peers, arrow keys to move the selected ones, Enter to publish from one."></canvas>
+      <p id="spoken" class="spoken" aria-live="polite"></p>
+      <div id="hint" class="hint"><p id="hint-text"></p><p id="hint-more" class="x">Scroll to pan, pinch or Ctrl-scroll to zoom.</p><button type="button" id="hint-close" aria-label="Hide this tip">×</button></div>
+      <div class="zoom">
+        <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+        <button type="button" id="zoom-fit">Fit</button>
+        <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+      </div>
+      <div id="start" class="start" hidden>
+        <h2>Build a venue</h2>
+        <button type="button" id="start-close" aria-label="Hide these steps">×</button>
+        <ol>
+          <li><b>Place a team</b><span>One Peer is the scout who publishes Records. The rest are subscribed to them.</span>
+            <button type="button" data-start="peers" class="primary">Place Peers</button></li>
+          <li><b>Draw a path</b><span>People walk it and carry Records out of radio range.</span>
+            <button type="button" data-start="path" class="primary">Draw a path</button></li>
+          <li><b>Publish a Record</b><span>Watch it spread, then move things and try again.</span>
+            <button type="button" data-start="publish" class="primary">Publish</button></li>
+        </ol>
+      </div>
+      <div id="tip" class="tip" hidden></div>
+      <p id="toast" class="toast" role="status" hidden></p>
+    </section>
+    <section class="legend" aria-label="Map key">
+      <ul id="key-peers"></ul>
+      <div class="layers" role="group" aria-label="Lines on the map">
+        <label><input type="checkbox" id="show-routes" checked><svg viewBox="0 0 30 16" aria-hidden="true"><path d="M4 8h18" class="k-route"/><path d="M0 4.500h7v7H0z" class="k-head"/><path d="M20 3l9 5-9 5z" class="k-head"/></svg><span>Route<span class="x">, hand-off spot</span></span></label>
+        <label><input type="checkbox" id="show-journey" checked><svg viewBox="0 0 30 16" aria-hidden="true"><path d="M2 8h26" class="k-trail"/></svg><span><span class="x">Carried on foot</span><span class="s">On foot</span></span></label>
+        <label><input type="checkbox" id="show-contacts" checked><svg viewBox="0 0 30 16" aria-hidden="true"><path d="M1 4h28" class="k-sync"/><path d="M1 11.500h28" class="k-contact"/></svg><span>Syncing<span class="x">, connected</span></span></label>
+        <label><input type="checkbox" id="show-paths" checked><svg viewBox="0 0 30 16" aria-hidden="true"><path d="M1 8h28" class="k-path"/><path d="M15 3.500l4.500 4.500-4.500 4.500-4.500-4.500z" class="k-stop"/></svg><span>Path<span class="x">, stop</span></span></label>
+        <label><input type="checkbox" id="show-range"><svg viewBox="0 0 30 16" aria-hidden="true"><path d="M1 8h28" class="k-range"/></svg><span><span class="x">In radio range</span><span class="s">In range</span></span></label>
+      </div>
+    </section>
+  </div>
+
+  <aside class="panel">
+    <section id="summary" class="summary" aria-label="Record being followed"></section>
+    <div class="panel-scroll">
+      <section id="inspector" hidden></section>
+      <section class="publish">
+        <label for="publish-team">Publish a Record for</label>
+        <select id="publish-team"></select>
+        <button type="button" id="publish">Publish</button>
+      </section>
+      <section id="details" hidden></section>
+      <section id="steps" hidden></section>
+      <section id="ideas"><h3>Try this</h3><ul></ul></section>
+      <section id="records" hidden></section>
+    </div>
+  </aside>
+</main>
+
+<footer class="transport">
+  <button type="button" id="play" class="primary"><svg viewBox="0 0 16 16" aria-hidden="true"><path/></svg><span>Pause</span></button>
+  <div class="speeds" role="group" aria-label="Playback speed">
+    <button type="button" data-speed="1">1×</button><button type="button" data-speed="2">2×</button><button type="button" data-speed="5">5×</button><button type="button" data-speed="10">10×</button><button type="button" data-speed="30">30×</button><button type="button" data-speed="60">60×</button>
+  </div>
+  <span id="lagging" class="lagging" hidden></span>
+  <dl class="clock">
+    <div><dt>Time</dt><dd id="clock">0:00</dd></div>
+    <div><dt>Match ends in</dt><dd id="next">0:00</dd></div>
+    <div><dt>Matches played</dt><dd id="match">0</dd></div>
+    <div><dt>Peers</dt><dd id="count">0</dd></div>
+  </dl>
+  <button type="button" id="end-match" title="Scouts publish and waiting groups set off">End match now</button>
+  <button type="button" id="restart" title="Same layout, time zero, no Records">Restart</button>
+</footer>
+
+<dialog id="settings">
+  <form method="dialog" id="settings-form">
+    <h2>Settings</h2>
+    <div class="field"><label for="set-match">Minutes between matches</label><input id="set-match" type="number" min="1" max="60" step="0.5" required></div>
+    <p class="note rule">Changing anything below restarts the run.</p>
+    <div class="field wide"><label for="set-radio">Radio</label>
+      <select id="set-radio"><option value="dense">Crowded: messages get lost and collide</option><option value="ideal">Ideal: nothing is lost</option></select></div>
+    <div class="field"><label for="set-seed">Random seed<br><small>The same layout and seed replay the same run.</small></label><input id="set-seed" type="number" min="0" step="1" required></div>
+    <details id="routing-box"><summary>Experimental routing <span id="routing-count"></span></summary>
+      <p class="note">Changes to HawkNet being tested before release. All are off in the current protocol.</p>
+      <div id="set-routing" class="flags"></div></details>
+    <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Apply</button></div>
+  </form>
+</dialog>
+<div id="offline" class="offline" hidden>The simulator is not running. Start it again with <code>./gradlew :hawk-net:simStudio</code>. Unsaved layouts are lost when it stops.</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
