@@ -27,4 +27,4 @@ HawkNet Relay does **not** declare the Android `INTERNET` permission. The app is
 
 ## Contact
 
-Source code and issue tracker: [https://github.com/FRC2713/hawk-net-relay](https://github.com/FRC2713/hawk-net-relay)
+Source code and issue tracker: [https://github.com/FRC2713/hawk-net](https://github.com/FRC2713/hawk-net) (the app lives in `android/relay`)

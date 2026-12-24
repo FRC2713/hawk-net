@@ -1,6 +1,6 @@
 # HawkNet Relay
 
-An open-source, offline Bluetooth Low Energy **Relay Peer** app for Android 12+ (`minSdk 31`) that expands the [HawkNet](https://github.com/FRC2713/hawk-net) venue Mesh at FRC competitions.
+An open-source, offline Bluetooth Low Energy **Relay Peer** app for Android 12+ (`minSdk 31`) that expands the [HawkNet](../../README.md) venue Mesh at FRC competitions.
 
 Install it on mentor phones, parent phones, or spare pit tablets to help nearby teams pass encrypted scouting Records across the stands—without Wi-Fi, cellular data, or reading a single byte of any team's data.
 
@@ -13,28 +13,30 @@ Install it on mentor phones, parent phones, or spare pit tablets to help nearby 
 
 ## Building locally
 
-Requires JDK 21 (or JDK 17) and Android SDK platform 36.
-
-When a `hawk-net` checkout exists beside this repo, Gradle automatically substitutes `:hawk-net` via `includeBuild("../hawk-net/android")` (hawk-net's Gradle build lives in its `android/` folder). Pass `-PhawkNetDir=/path/to/hawk-net` to use a different checkout, such as a git worktree. Otherwise it resolves `com.github.FRC2713.hawk-net:hawk-net` from JitPack at the version pinned in `app/build.gradle.kts`.
+Requires JDK 21 and Android SDK platform 36. The app is the `:relay` module of the `android/` Gradle build and always compiles against the `:hawk-net` source in the same commit.
 
 ```bash
+cd android
+
 # Run pure-JVM unit tests
-./gradlew testDebugUnitTest
+./gradlew :relay:testDebugUnitTest
 
 # Build debug APK
-./gradlew assembleDebug
+./gradlew :relay:assembleDebug
 
 # Build Play Store App Bundle (AAB) and sideloadable release APK
-./gradlew bundleRelease assembleRelease
+./gradlew :relay:bundleRelease :relay:assembleRelease
 ```
+
+Outputs land in `android/relay/build/outputs/`. Tag app releases `relay-v<versionName>`; plain `v*` tags are library releases.
 
 ### Release signing
 
-To sign release builds for Google Play or GitHub Releases, provide either a local `keystore.properties` (gitignored) or environment variables:
+To sign release builds for Google Play or GitHub Releases, provide either `android/relay/keystore.properties` (gitignored) or environment variables:
 
 ```properties
 # keystore.properties (do not commit)
-storeFile=/path/to/upload-keystore.jks
+storeFile=/absolute/path/to/upload-keystore.jks
 storePassword=...
 keyAlias=...
 keyPassword=...

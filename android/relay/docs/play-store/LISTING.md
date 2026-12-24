@@ -29,7 +29,7 @@ From the makers of QRScout — built open-source by Red Hawk Robotics (FRC Team 
 
 ## Privacy Policy URL
 
-`https://github.com/FRC2713/hawk-net-relay/blob/main/PRIVACY.md`
+`https://github.com/FRC2713/hawk-net/blob/main/android/relay/PRIVACY.md`
 
 ## Data Safety Form
 

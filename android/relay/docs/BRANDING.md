@@ -1,6 +1,6 @@
 # HawkNet Relay Branding
 
-Visual identity record for `FRC2713/hawk-net-relay`.
+Visual identity record for the HawkNet Relay app (`android/relay` in `FRC2713/hawk-net`).
 
 ## Consumed `hawk-brand` revision
 
@@ -10,7 +10,7 @@ Visual identity record for `FRC2713/hawk-net-relay`.
 
 ## Palette mapping
 
-Defined in `app/src/main/java/org/frc2713/hawknet/relay/ui/theme/Theme.kt`:
+Defined in `src/main/java/org/frc2713/hawknet/relay/ui/theme/Theme.kt`:
 
 - **True Red (`#BA0C2F`)**: dashboard status panel, primary CTA fill, rule/warning callout rails, syncing status chiclet fill, adaptive launcher icon background.
 - **Charcoal (`#333333`)**: light-mode body text, neutral relay status panel and light-mode control outlines, status chiclet text on Light Teal and Cool Grey 7.
@@ -22,7 +22,7 @@ Defined in `app/src/main/java/org/frc2713/hawknet/relay/ui/theme/Theme.kt`:
 
 ## Typography
 
-All fonts are bundled locally in `app/src/main/res/font/` with zero network font fetching (required by both `hawk-brand` and HawkNet Relay's zero-internet policy):
+All fonts are bundled locally in `src/main/res/font/` with zero network font fetching (required by both `hawk-brand` and HawkNet Relay's zero-internet policy):
 
 - **Barlow Condensed Bold Italic**: uppercase display titles.
 - **Barlow** (`barlow_regular.ttf`, `barlow_semibold.ttf`, `barlow_bold.ttf`, `barlow_bold_italic.ttf`): bold italic major headings, semibold subsections, button labels, and status chiclets.
@@ -33,7 +33,7 @@ Font licenses and the SF Sports Night notice are preserved in `docs/font-license
 
 ## Marks & icons
 
-- `app/src/main/res/drawable/ic_brand_2713_red.xml` and `ic_brand_2713_white.xml` preserve the exact `viewBox` (`0 0 849.61 247.09`), path geometry, and `#BA0C2F` / `#FFFFFF` fills from `hawk-brand/assets/logos/2713-red.svg` and `2713-white.svg`.
+- `src/main/res/drawable/ic_brand_2713_red.xml` and `ic_brand_2713_white.xml` preserve the exact `viewBox` (`0 0 849.61 247.09`), path geometry, and `#BA0C2F` / `#FFFFFF` fills from `hawk-brand/assets/logos/2713-red.svg` and `2713-white.svg`.
 - Rendered exclusively via `BrandNumeralMark`, which enforces the `24.dp` minimum height and half-height (`12.dp`) clear space on all four sides on flat backgrounds.
 
 ## App-specific adaptations

@@ -1,6 +1,8 @@
-# hawk-net-relay-node
+# HawkNet relay node
 
-Battery-powered ESP32-S3 BLE Relay Peer for [FRC2713/hawk-net](https://github.com/FRC2713/hawk-net) v1 (`v1.0.0-alpha.1`).
+Battery-powered ESP32-S3 BLE Relay Peer for [HawkNet](../../README.md) v1.
+
+> **Not yet compatible with current Peers.** This firmware implements the `v1.0.0-alpha.1` wire format, which gzips `RECORD` bodies. Since `v1.0.0-alpha.2`, `RECORD` bodies are raw (see [PROTOCOL.md](../../PROTOCOL.md)), so it can't exchange Records with current Android Peers.
 
 It joins the shared FRC venue BLE Mesh as a pure Relay Peer (zero subscribed Channels), holds opaque encrypted scouting Records in PSRAM, and advertises `BACKBONE` / `PREFERRED` Relay Willingness so nearby Android tablets steer foreign traffic through its external 2.4 GHz antenna. Wi-Fi is compiled out in firmware for FRC venue compliance.
 
@@ -16,7 +18,7 @@ See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/bu
 ## Repository layout
 
 ```text
-hawk-net-relay-node/
+firmware/relay-node/
 ├── components/
 │   └── hawknet_core/       # Portable C++17 v1 wire protocol, framing, PSRAM Relay Buffer, sync engine
 ├── main/                   # ESP-IDF NimBLE BLE transport, battery ADC, LED status, app_main
@@ -59,7 +61,7 @@ idf.py -p /dev/cu.usbmodem* flash monitor
 
 ## Protocol compliance
 
-Implements the byte-exact HawkNet v1 wire specification (`PROTOCOL.md` in `FRC2713/hawk-net`):
+Implements the HawkNet v1 wire format as of `v1.0.0-alpha.1`:
 
 - Canonical 128-bit Service UUID (`27130001-7268-7220-7363-6f7574696e67`), `RX` (`...0002`, Write No-Response), and `TX` (`...0003`, Notify + CCCD).
 - Legacy connectable advertising + 12-byte Service Data Scan Response (`versionAndFlags`, 4-byte `Peer ID`, 7-byte `State Digest`).

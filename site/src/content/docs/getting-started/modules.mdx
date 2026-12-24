@@ -53,5 +53,5 @@ Connects the offline BLE Mesh to HTTP servers whenever a single Peer regains con
 - `UrlConnectionBridgeHttpClient`: zero-dependency JDK `HttpURLConnection` client that enforces `https://` by default, disables automatic redirects, and caps response reads at 4 MB.
 
 <Aside type="note" title="Strictly offline apps">
-If you are building a dedicated offline Relay Peer app (like `FRC2713/hawk-net-relay`), depend only on `:hawk-net` and omit `:hawk-net-bridge`. That keeps `INTERNET` out of your merged `AndroidManifest.xml`.
+If you are building a dedicated offline Relay Peer app (like [HawkNet Relay](https://github.com/FRC2713/hawk-net/tree/main/android/relay)), depend only on `:hawk-net` and omit `:hawk-net-bridge`. That keeps `INTERNET` out of your merged `AndroidManifest.xml`.
 </Aside>

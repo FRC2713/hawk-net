@@ -23,8 +23,9 @@ from xml.sax.saxutils import escape
 PROMO_DIR = Path(__file__).resolve().parent
 PLAY_STORE_DIR = PROMO_DIR.parent
 SCREENSHOTS_DIR = PLAY_STORE_DIR / "screenshots"
-REPO_ROOT = PROMO_DIR.parents[2]
-HAWK_BRAND_DIR = REPO_ROOT.parent / "hawk-brand"
+RELAY_DIR = PROMO_DIR.parents[2]
+# hawk-brand is a sibling checkout of the hawk-net repo root.
+HAWK_BRAND_DIR = PROMO_DIR.parents[5] / "hawk-brand"
 FONTS_DIR = HAWK_BRAND_DIR / "assets" / "fonts"
 CHROME_BIN = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
@@ -719,7 +720,7 @@ def main() -> None:
     for stem, width, height, content in outputs:
         svg_path = PROMO_DIR / f"{stem}.svg"
         svg_path.write_text(content, encoding="utf-8")
-        print(f"Wrote {svg_path.relative_to(REPO_ROOT)} ({len(content.encode('utf-8')):,} bytes)")
+        print(f"Wrote {svg_path.relative_to(RELAY_DIR)} ({len(content.encode('utf-8')):,} bytes)")
 
         if CHROME_BIN.exists():
             png_path = PROMO_DIR / f"{stem}.png"
@@ -734,7 +735,7 @@ def main() -> None:
                 svg_path.as_uri(),
             ]
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            print(f"Wrote {png_path.relative_to(REPO_ROOT)} ({png_path.stat().st_size:,} bytes)")
+            print(f"Wrote {png_path.relative_to(RELAY_DIR)} ({png_path.stat().st_size:,} bytes)")
 
 
 if __name__ == "__main__":

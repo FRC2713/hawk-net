@@ -1,0 +1,27 @@
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'firmware/**'
+      - 'conformance/**'
+      - 'PROTOCOL.md'
+      - '.github/workflows/firmware.yml'
+  pull_request:
+    paths:
+      - 'firmware/**'
+      - 'conformance/**'
+      - 'PROTOCOL.md'
+      - '.github/workflows/firmware.yml'
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
+
+      - name: Run protocol core tests on the host
+        run: make -C firmware/relay-node test
