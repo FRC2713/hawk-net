@@ -1,13 +1,8 @@
 item,qty_per_unit,part,spec,approx_unit_cost_usd,required
-1,1,Seeed Studio XIAO ESP32S3,"ESP32-S3R8, 8 MB OPI PSRAM, 8 MB flash, u.FL connector (not the Sense variant)",7.50,yes
-2,1,2.4 GHz whip antenna,"2.4 GHz, 2-3 dBi, RP-SMA male",3.00,yes
-3,1,u.FL to RP-SMA bulkhead pigtail,"IPEX-1 plug to RP-SMA female bulkhead, 1.13 mm cable, 10-15 cm",2.00,yes
-4,1,Protected 18650 Li-ion cell,"3000-3500 mAh button-top with built-in protection (Nitecore NL1835, Fenix ARB-L18-3500 or similar)",13.00,yes
-5,1,18650 holder with wire leads,"Single cell, fits 70 mm protected button-top cell",2.00,yes
-6,1,Power-path charger,"Adafruit bq24074 USB/DC/Solar charger #4755, or bq24074 board with USB-C and separate battery/load outputs",15.00,yes
-7,1,Mini toggle switch,"MTS-102 style SPDT/SPST, 1/4 in (6 mm) bushing, 2 A+",1.00,yes
-8,2,Resistor 100k ohm,"1%, 1/4 W through-hole",0.05,optional (battery sense)
-9,1,Capacitor 0.1 uF,"Ceramic through-hole, 16 V+",0.10,optional (battery sense)
-10,1,Enclosure,"3D-printed PETG/ABS, 100x55x30 mm inside, with board backstops",4.00,yes
-11,4,Lid screws,"M3 x 8 mm or per enclosure",0.05,yes
-12,1,Double-sided foam tape,"1-2 mm thick, ~10 cm",0.20,yes
+1,1,Seeed Studio XIAO 1.47in IPS Touch Display (ESP32-S3),"SKU 100069905; XIAO ESP32-S3 Plus, ESP32-S3R8, 8 MB OPI PSRAM, 16 MB flash, u.FL jack",19.90,yes
+2,1,1S LiPo battery,"3.7 V, 1000-1200 mAh, built-in protection, JST PH 2.0 mm 2-pin, about 50x34x6 mm or smaller; check polarity",8.00,yes
+3,1,2.4 GHz whip antenna,"2.4 GHz, 2-3 dBi, RP-SMA male",3.00,yes
+4,1,u.FL to RP-SMA bulkhead pigtail,"IPEX-1 plug to RP-SMA female bulkhead, 1.13 mm cable, 10-15 cm",2.00,yes
+5,1,Enclosure,"3D-printed PETG/ABS, about 60x40x25 mm inside, with board backstop",4.00,yes
+6,4,Lid screws,"M3 x 8 mm or per enclosure",0.05,yes
+7,1,Double-sided foam tape,"1-2 mm thick, ~10 cm",0.20,yes
