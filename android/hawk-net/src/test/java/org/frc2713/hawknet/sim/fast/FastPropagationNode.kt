@@ -244,6 +244,10 @@ internal class FastPropagationNode(
     fun hasRecord(channelIdHex: String, uuid: String): Boolean =
         recordsByKey.containsKey(RecordKey(channelIdHex, uuid))
 
+    /** This Peer's copy of a Record (subscribed or in its Relay Buffer), or null. */
+    internal fun storedRecord(channelIdHex: String, uuid: String): FastStoredRecord? =
+        recordsByKey[RecordKey(channelIdHex, uuid)]
+
     fun subscribedLatencies(channelIdHex: String): List<Double> =
         recordsByChannel[channelIdHex]?.values.orEmpty().filterNot { it.isRelayBuffer }
             .map { (it.receivedAtMs - it.createdAtMs).toDouble() }
@@ -748,6 +752,7 @@ internal class FastPropagationNode(
     private fun removeRecord(key: RecordKey) {
         tickets?.received(key, 0)
         val removed = recordsByKey.remove(key) ?: return
+        sim.observer?.onRecordRemoved(index, removed)
         if (!removed.isRelayBuffer) sim.metrics.subscribedRemovals++
         else relayBufferBytes -= removed.wireSizeBytes.toLong()
 

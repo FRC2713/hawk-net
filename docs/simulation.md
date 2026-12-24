@@ -5,6 +5,32 @@ HawkNet ships two deterministic simulators on the same virtual-clock design:
 - **Fast propagation simulator** (`android/hawk-net/src/test/java/org/frc2713/hawknet/sim/fast/`, task `:hawk-net:fastSimRun`): separates propagation from payload crypto, compression, wire framing, and coroutines. It directly executes the real production propagation classes (`PeerTracker`, `ManifestReconciler`, `EncounterTable`, `SyncCandidateScorer`, `TrickleController`, `RelayWillingnessResolver`, and exact Relay Buffer eviction rules) on a single-threaded discrete-event queue with O(degree) neighbor topologies. Use it for rapid iteration on routing, candidate scoring, tie-breaking, and venue-scale parameter sweeps.
 - **Full-stack Layer 1 Mesh simulator** (`android/hawk-net/src/test/java/org/frc2713/hawknet/sim/`, task `:hawk-net:simRun`): runs full `MeshEngine` code (including DEFLATE, AES-256-GCM, GZIP/CRC32 framing, MTU chunking, coroutines, and fault injection) for hundreds or thousands of Peers on one virtual clock, in one JVM. Every run is deterministic: the same scenario, Peer count, seed, duration, radio, fault flag and commit replay the same event trace. [simulation-metrics.md](simulation-metrics.md) is the reference for the runner flags, the invariants and the metrics JSON. [research/venue-scale-simulation.md](research/venue-scale-simulation.md) explains why the simulator exists.
 
+## Sim Studio: lay out a venue and watch Records spread
+
+```sh
+cd android
+./gradlew :hawk-net:simStudio            # then open http://localhost:2713; -Pport=N picks another port
+```
+
+Sim Studio is a local web app on the fast propagation simulator. It shows the venue from above, with a circle for each Peer. You can edit while it runs:
+
+- **Peers:** click to place a team with a scout, team members, Relay Peers or backbone relays, one or several per click. Drag to move them. Double-click a subscribed Peer, or use **Publish**, to publish a Record.
+- **Paths:** draw a freehand route and set how many people follow it, their group size, speed, pauses and stray distance. Groups keep to the right, wait for stragglers and gather where they stop. A path can release groups after each match, which is how drive teams move.
+- **Matches:** when a match ends, every scout publishes one Record within 43 seconds and waiting groups set off.
+- **Following a Record:** pick one to see who has it, who is carrying it and who still waits. Red arrows show the hand-offs that led to a subscriber, drawn where they happened, and teal trails show where it was carried on foot. Point at a Peer to see only its route. The panel shows subscribers reached over time, the first teammate reached in each place, and how the last run compared.
+- **Keyboard:** with the map focused, `.` and `,` step through Peers, the arrow keys move the selected ones (Shift for 5 m), and Enter publishes.
+
+A dark line is an open Sync Session. A thin grey line joins two Peers that have synced and are still in radio range. Trails are smoothed towards the middle of the path, so read them as routes rather than exact footsteps. Walked distances are straight lines between getting the Record and passing it on. Layouts save to and load from JSON files. They hold no Records, and the server keeps nothing when it stops. A layout and seed replay the same run at any playback speed, as long as nothing is edited during the run.
+
+Limits to keep in mind:
+
+- The radio numbers are the uncalibrated `DenseRadioParams`, so compare layouts and routing options with each other and do not read delivery times as predictions.
+- Areas are labels. They do not block radio, so separate rooms by distance.
+- Like `fastSimRun`, a Sync Session that has started completes or drops by the radio model even if a Peer walks out of range partway through.
+- How people move is a plausible guess and has not been measured at an event.
+
+The code is in `sim/studio/` (`StudioWorld` runs the scene, `StudioCrowd` moves people, `StudioServer` serves the page) with the page in `src/test/resources/sim-studio/`. The server listens on loopback only.
+
 ## Rapid iteration with the fast propagation simulator
 
 ```sh

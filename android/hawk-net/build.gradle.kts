@@ -89,6 +89,20 @@ tasks.register<JavaExec>("simReport") {
     args(listOf("in", "baseline", "out").mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } })
 }
 
+// Interactive web app on the fast propagation simulator: place Peers, draw the paths people walk, watch Records spread.
+//   ./gradlew :hawk-net:simStudio [-Pport=2713]     then open http://localhost:2713
+tasks.register<JavaExec>("simStudio") {
+    group = "verification"
+    description = "Serves Sim Studio, the interactive Mesh simulator web app, on localhost until stopped."
+    dependsOn("compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac", "processDebugUnitTestJavaRes")
+    val unitTest = tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }
+    classpath = files(provider { unitTest.map { it.testClassesDirs + it.classpath } })
+    mainClass.set("org.frc2713.hawknet.sim.studio.StudioServer")
+    maxHeapSize = "2g"
+    workingDir = projectDir
+    args(listOf("port").mapNotNull { name -> providers.gradleProperty(name).orNull?.let { "-P$name=$it" } })
+}
+
 dependencies {
     implementation(libs.bundles.room)
     ksp(libs.androidx.room.compiler)
