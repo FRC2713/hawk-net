@@ -102,9 +102,30 @@ internal object ManifestReconciler {
         return if (senderSubscribed && reset != null) minOf(storedHopCount, reset) else storedHopCount
     }
 
-    /** [envelope] as it goes out on the wire: its hop count after [sendHopCount]. */
-    fun forSending(envelope: StoredEnvelope, routing: RoutingOptions): StoredEnvelope {
-        val hops = sendHopCount(envelope.hopCount, !envelope.isRelayBuffer, routing)
+    /**
+     * [sendHopCount] for a Peer whose first local advertisement was at [firstSeenMs]. With
+     * [RoutingOptions.contactHopReset] on, meeting a Peer after the Record arrived restarts Focus, so hops used in
+     * one crowd do not strand the Record in the next. Both timestamps come from the sender's clock.
+     */
+    fun contactHopCount(
+        storedHopCount: Int,
+        senderSubscribed: Boolean,
+        receivedAtMs: Long,
+        firstSeenMs: Long?,
+        routing: RoutingOptions,
+    ): Int {
+        val hops = sendHopCount(storedHopCount, senderSubscribed, routing)
+        val newContact = routing.contactHopReset && firstSeenMs != null && firstSeenMs > receivedAtMs
+        return if (newContact) minOf(hops, HawkNetProtocol.SPRAY_MAX_HOPS + 1) else hops
+    }
+
+    /** With [RoutingOptions.skipLastHop] on, true when a non-subscriber would have to discard the Record on arrival. */
+    fun isWastedLastHop(sendHopCount: Int, envelopeMaxHops: Int, remoteChannel: ChannelManifest?, routing: RoutingOptions): Boolean =
+        routing.skipLastHop && remoteChannel?.isSubscribed != true && sendHopCount + 1 >= envelopeMaxHops
+
+    /** [envelope] as it goes out on the wire: its hop count after [contactHopCount]. */
+    fun forSending(envelope: StoredEnvelope, routing: RoutingOptions, firstSeenMs: Long? = null): StoredEnvelope {
+        val hops = contactHopCount(envelope.hopCount, !envelope.isRelayBuffer, envelope.receivedAtMs, firstSeenMs, routing)
         return if (hops == envelope.hopCount) envelope else envelope.copy(hopCount = hops)
     }
 
@@ -114,11 +135,13 @@ internal object ManifestReconciler {
         nowMs: Long,
         config: RelayBufferConfig,
         routing: RoutingOptions = RoutingOptions(),
+        firstSeenMs: Long? = null,
     ): Boolean {
         val remoteChannel = remoteManifest?.firstOrNull { it.channelIdHex == stored.channelIdHex }
         if (isMemberSyncServe(!stored.isRelayBuffer, remoteChannel, routing)) return true
-        val envelope = forSending(stored, routing)
+        val envelope = forSending(stored, routing, firstSeenMs)
         if (!isForwardable(envelope, nowMs, config)) return false
+        if (remoteManifest != null && isWastedLastHop(envelope.hopCount, envelope.maxHops, remoteChannel, routing)) return false
         if (routing.copyTickets || envelope.hopCount <= HawkNetProtocol.SPRAY_MAX_HOPS) return true
         if (remoteManifest == null) return true
         if (remoteChannel == null) return false

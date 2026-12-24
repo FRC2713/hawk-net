@@ -88,6 +88,9 @@ The dense parameters are uncalibrated placeholders until the device bench measur
 | `anchors` | #82 | Exchange up to four Anchor gradients per Foreign Channel. Combine with `focus-ranked` or `focus-strict` for progress toward any Anchor. |
 | `focus-ranked` | #81 | Prefer progress and cap non-progress Focus at three recipients per holder and Record. |
 | `focus-adaptive` | Experiment | Use strict Focus in a stable neighbourhood and temporarily rank fallback transfers after discovering new Peers. |
+| `focus-reserved` | Experiment | Adaptive Focus, with a relay's last fallback slot kept for a Peer first seen after the Record arrived. |
+| `contact-reset` | Experiment | Send a Record with a hop count of at most 3 to a Peer first seen after that Record arrived. |
+| `skip-last-hop` | Experiment | Do not send a Record to a non-subscriber that would store it at the hop limit and so discard it. |
 | `focus-strict` | #81 | Reference variant that drops all non-progress Focus transfers to non-subscribers. |
 | `hop-limit-<n>` | #80 | Replaces the hop limit (`RelayBufferConfig.maxHops`, default 8) with `n`, and this Peer's publishes carry `n` as their Envelope `maxHops`. For sweeping the limit. |
 
@@ -542,6 +545,15 @@ departure every 140 seconds. The cycle is already running at time zero. Travel
 at 1.4 m/s between random points in the two zones leaves the remaining time
 for dwell. This changes starting phases, destinations and dwell together.
 
+Judge routing changes on random `stands-to-pit`. Real attendees do not leave on
+a timetable, so the staggered schedule is only a tool for isolating what happens
+after a contact. Its delivery figures do not predict an event. Some Records in
+the random runs have no radio path to the pit before the run ends, and routing
+cannot fix that. At an event those Records need more people walking, or enough
+Peers near the stands to relay across the gap. Change walker counts, Peer
+positions or the gap only to match what we observe at events, never to make a
+routing option pass.
+
 Run from `android/`. Both scenario names also work with `fastSimRun`.
 
 ```sh
@@ -653,6 +665,91 @@ that reserved on every holder reached 701 pairs on time and 738 by run end,
 with 2.69% higher mean cost than Adaptive Focus. Keep the reservation
 experimental. The gain is small and the staggered runs together lost one
 on-time pair. Test more seeds before adopting it.
+
+### Distribution within the pit
+
+Some Records crossed the gap promptly and then stalled among pit Peers. In the
+six staggered runs above (Adaptive and reserved Focus, seeds 5 to 7), nine
+Records took more than 15 s to go from their first pit copy to their last pit
+subscriber. All nine entered the pit with five to seven hops already used in
+the stands, and seven of them entered at hop 7. A relay holding a hop 7 copy can
+only pass it straight to a subscriber. Any other Peer would store it at hop 8,
+so it discards the Record on arrival. It then asks again at the next session.
+
+Two experimental options address this. Neither changes the wire format.
+
+- `contact-reset`: a relay sends a Record with a hop count of at most 3 to a
+  Peer whose first local advertisement is later than the relay's receipt of that
+  Record. This is the test `focus-reserved` uses, and both timestamps come from
+  the sender's clock. TTL, Copy Tickets and the fallback limit still apply.
+- `skip-last-hop`: a sender withholds a Record from a non-subscriber that would
+  store it at the Envelope's `maxHops`. That Peer must reject it, so the only
+  thing lost is the transfer.
+
+`hop-limit-10`, `hop-limit-12` and `hop-limit-16` test the simpler alternative.
+Reproduce from `android/`:
+
+```sh
+base=member-sync,hop-reset,focus-adaptive,anchors,copy-tickets,compact-manifest,compact-want,coalesce-sync
+for extra in none contact-reset skip-last-hop contact-reset,skip-last-hop hop-limit-12; do
+  for scenario in stands-to-pit-staggered stands-to-pit; do
+    ./gradlew :hawk-net:simRun -Pscenario="$scenario" -Ppeers=300 -Pseeds=1..20 -Pradio=dense -Pjson=all -Pout="build/pit/$scenario/$extra" -Prouting="$base,$extra"
+  done
+  ./gradlew :hawk-net:simRun -Pscenario=dense-crowd-routing -Ppeers=1000 -Pseeds=1..20 -Pradio=dense -Pjson=all -Pout="build/crowd/$extra" -Prouting="$base,$extra"
+done
+```
+
+**Random walkers.** This is the result that counts. In `stands-to-pit`, 300
+Peers, dense radio, seeds 1 to 20, the pair reduced bytes per delivery by 4.5%
+but did not improve timeliness. 2,248 of 2,596 pairs were on time against 2,250,
+and 2,510 were delivered against 2,509. Six seeds got worse and seven got
+better. Walker timing is the limit. Even instant forwarding reaches 2,394 on
+time and 2,527 by run end.
+
+**Staggered walkers, diagnostic only.** This schedule removes most of the wait
+for a walker, which exposes the delay inside the pit.
+`stands-to-pit-staggered`, 300 Peers, dense radio, seeds 1 to 20. "Slow
+crossings" are Records that took more than 15 s from first pit copy to last pit
+subscriber, out of 1,320. Every configuration delivered all 2,596 pit pairs by
+run end. Bytes per delivery is the mean over seeds.
+
+| Added to Adaptive Focus | On time | Slow crossings | Longest crossing | Bytes per delivery |
+|---|---:|---:|---:|---:|
+| Nothing | 2,588 | 55 | 152 s | 568,159 |
+| `contact-reset` | 2,595 | 5 | 17 s | 552,050 (−2.8%) |
+| `skip-last-hop` | 2,594 | 44 | 149 s | 550,701 (−3.1%) |
+| Both | 2,596 | 12 | 19 s | 542,663 (−4.5%) |
+| `hop-limit-10` | 2,594 | 6 | 24 s | 540,915 (−4.8%) |
+| `hop-limit-12` | 2,596 | 0 | 15 s | 536,792 (−5.5%) |
+| `hop-limit-16` | 2,596 | 4 | 16 s | 535,552 (−5.7%) |
+
+**Static crowd.** A higher limit looks best above, but it costs too much here.
+`dense-crowd-routing`, 1,000 Peers, dense radio. Every run delivered all pairs.
+
+| Added to Adaptive Focus | Seeds | Bytes per delivery | Change on the same seeds |
+|---|---|---:|---:|
+| `hop-limit-10` | 1 to 5 | 9,032 | +22.8% |
+| `hop-limit-12` | 1 to 5 | 9,837 | +33.7% |
+| `contact-reset` | 1 to 5 | 7,355 | none, trace hashes identical |
+| Both new options | 1 to 20 | 6,153 | −12.2% |
+
+`contact-reset` does nothing in these crowds because no Peer appears after a
+Record does. The saving there comes from `skip-last-hop`.
+
+Against v1, the pair's bytes per delivery are 21% lower in the dense crowd
+(6,153 vs 7,787) and 3% higher in random `stands-to-pit` (587 KB vs 568 KB). p95
+Relay Buffer use is 2% higher (710 vs 696 bytes) and unchanged (211 KB). Both
+scenarios are inside the +10% cost margins in #85.
+
+In the [seed 7 comparison](simulation-reports/stands-to-pit-staggered-p300-s7-dense-contact-vs-adaptive.html),
+Peer 111's Record reaches its three pit subscribers within 200 s of publication
+instead of 470 s. Walker 297 now hands it into the pit at hop 3.
+
+Prefer the pair to a higher limit. Known gaps: `contact-reset` treats a Peer that
+expired and came back as new, so a lossy radio could trigger it without
+movement. A Record can also travel more than eight hops in total. Relays keep one
+copy per Record and drop it at TTL, which bounds the spread. The pair has not been
+run with injected faults, or in `stands-to-pit` at 1,000 Peers.
 
 ## Propagation reports (#88)
 

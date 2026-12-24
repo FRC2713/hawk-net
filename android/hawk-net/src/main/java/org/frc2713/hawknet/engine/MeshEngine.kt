@@ -490,6 +490,8 @@ internal class MeshEngine(
         val preSessionGradients = encounterTable.gradientsSnapshot(clock())
         var local = emptyList<ChannelManifest>()
         var focus: FocusSession? = null
+        fun remotePeer() = peerIdHex ?: peerTracker.snapshot().firstOrNull { it.address == remoteAddress }?.peerIdHex
+        fun firstSeenMs() = remotePeer()?.let { peerTracker[it]?.firstSeenMs }
         return MeshSyncCallbacks(
             getLocalManifestSnapshot = { buildLocalManifestSnapshot().also { local = it.manifest } },
             computeWantedUuids = { remote -> computeWantedUuids(remote, focus) },
@@ -499,14 +501,12 @@ internal class MeshEngine(
             tickets = tickets,
             gradients = preSessionGradients,
             focusSession = { focus },
-            getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote) },
+            getForwardableEnvelopes = { uuids, remote -> getForwardableEnvelopesInOrder(uuids, remote, firstSeenMs()) },
             onRemoteManifest = { remote ->
                 if (config.routing.focus != FocusMode.OFF) {
-                    val peer = peerIdHex ?: peerTracker.snapshot().firstOrNull { it.address == remoteAddress }?.peerIdHex
                     val mode = peerTracker.focusMode(config.routing.focus, clock())
                     focus = FocusSession(
-                        mode, focusHistory, peer ?: remoteAddress, local, remote,
-                        peer?.let { peerTracker[it]?.firstSeenMs },
+                        mode, focusHistory, remotePeer() ?: remoteAddress, local, remote, firstSeenMs(),
                     )
                 }
                 recordRemoteManifest(
@@ -592,6 +592,7 @@ internal class MeshEngine(
     private suspend fun getForwardableEnvelopesInOrder(
         uuids: List<String>,
         remoteManifest: List<ChannelManifest>,
+        firstSeenMs: Long?,
     ): List<StoredEnvelope> {
         if (uuids.isEmpty()) return emptyList()
         val uniqueUuids = MeshSyncSession.normalizeWantedUuids(uuids)
@@ -602,9 +603,9 @@ internal class MeshEngine(
         for (uuid in uniqueUuids) {
             val matches = byUuid[uuid] ?: continue
             val forwardable = matches.filter { env ->
-                ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig, config.routing)
+                ManifestReconciler.isForwardableToRemote(env, remoteManifest, now, effectiveConfig, config.routing, firstSeenMs)
             }
-            val outgoing = forwardable.map { ManifestReconciler.forSending(it, config.routing) }
+            val outgoing = forwardable.map { ManifestReconciler.forSending(it, config.routing, firstSeenMs) }
             if (outgoing.size <= 1) {
                 result.addAll(outgoing)
             } else {
