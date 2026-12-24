@@ -323,6 +323,10 @@ internal data class RoutingOptions(
     val compactManifest: Boolean = false,
     val compactWant: Boolean = false,
     val coalesceSync: Boolean = false,
+    /** A relay sends a Record to a Peer first seen after that Record arrived with at most the Focus hop count. */
+    val contactHopReset: Boolean = false,
+    /** Never send a Record to a non-subscriber that would have to store it at the Envelope's hop limit. */
+    val skipLastHop: Boolean = false,
 ) {
     init {
         require(!sharedAnchors || anchors) { "shared-anchors requires anchors" }
@@ -354,6 +358,8 @@ internal data class RoutingOptions(
             "focus-strict" to { it.copy(focus = FocusMode.STRICT) },
             "member-sync" to { it.copy(memberSyncIgnoresHopLimit = true) },
             "hop-reset" to { it.copy(subscriberHopReset = HawkNetProtocol.SPRAY_MAX_HOPS + 1) },
+            "contact-reset" to { it.copy(contactHopReset = true) },
+            "skip-last-hop" to { it.copy(skipLastHop = true) },
             "hop-reset-0" to { it.copy(subscriberHopReset = 0) },
         )
 
@@ -397,6 +403,8 @@ internal data class RoutingOptions(
         if (copyTickets) add("copy-tickets")
         if (anchors) add("anchors")
         if (sharedAnchors) add("shared-anchors")
+        if (contactHopReset) add("contact-reset")
+        if (skipLastHop) add("skip-last-hop")
         hopLimit?.let { add("$HOP_LIMIT_PREFIX$it") }
     }.ifEmpty { listOf("none") }.joinToString(",")
 }
