@@ -17,9 +17,11 @@ SyncSession::SyncSession(
       store_(store),
       send_frame_(std::move(send_frame)) {}
 
-void SyncSession::send_message(FrameType type, const std::vector<uint8_t>& raw, bool use_stored_blocks) {
+void SyncSession::send_message(FrameType type, const std::vector<uint8_t>& raw) {
     std::vector<uint8_t> body;
-    if (!encode_compressed_body(raw, body, use_stored_blocks)) {
+    if (type == FrameType::RECORD) {
+        body = encode_raw_body(raw);
+    } else if (!encode_compressed_body(raw, body)) {
         return;
     }
     auto frames = chunk_message(type, next_transfer_id_++, body, mtu_);
@@ -42,7 +44,7 @@ void SyncSession::start(int64_t now_ms) {
     if (is_initiator_ && !sent_manifest_) {
         sent_manifest_ = true;
         auto m = store_.build_manifest(now_ms);
-        send_message(FrameType::MANIFEST, encode_manifest(m), false);
+        send_message(FrameType::MANIFEST, encode_manifest(m));
     }
 }
 
@@ -59,6 +61,13 @@ bool SyncSession::on_frame(const uint8_t* data, size_t len, int64_t now_ms) {
     }
 
     std::vector<uint8_t> raw;
+    if (msg.frame_type == FrameType::RECORD) {
+        // A corrupt RECORD is dropped without ending the Sync Session (PROTOCOL.md Section 3).
+        if (decode_raw_body(msg.body, raw)) {
+            handle_record(raw, now_ms);
+        }
+        return true;
+    }
     if (!decode_compressed_body(msg.body, raw, MAX_DECOMPRESSED_BYTES)) {
         return false;
     }
@@ -77,11 +86,8 @@ bool SyncSession::on_frame(const uint8_t* data, size_t len, int64_t now_ms) {
             handle_want(raw, now_ms);
             break;
         case FrameType::RECORD:
-            handle_record(raw, now_ms);
-            break;
         case FrameType::SYNC_DONE:
-            remote_done_ = true;
-            break;
+            break;  // Handled above.
     }
     return true;
 }
@@ -105,13 +111,13 @@ void SyncSession::handle_manifest(const std::vector<uint8_t>& raw, int64_t now_m
     if (!sent_manifest_) {
         sent_manifest_ = true;
         auto local_m = store_.build_manifest(now_ms);
-        send_message(FrameType::MANIFEST, encode_manifest(local_m), false);
+        send_message(FrameType::MANIFEST, encode_manifest(local_m));
     }
 
     auto bucket_reqs = store_.compute_bucket_requests(remote_manifest_, now_ms);
     if (!bucket_reqs.empty()) {
         awaiting_bucket_uuids_ = true;
-        send_message(FrameType::BUCKET_REQ, encode_bucket_req(bucket_reqs), false);
+        send_message(FrameType::BUCKET_REQ, encode_bucket_req(bucket_reqs));
     } else {
         send_want_from_remote_manifest(now_ms);
     }
@@ -121,7 +127,7 @@ void SyncSession::handle_bucket_req(const std::vector<uint8_t>& raw, int64_t now
     auto reqs_opt = decode_bucket_req(raw);
     if (!reqs_opt.has_value()) return;
     auto entries = store_.answer_bucket_requests(*reqs_opt, now_ms);
-    send_message(FrameType::BUCKET_UUIDS, encode_bucket_uuids(entries), false);
+    send_message(FrameType::BUCKET_UUIDS, encode_bucket_uuids(entries));
 }
 
 void SyncSession::handle_bucket_uuids(const std::vector<uint8_t>& raw, int64_t now_ms) {
@@ -144,7 +150,7 @@ void SyncSession::handle_bucket_uuids(const std::vector<uint8_t>& raw, int64_t n
 
 void SyncSession::send_want_from_remote_manifest(int64_t now_ms) {
     auto want_uuids = store_.compute_want(remote_manifest_, now_ms);
-    send_message(FrameType::WANT, encode_want(want_uuids), false);
+    send_message(FrameType::WANT, encode_want(want_uuids));
 }
 
 void SyncSession::handle_want(const std::vector<uint8_t>& raw, int64_t now_ms) {
@@ -157,8 +163,7 @@ void SyncSession::handle_want(const std::vector<uint8_t>& raw, int64_t now_ms) {
         if (rec_opt->hop_count >= 3 && !remote_has_grad) {
             continue;
         }
-        // Outbound RECORD uses uncompressed stored-block gzip (ciphertext is incompressible).
-        send_message(FrameType::RECORD, encode_envelope(*rec_opt), true);
+        send_message(FrameType::RECORD, encode_envelope(*rec_opt));
         sent_records_++;
     }
     send_sync_done();

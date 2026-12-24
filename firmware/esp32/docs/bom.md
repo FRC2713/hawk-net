@@ -44,4 +44,4 @@ Plug any USB charger or power bank into the board's USB-C port with the power sw
 - Digital multimeter (DC volts), for checking battery polarity and voltage
 - Inline USB power meter (optional, about $10): measures the unit's real current draw
 - Drill with a 6.5 mm (or 1/4 in) bit and a small file, if not printing the cutouts
-- A computer with PlatformIO or ESP-IDF v5.x installed (see the [README](../README.md#building-and-flashing-firmware))
+- A computer with PlatformIO or ESP-IDF v6.1 installed (see the [README](../README.md#building-and-flashing-firmware))

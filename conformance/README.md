@@ -12,12 +12,14 @@ These files are the shared test data every HawkNet implementation must pass, wha
 | `vectors/passphrase-kdf.json` | Passphrase → 32-byte key (PBKDF2-HMAC-SHA256, 600,000 iterations) and 8-byte `channelId` | §4 Cryptography and opaque Channel IDs |
 | `vectors/channel-digest.json` | 8-byte `channelDigest` and all 16 Manifest bucket hashes | §6 Bucketed Manifests and Sync Session flow |
 | `vectors/bucket-index.json` | Which Manifest bucket (`0..15`) a Record UUID maps to | §6 Bucketed Manifests and Sync Session flow |
+| `vectors/record-message.json` | Binary Envelope, uncompressed `CRC32 \|\| Envelope` body, and MTU framing of `RECORD` | §3 framing, §5 Binary Envelope format |
 
 Each file is JSON with `spec`, `description`, and a `cases` array. All byte strings are lowercase hex. UUID test cases include unsorted lists so sorting behavior is verified too.
 
 ## Using them
 
 - **Android:** `ConformanceVectorsTest` in `android/hawk-net` runs every file as part of `cd android && ./gradlew testDebugUnitTest`.
+- **ESP32 firmware:** `make -C firmware/esp32 test` runs every file on the host except `passphrase-kdf.json`, because a Relay Peer never holds Channel keys.
 - **Other platforms:** Point your test suite directly at `conformance/vectors/` (or pin a tagged release) rather than copying the JSON files by hand, so new cases are picked up automatically.
 
 ## Regenerating and verifying
@@ -33,4 +35,4 @@ When the wire format changes, update `PROTOCOL.md`, the generator, and the vecto
 
 ## Not covered yet
 
-Standalone random-key `channelId` derivation, AES-256-GCM Envelope encryption with AAD and raw DEFLATE, binary `RECORD`/`MANIFEST`/`WANT`/`BUCKET_REQ`/`BUCKET_UUIDS` encoding, MTU framing with CRC32, and Channel Invite URI parsing.
+Standalone random-key `channelId` derivation, AES-256-GCM Envelope encryption with AAD and raw DEFLATE, binary `MANIFEST`/`WANT`/`BUCKET_REQ`/`BUCKET_UUIDS` encoding and their gzipped bodies, and Channel Invite URI parsing.

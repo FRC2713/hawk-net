@@ -100,6 +100,35 @@ class ConformanceVectorsTest {
     }
 
     @Test
+    fun recordMessageEncodesAndDecodes() {
+        for (case in cases("record-message.json")) {
+            val name = case.getString("name")
+            val envelope = RecordEnvelope(
+                flags = case.getInt("envelopeFlags"),
+                channelId = HawkNetProtocol.fromHex(case.getString("channelId")),
+                uuid = case.getString("uuid"),
+                createdAtMs = case.getLong("createdAtMs"),
+                ttlSec = case.getInt("ttlSec"),
+                maxHops = case.getInt("maxHops"),
+                hopCount = case.getInt("hopCount"),
+                payloadBytes = HawkNetProtocol.fromHex(case.getString("payload")),
+            )
+            val expectedFrames = case.getJSONArray("frames").strings()
+            assertEquals(name, case.getString("envelope"), HawkNetProtocol.toHex(envelope.toWireBytes()))
+            assertEquals(
+                name,
+                expectedFrames,
+                FrameCodec.encode(HawkNetMessage.Record(envelope), case.getInt("transferId"), case.getInt("mtu"))
+                    .map(HawkNetProtocol::toHex),
+            )
+
+            val reassembler = FrameReassembler()
+            val decoded = expectedFrames.mapNotNull { reassembler.onFrame(HawkNetProtocol.fromHex(it)) }.single()
+            assertEquals(name, HawkNetMessage.Record(envelope), decoded)
+        }
+    }
+
+    @Test
     fun passphraseKdf() {
         for (case in cases("passphrase-kdf.json")) {
             val passphrase = case.getString("passphrase")

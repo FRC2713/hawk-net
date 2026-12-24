@@ -74,7 +74,7 @@ std::optional<CompleteMessage> FrameReassembler::feed(const uint8_t* data, size_
     uint16_t chunk_idx = (static_cast<uint16_t>(data[4]) << 8) | data[5];
     uint16_t total_chunks = (static_cast<uint16_t>(data[6]) << 8) | data[7];
 
-    if (total_chunks == 0 || chunk_idx >= total_chunks) {
+    if (total_chunks == 0 || total_chunks > MAX_CHUNKS_PER_TRANSFER || chunk_idx >= total_chunks) {
         return std::nullopt;
     }
 

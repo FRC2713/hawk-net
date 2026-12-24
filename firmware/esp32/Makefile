@@ -10,14 +10,21 @@ CORE_SRCS := \
 	components/hawknet_core/src/sync_session.cpp
 
 TEST_BIN := test_host/hawknet_tests
+CONFORMANCE_BIN := test_host/conformance_tests
+VECTORS := ../../conformance/vectors
+HEADERS := $(wildcard components/hawknet_core/include/hawknet/*.hpp test_host/*.hpp)
 
 .PHONY: test clean
 
-test: $(TEST_BIN)
+test: $(TEST_BIN) $(CONFORMANCE_BIN)
 	./$(TEST_BIN)
+	./$(CONFORMANCE_BIN) $(VECTORS)
 
-$(TEST_BIN): $(CORE_SRCS) test_host/test_protocol.cpp
-	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDFLAGS)
+$(TEST_BIN): $(CORE_SRCS) test_host/test_protocol.cpp $(HEADERS)
+	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@ $(LDFLAGS)
+
+$(CONFORMANCE_BIN): $(CORE_SRCS) test_host/test_conformance.cpp $(HEADERS)
+	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@ $(LDFLAGS)
 
 clean:
-	rm -f $(TEST_BIN)
+	rm -f $(TEST_BIN) $(CONFORMANCE_BIN)
