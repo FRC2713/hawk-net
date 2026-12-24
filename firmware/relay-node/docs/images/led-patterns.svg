@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 290" width="900" height="290" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
   <rect width="900" height="290" fill="#FFFFFF"/>
   <text x="30" y="40" font-size="22" font-weight="700" font-style="italic">STATUS LED PATTERNS</text>
-  <text x="30" y="62" fill="#555">Orange user LED on the XIAO. Up = LED on. The firmware updates the LED every 0.5 s.</text>
+  <text x="30" y="62" fill="#555">User LED on the XIAO module (GPIO21). Up = LED on. The firmware updates the LED every 0.5 s.</text>
 
   <!-- axis -->
   <g stroke="#E0E0E0">

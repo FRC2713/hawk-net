@@ -2,61 +2,46 @@
 
 Parts for one Relay Peer unit. Prices are rough USD per unit at small quantities; check current pricing before ordering. An orderable copy of this table lives in [bom.csv](bom.csv).
 
-Estimated cost: **about $45 to $50 per unit**, plus filament for the enclosure.
+Estimated cost: **about $38 per unit**, plus filament for the enclosure.
 
-The unit runs on an internal 18650 cell and charges from any USB charger or power bank. Its power-path charger runs the unit from USB whenever a cable is plugged in and switches back to the cell when it's unplugged, so you can charge it at any time without turning it off.
+The electronics are one Seeed board: the XIAO 1.47" IPS Touch Display, which is a XIAO ESP32-S3 Plus soldered to a carrier with a display, microSD slot, battery socket, power switch, and battery-voltage divider. Its USB-C port charges the LiPo and flashes the firmware. There's no soldering. See [hardware.md](hardware.md#power) for how charging works.
 
 ## Electronics
 
 | # | Qty | Part | Spec to match | Approx. | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 1 | Seeed Studio XIAO ESP32S3 | ESP32-S3R8, 8 MB OPI PSRAM, 8 MB flash, u.FL antenna connector | $7.50 | The plain XIAO ESP32S3, not the Sense. The Sense also works but adds a camera you don't need. |
-| 2 | 1 | 2.4 GHz whip antenna | 2.4 GHz, 2 to 3 dBi, **RP-SMA male** | $3 | Most "Wi-Fi antennas" are RP-SMA. Whatever you buy, item 3 must be the mating gender. |
-| 3 | 1 | u.FL to RP-SMA bulkhead pigtail | u.FL / IPEX-1 plug to **RP-SMA female** bulkhead, 1.13 mm cable, 10 to 15 cm | $2 | Must be IPEX-1 (u.FL), not IPEX-4 / MHF4. Comes with a nut and lock washer. |
-| 4 | 1 | **Protected** 18650 Li-ion cell | 3000 to 3500 mAh, button-top with a built-in protection circuit (Nitecore NL1835, Fenix ARB-L18-3500, or similar) | $13 | **Must be protected.** The charger has no low-voltage cutoff, so the cell's own protection is what stops over-discharge. Protected cells are about 69 to 70 mm long. Buy from a battery or flashlight specialist. |
-| 5 | 1 | Single 18650 holder with wire leads | Fits a 70 mm protected button-top cell | $2 | Many cheap holders are too short for protected cells. Check the listing or test-fit. |
-| 6 | 1 | Power-path charger | Adafruit bq24074 Universal USB/DC/Solar charger (#4755), or another bq24074 board with USB-C input and separate battery and load outputs | $15 | Defaults are right: 1 A charge, output runs from USB when present. No jumpers to change. |
-| 7 | 1 | Mini toggle switch | SPDT or SPST, MTS-102 style, 1/4 in (6 mm) threaded bushing, rated 2 A or more | $1 | Mounts in a drilled 6.5 mm hole. |
-| 8 | 2 | Resistor | 100k ohm, 1%, 1/4 W through-hole | $0.10 | Battery voltage divider. 200k ohm also works and draws less. |
-| 9 | 1 | Capacitor | 0.1 uF (100 nF) ceramic, through-hole, 16 V or higher | $0.10 | Filters the ADC input. |
+| 1 | 1 | Seeed Studio XIAO 1.47" IPS Touch Display (ESP32-S3) | SKU 100069905. ESP32-S3R8, 8 MB OPI PSRAM, 16 MB flash, u.FL antenna jack | $19.90 | **Seeed.** Sold as "1.47 Inch Touch Display Powered by XIAO ESP32-S3 Plus". Ships with a small FPC antenna. Don't get the 1.14" or 0.96" versions; this guide only covers the 1.47". |
+| 2 | 1 | 1S LiPo battery | 3.7 V, **1000 to 1200 mAh**, built-in protection circuit, **JST PH 2.0 mm** 2-pin plug, about 50 x 34 x 6 mm or smaller (503450 / 603450 size) | $8 | **Must have a protection circuit.** Neither board has one. **Check plug polarity** against the `+` / `−` marks by the board's battery socket before plugging in; vendors wire these plugs both ways. Bigger cells take longer to charge than one night; see [hardware.md](hardware.md#battery-size). |
+| 3 | 1 | 2.4 GHz whip antenna | 2.4 GHz, 2 to 3 dBi, **RP-SMA male** | $3 | Most "Wi-Fi antennas" are RP-SMA. Whatever you buy, item 4 must be the mating gender. |
+| 4 | 1 | u.FL to RP-SMA bulkhead pigtail | u.FL / IPEX-1 plug to **RP-SMA female** bulkhead, 1.13 mm cable, 10 to 15 cm | $2 | Must be IPEX-1 (u.FL), not IPEX-4 / MHF4. Comes with a nut and lock washer. |
 
-Items 8 and 9 are optional. Without them the firmware leaves battery sensing off and always advertises `BACKBONE`. With them, the unit backs off relay duty as the cell runs down, and goes back to `BACKBONE` whenever it's plugged in (see [hardware.md](hardware.md#relay-willingness)).
+**Want every part from Seeed?** The FPC antenna that ships with the board can replace items 3 and 4. It fits inside the enclosure and needs no lid hole, but expect less range than an upright external whip. A relay node lives or dies on range, so the whip is the default.
+
+The microSD slot, touchscreen, buttons, microphone, and IMU aren't used by the current firmware. No microSD card is needed.
 
 ## Mechanical
 
 | # | Qty | Part | Spec | Approx. | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 10 | 1 | Enclosure | 3D-printed PETG or ABS box, 100 x 55 x 30 mm inside, with backstops behind the charger and XIAO | $4 | PETG/ABS over PLA: PLA softens in a hot car. See [build-guide.md](build-guide.md#5-prepare-the-enclosure). |
-| 11 | 4 | Screws for lid | M3 x 8 mm, or what the enclosure takes | $0.20 | |
-| 12 | 1 | Double-sided foam tape | 1 to 2 mm thick | $0.20 | Holds the cell holder, charger, and XIAO in place. |
-| 13 | 1 | Label | Unit number and Peer ID | — | Any label maker or a paint pen. |
+| 5 | 1 | Enclosure | 3D-printed PETG or ABS box, about 60 x 40 x 25 mm inside, with a backstop behind the board | $4 | PETG/ABS over PLA: PLA softens in a hot car. See [build-guide.md](build-guide.md#3-prepare-the-enclosure). |
+| 6 | 4 | Screws for lid | M3 x 8 mm, or what the enclosure takes | $0.20 | |
+| 7 | 1 | Double-sided foam tape | 1 to 2 mm thick | $0.20 | Holds the board and battery in place. |
+| 8 | 1 | Label | Unit number and Peer ID | — | Any label maker or a paint pen. |
 
 ## Charging
 
-Any USB charger or power bank works. A 1 A charge fills a 3500 mAh cell in about 4 hours. USB-PD isn't needed: every PD charger also supplies the plain 5 V this charger uses.
+Plug any USB charger or power bank into the board's USB-C port with the power switch **on**. The board charges at about 100 mA, so a 1000 mAh LiPo takes about 10 to 12 hours from empty: start it charging when you leave the venue. A unit can also sit on a USB power bank all day; the LiPo then only covers gaps. Details in [hardware.md](hardware.md#power).
 
-## Wire and consumables
-
-Buy these once for the whole build batch.
+## Consumables
 
 | Part | Spec | Notes |
 | --- | --- | --- |
-| Hook-up wire, power | 24 or 26 AWG silicone stranded, red and black | Cell, charger, switch, and XIAO power. |
-| Hook-up wire, signal | 28 or 30 AWG stranded | Divider to GPIO1. |
-| Heat-shrink tubing | 1.5 mm, 3 mm, assorted | Cover every splice and resistor lead. |
-| Solder | 63/37 or 60/40 rosin core, 0.5 to 0.8 mm | Leaded solder is much easier on the small XIAO pads. Wash hands after use. |
-| Flux pen | No-clean rosin flux | Makes the XIAO battery pads easy to tin. |
-| Hot glue or Kapton tape | | Strain relief on the battery pads and u.FL connector. |
-| USB-C cable | Data-capable | Flashing (DATA port) and charging (CHARGE port). |
+| USB-C cable | Data-capable | Charging and flashing through the same port. |
+| Kapton tape | | Keeps the u.FL plug seated. |
 
 ## Tools
 
-- Temperature-controlled soldering iron with a fine conical or small chisel tip
-- Digital multimeter (DC volts, continuity)
+- Digital multimeter (DC volts), for checking battery polarity and voltage
 - Inline USB power meter (optional, about $10): measures the unit's real current draw
-- Wire strippers and flush cutters
-- Heat gun or lighter for heat-shrink
-- Drill with 3 mm and 6.5 mm (or 1/4 in) bits, and a small file for the USB-C openings (skip if 3D printing the cutouts)
-- Helping hands or a small vise
-- Safety glasses
+- Drill with a 6.5 mm (or 1/4 in) bit and a small file, if not printing the cutouts
 - A computer with PlatformIO or ESP-IDF v5.x installed (see the [README](../README.md#building-and-flashing-firmware))

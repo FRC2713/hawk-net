@@ -2,49 +2,81 @@
 
 ## Bill of materials and assembly
 
-- [bom.md](bom.md) (and [bom.csv](bom.csv) for ordering): parts, tools, and consumables for one unit.
-- [build-guide.md](build-guide.md): step-by-step wiring, enclosure, flashing, and checkout.
+- [bom.md](bom.md) (and [bom.csv](bom.csv) for ordering): parts for one unit.
+- [build-guide.md](build-guide.md): enclosure, flashing, and checkout.
 
-## Wiring
+## Board
 
-![Wiring overview](images/wiring-overview.svg)
+The unit is Seeed's [XIAO 1.47" IPS Touch Display (ESP32-S3)](https://wiki.seeedstudio.com/getting_started_1.47_inch_touch_display_esp32s3/): a XIAO ESP32-S3 Plus (ESP32-S3R8, 8 MB OPI PSRAM, 16 MB flash, u.FL jack) on a carrier board with a 172 x 320 display, capacitive touch, microSD slot, two buttons, a microphone, an IMU, a JST battery socket, and a power slide switch.
 
-A protected 18650 feeds a bq24074 power-path charger (Adafruit #4755). The charger's `OUT` runs from USB when the CHARGE port is plugged in and from the cell otherwise, so the unit keeps running through plugging and unplugging. The switch sits between `OUT` and the XIAO's `BAT+` pad, so the cell charges with the unit off, and the optional divider draws nothing when the switch is off.
+![Power and wiring](images/wiring-overview.svg)
 
-The bq24074 has no battery undervoltage cutoff. The cell's built-in protection circuit provides it, which is why the BOM calls for a protected cell.
+The only parts you add are a LiPo in the JST socket and an antenna pigtail on the u.FL jack.
 
-## Power and runtime
+## Power
 
-- **Charging:** 1 A from any USB charger or power bank, about 4 hours for a 3500 mAh cell. USB-PD isn't used; every PD source also supplies the plain 5 V this charger takes.
-- **Usable capacity:** about 85% of the cell's rating, roughly 3000 mAh for a 3500 mAh cell.
-- **Draw:** estimated 50 to 70 mA. **Not yet measured**; see [Measure the real draw](build-guide.md#measure-the-real-draw).
+From Seeed's KiCad files for the XIAO ESP32-S3 Plus (V1.0) and the display carrier (v1.0, 2026-06-10):
 
-| Average draw | Runtime on one charge | Event days at about 12 h/day |
-| --- | --- | --- |
-| 60 mA | about 50 h | about 4 |
-| 100 mA | about 30 h | about 2.5 |
+- **Charger:** an SGM40567 linear charger on the XIAO ESP32-S3 Plus, fed from the USB-C port's 5 V. It charges to 4.2 V.
+- **Charge current:** set by a 220k resistor on `IREF`. Using the formula from SGMicro's sister parts (24000 / R in kΩ), that's about **110 mA**. Seeed doesn't publish the number; the [measurement step](build-guide.md#measure-charge-current-and-draw) confirms it.
+- **Load sharing:** with USB plugged in, a diode feeds the 3.3 V regulator from USB and a PMOS cuts the battery out of the load, so the full charge current goes into the cell. Unplugged, the PMOS connects the cell. The unit doesn't reboot when you plug in or unplug.
+- **Power switch:** the carrier's slide switch sits between the JST socket and the XIAO's battery input. It's the unit's on/off switch. **The cell only charges with it on.** With it off, USB still runs the unit.
+- **No battery protection** on either board. Use a LiPo with its own protection circuit.
+- **Charge LED:** red LED on the XIAO module while charging. It may be hidden behind the carrier.
+- **Battery voltage:** the carrier divides the switched battery voltage by about 3 into `GPIO10` (`ADC1_CH9`). The KiCad files use 1M over 499k; the wiki lists 316k over 160k. The ratio is the same within 1%. Firmware reads it by default.
+- **Display backlight:** a MOSFET on `GPIO12` with a 1M pull-down, so it's dark unless driven. Firmware holds it low. The display panel itself is never initialized.
 
-If the measured draw comes in well above 100 mA, a 21700 cell (4000 to 5000 mAh) drops into the same design with a longer holder.
+## Battery size
+
+Charging at about 100 mA is the limit on battery size. A LiPo that's bigger than one night's charge will start each day partly empty.
+
+| Cell | Charge from empty | Usable (about 85%) | Runtime at 60 mA | Runtime at 100 mA |
+| --- | --- | --- | --- | --- |
+| 1000 mAh | about 10 to 11 h | about 850 mAh | about 14 h | about 8.5 h |
+| 1200 mAh | about 12 to 13 h | about 1000 mAh | about 17 h | about 10 h |
+| 2000 mAh | about 20 h | about 1700 mAh | about 28 h | about 17 h |
+
+The 60 to 100 mA draw is an estimate; **it hasn't been measured on this board.** See [Measure charge current and draw](build-guide.md#measure-charge-current-and-draw).
+
+Ways to get more than one day:
+
+- **Power bank in the stands.** Plug a USB power bank into the unit. It runs from the bank and keeps the LiPo full; the LiPo only covers swaps and gaps.
+- **Spare LiPos.** The battery unplugs from the JST socket. Charge spares on a separate 1S LiPo charger and swap them at lunch. Turn the switch off before swapping.
+- **Bigger cell with longer charging.** A 2000 mAh cell runs about two days but needs about 20 hours to recharge on the board.
+
+Raising the charge current means replacing the 0402 `IREF` resistor on the XIAO module. Don't: it's fine rework on a module that's soldered to the carrier.
 
 ## Relay Willingness
 
-Battery sensing is off by default. After wiring the divider, set `BATTERY_ADC_ENABLED = true` in `main/battery_status.hpp` and reflash. With it off, the firmware advertises `BACKBONE` (`0x13`) continuously.
+The firmware scales the 2-bit `RelayWillingness` field in the Scan Response `versionAndFlags` byte by the cell voltage on the switched side of the power switch. While charging on USB the cell sits near 4.2 V, so a plugged-in unit advertises `BACKBONE`. Set `BATTERY_ADC_ENABLED = false` in `main/battery_status.hpp` to always advertise `BACKBONE`.
 
-With sensing on, the firmware scales the 2-bit `RelayWillingness` field in the Scan Response `versionAndFlags` byte by the voltage on the charger's `OUT` rail. That's the cell voltage on battery, and about 4.4 V on USB, so a plugged-in unit always advertises `BACKBONE`.
-
-| `OUT` voltage | Level | `versionAndFlags` | Behavior |
+| Cell voltage | Level | `versionAndFlags` | Behavior |
 | --- | --- | --- | --- |
 | `>= 3.70 V` | `BACKBONE` | `0x13` | Steers nearby tablets to relay foreign traffic through this unit |
 | `3.55 V .. 3.69 V` | `PREFERRED` | `0x12` | Preferred relay |
 | `3.45 V .. 3.54 V` | `NORMAL` | `0x11` | Standard peer |
 | `< 3.45 V` | `MINIMAL` | `0x10` | Sheds foreign traffic load to protect remaining charge |
 
-## Status LED (`GPIO21`, active-low on XIAO ESP32S3)
+The divider is high-impedance (about 330k), so the firmware averages 16 ADC reads. Check the logged `batt_mv` against a multimeter on the first unit.
+
+## Pins used
+
+| Function | GPIO | Notes |
+| --- | --- | --- |
+| Status LED | `GPIO21` | Yellow user LED on the XIAO module, active-low |
+| Battery sense | `GPIO10` / `ADC1_CH9` | Carrier divider, about ÷3 |
+| LCD backlight | `GPIO12` | Held low (off) |
+
+Everything else on the carrier (display SPI, microSD, touch and IMU on I2C, buttons, microphone) is left idle. Seeed's [wiki](https://wiki.seeedstudio.com/getting_started_1.47_inch_touch_display_esp32s3/) has the full pin map.
+
+## Status LED
 
 ![Status LED patterns](images/led-patterns.svg)
 
 - **Short pulse every 3 s:** Idle, advertising and scanning.
 - **Blinking once per second:** Active GATT `Sync Session` in progress.
+
+The LED is on the XIAO module, which sits on the carrier. Whether it's visible from outside depends on the enclosure; the serial log shows the same state.
 
 ## FRC venue compliance
 
