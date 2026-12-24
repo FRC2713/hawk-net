@@ -44,6 +44,24 @@ keyPassword=...
 
 Environment variable equivalents: `HAWKNET_KEYSTORE_FILE`, `HAWKNET_KEYSTORE_PASSWORD`, `HAWKNET_KEY_ALIAS`, `HAWKNET_KEY_PASSWORD`.
 
+### Automatic Play Store releases
+
+Pushing a `relay-v<x.y.z>` tag runs `.github/workflows/relay-release.yml`. The workflow tests the app, builds a signed AAB and APK, uploads the AAB to the Play **internal** track, and attaches both files to a GitHub Release. The tag sets `versionName`, and `versionCode` is `major*10000 + minor*100 + patch`, so `relay-v1.0.4` becomes code 10004. To promote a build, use the Play Console, or run the workflow by hand on the tag and pick another track.
+
+The workflow reads these secrets from the `play-store` GitHub environment:
+
+| Secret | Contents |
+| --- | --- |
+| `HAWKNET_KEYSTORE_BASE64` | The upload keystore, base64-encoded |
+| `HAWKNET_KEYSTORE_PASSWORD`, `HAWKNET_KEY_ALIAS`, `HAWKNET_KEY_PASSWORD` | The same values as `keystore.properties` |
+
+To reach Google Play, the workflow signs in with Workload Identity Federation, so it stores no Google key. The redhawkrobotics.org organization blocks service account keys anyway. Two environment variables tell it where to sign in:
+
+| Variable | Contents |
+| --- | --- |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | `projects/<number>/locations/global/workloadIdentityPools/github/providers/hawk-net`, in the `hawknet-relay` Google Cloud project. The provider trusts only `FRC2713/hawk-net`. |
+| `GCP_SERVICE_ACCOUNT` | `github-actions-play-publisher@hawknet-relay.iam.gserviceaccount.com`. In Play Console it has release permissions for this app. |
+
 ## License
 
 MIT — built by Red Hawk Robotics (FRC Team 2713).
