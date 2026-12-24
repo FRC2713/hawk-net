@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
+import org.frc2713.hawknet.engine.EnvelopeHeader
 
 /**
  * Exact Envelope wire size computed in SQLite without materializing the payload BLOB:
@@ -50,6 +51,9 @@ internal interface RecordDao {
     @Query("SELECT * FROM records WHERE channelIdHex = :channelIdHex ORDER BY receivedAtMs DESC")
     suspend fun getByChannel(channelIdHex: String): List<RecordEntity>
 
+    @Query("SELECT uuid, channelIdHex, createdAtMs, ttlSec, hopCount, maxHops, receivedAtMs, isRelayBuffer FROM records")
+    suspend fun getManifestMetadata(): List<EnvelopeHeader>
+
     @Query("SELECT * FROM records")
     suspend fun getAll(): List<RecordEntity>
 
@@ -83,6 +87,12 @@ internal interface RecordDao {
 
     @Query("SELECT DISTINCT uuid FROM records ORDER BY uuid ASC")
     suspend fun getAllUuidsSorted(): List<String>
+
+    @Query("SELECT channelIdHex, uuid, isRelayBuffer FROM records WHERE uuid IN (:uuids)")
+    suspend fun getWantedKeys(uuids: List<String>): List<RecordKeyRow>
+
+    @Query("SELECT * FROM records WHERE channelIdHex = :channelIdHex AND uuid IN (:uuids)")
+    suspend fun getByChannelAndUuids(channelIdHex: String, uuids: List<String>): List<RecordEntity>
 
     @Query("SELECT * FROM records WHERE uuid IN (:uuids)")
     suspend fun getByUuids(uuids: List<String>): List<RecordEntity>

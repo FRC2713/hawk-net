@@ -71,19 +71,42 @@ internal data class StoredChannel(
     }
 }
 
+/** Fields needed to reconcile Records without reading payload BLOBs. */
+internal interface EnvelopeMetadata {
+    val uuid: String
+    val channelIdHex: String
+    val createdAtMs: Long
+    val ttlSec: Int
+    val hopCount: Int
+    val maxHops: Int
+    val receivedAtMs: Long
+    val isRelayBuffer: Boolean
+}
+
+internal data class EnvelopeHeader(
+    override val uuid: String,
+    override val channelIdHex: String,
+    override val createdAtMs: Long,
+    override val ttlSec: Int,
+    override val hopCount: Int,
+    override val maxHops: Int,
+    override val receivedAtMs: Long,
+    override val isRelayBuffer: Boolean,
+) : EnvelopeMetadata
+
 internal data class StoredEnvelope(
-    val uuid: String,
-    val channelIdHex: String,
+    override val uuid: String,
+    override val channelIdHex: String,
     val protocolVersion: Int,
     val flags: Int,
-    val createdAtMs: Long,
-    val ttlSec: Int,
-    val hopCount: Int,
-    val maxHops: Int,
+    override val createdAtMs: Long,
+    override val ttlSec: Int,
+    override val hopCount: Int,
+    override val maxHops: Int,
     val payloadBytes: ByteArray,
-    val receivedAtMs: Long,
-    val isRelayBuffer: Boolean = false,
-) {
+    override val receivedAtMs: Long,
+    override val isRelayBuffer: Boolean = false,
+) : EnvelopeMetadata {
     /** Exact wire size in bytes of this Envelope (header + UUID + payload). */
     fun wireSizeBytes(): Int {
         return 1 + 1 + HawkNetProtocol.CHANNEL_ID_BYTES + 1 +
@@ -162,16 +185,24 @@ internal data class StoredRecordKey(
  * Blob-free projection of a Relay Buffer row: everything eviction/TTL decisions need without
  * loading `payloadBytes` into memory.
  */
-internal data class RelayBufferEntry(
-    val uuid: String,
-    val channelIdHex: String,
-    val createdAtMs: Long,
-    val ttlSec: Int,
-    val receivedAtMs: Long,
-    val wireSizeBytes: Int,
-) {
+internal interface RelayMetadata {
+    val uuid: String
+    val channelIdHex: String
+    val createdAtMs: Long
+    val ttlSec: Int
+    val receivedAtMs: Long
+    val wireSizeBytes: Int
     val key: RecordKey get() = RecordKey(channelIdHex, uuid)
 }
+
+internal data class RelayBufferEntry(
+    override val uuid: String,
+    override val channelIdHex: String,
+    override val createdAtMs: Long,
+    override val ttlSec: Int,
+    override val receivedAtMs: Long,
+    override val wireSizeBytes: Int,
+) : RelayMetadata
 
 internal fun RecordEnvelope.toStored(
     receivedAtMs: Long,
@@ -201,6 +232,8 @@ internal interface MeshLocalStore {
     fun observeEnvelopesByChannel(channelIdHex: String): Flow<List<StoredEnvelope>>
     suspend fun getEnvelopesByChannel(channelIdHex: String): List<StoredEnvelope>
     suspend fun getAllEnvelopes(): List<StoredEnvelope>
+
+    suspend fun getManifestMetadata(): List<EnvelopeMetadata> = getAllEnvelopes()
     suspend fun getRelayBufferEnvelopes(): List<StoredEnvelope>
 
     /** Relay Buffer metadata ordered oldest first (`receivedAtMs ASC, uuid ASC`), without payload blobs. */
@@ -223,6 +256,10 @@ internal interface MeshLocalStore {
     suspend fun getAllRecordKeys(): List<StoredRecordKey>
     suspend fun getAllUuidsSorted(): List<String>
     suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope>
+
+    suspend fun getWantedKeys(uuids: List<String>): List<StoredRecordKey>
+
+    suspend fun getByKeys(keys: List<RecordKey>): List<StoredEnvelope>
     suspend fun insertIgnore(envelope: StoredEnvelope): Boolean
     suspend fun deleteRelayEntry(key: RecordKey)
     suspend fun deleteByKeys(keys: List<RecordKey>)

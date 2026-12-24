@@ -3,6 +3,7 @@ package org.frc2713.hawknet.engine
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -46,7 +47,7 @@ class ServerSessionAndReassemblerSecurityTest {
         val callbacks = MeshSyncCallbacks(
             getLocalManifestSnapshot = { LocalManifestSnapshot(emptyList(), emptyMap()) },
             computeWantedUuids = { emptyList() },
-            getForwardableEnvelopes = { _, _ -> emptyList() },
+            getForwardableEnvelopes = { _, _ -> emptyFlow() },
             onRecordReceived = { true },
             log = {},
         )
@@ -69,7 +70,7 @@ class ServerSessionAndReassemblerSecurityTest {
         val callbacks = MeshSyncCallbacks(
             getLocalManifestSnapshot = { LocalManifestSnapshot(emptyList(), emptyMap()) },
             computeWantedUuids = { emptyList() },
-            getForwardableEnvelopes = { _, _ -> emptyList() },
+            getForwardableEnvelopes = { _, _ -> emptyFlow() },
             onRecordReceived = { true },
             log = {},
         )

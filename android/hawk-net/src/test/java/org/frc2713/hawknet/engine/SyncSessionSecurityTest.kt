@@ -2,6 +2,7 @@ package org.frc2713.hawknet.engine
 
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -80,7 +81,7 @@ class SyncSessionSecurityTest {
         val callbacks = MeshSyncCallbacks(
             getLocalManifestSnapshot = { LocalManifestSnapshot(emptyList(), emptyMap()) },
             computeWantedUuids = { listOf(wantedUuid) },
-            getForwardableEnvelopes = { _, _ -> emptyList() },
+            getForwardableEnvelopes = { _, _ -> emptyFlow() },
             onRecordReceived = { env ->
                 received.add(env)
                 true
@@ -126,7 +127,7 @@ class SyncSessionSecurityTest {
         val callbacks = MeshSyncCallbacks(
             getLocalManifestSnapshot = { LocalManifestSnapshot(emptyList(), emptyMap()) },
             computeWantedUuids = { emptyList() },
-            getForwardableEnvelopes = { _, _ -> emptyList() },
+            getForwardableEnvelopes = { _, _ -> emptyFlow() },
             onRemoteManifest = { manifestCalls.incrementAndGet() },
             onRecordReceived = { true },
             log = {},
@@ -153,7 +154,7 @@ class SyncSessionSecurityTest {
             computeWantedUuids = { emptyList() },
             getForwardableEnvelopes = { _, _ ->
                 forwardCalls.incrementAndGet()
-                emptyList()
+                emptyFlow()
             },
             onRecordReceived = { true },
             log = {},
@@ -176,7 +177,7 @@ class SyncSessionSecurityTest {
         val callbacks = MeshSyncCallbacks(
             getLocalManifestSnapshot = { LocalManifestSnapshot(emptyList(), emptyMap()) },
             computeWantedUuids = { emptyList() },
-            getForwardableEnvelopes = { _, _ -> emptyList() },
+            getForwardableEnvelopes = { _, _ -> emptyFlow() },
             onRecordReceived = { true },
             log = {},
         )
@@ -238,9 +239,8 @@ class SyncSessionSecurityTest {
                 getLocalManifestSnapshot = { LocalManifestSnapshot(emptyList(), emptyMap()) },
                 computeWantedUuids = { emptyList() },
                 getForwardableEnvelopes = { uuids, _ ->
-                    // Mirror MeshEngine.getForwardableEnvelopesInOrder behavior via store
-                    val byUuid = store.getByUuids(uuids).associateBy { it.uuid }
-                    uuids.mapNotNull { byUuid[it] }
+                    store.forwardableEnvelopes(uuids, emptyList(), null, RoutingOptions(),
+                        org.frc2713.hawknet.RelayBufferConfig(), System::currentTimeMillis)
                 },
                 onRecordReceived = { true },
                 log = {},

@@ -75,7 +75,13 @@ class ChannelKeySecurityTest {
         val channel = engine.createChannel(name = "Pit Scouts")
         assertTrue(channel.toInviteUri().startsWith("hawknet://v1/channel?k="))
 
-        channel.leave()
+        val invite = channel.toInviteUri()
+        val second = engine.joinChannel(
+            org.frc2713.hawknet.protocol.ChannelInvite.parseUri(invite).keyBytes, name = "Renamed",
+        )
+        second.leave()
+        assertTrue(runCatching { second.toInviteUri() }.exceptionOrNull() is IllegalStateException)
+        assertEquals(invite, engine.joinFromUri(invite).toInviteUri())
 
         try {
             channel.toInviteUri()

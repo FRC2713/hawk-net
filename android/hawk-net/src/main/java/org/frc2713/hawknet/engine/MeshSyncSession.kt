@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal data class MeshSyncCallbacks(
     val getLocalManifestSnapshot: suspend () -> LocalManifestSnapshot,
     val computeWantedUuids: suspend (List<ChannelManifest>) -> List<String>,
-    val getForwardableEnvelopes: suspend (List<String>, List<ChannelManifest>) -> List<StoredEnvelope>,
+    val getForwardableEnvelopes: suspend (List<String>, List<ChannelManifest>) -> Flow<StoredEnvelope>,
     val onRemoteManifest: suspend (List<ChannelManifest>) -> Unit = {},
     val onRecordSent: (StoredEnvelope) -> Unit = {},
     val onRecordReceived: suspend (RecordEnvelope) -> Boolean,
@@ -197,16 +198,15 @@ private class SyncSessionEndpoint(
                 if (uniqueUuids.isNotEmpty()) {
                     val envelopes = callbacks.getForwardableEnvelopes(uniqueUuids, remoteManifest.orEmpty())
                     val focus = callbacks.focusSession()
-                    val ordered = if (focus == null) envelopes else envelopes.sortedBy { focus.priority(it.channelIdHex) }
                     try {
-                        for (env in ordered) {
+                        envelopes.collect { env ->
                             val key = RecordKey(env.channelIdHex, env.uuid)
                             val tickets = callbacks.tickets
                             val share = if (tickets == null) null else tickets.outgoing(
                                 key, callbacks.gradients[key.channelIdHex],
                                 remoteManifest?.firstOrNull { it.channelIdHex == key.channelIdHex },
-                            ) ?: continue
-                            if (focus != null && !focus.allow(key, env.hopCount, share)) continue
+                            ) ?: return@collect
+                            if (focus != null && !focus.allow(key, env.hopCount, share)) return@collect
                             val record = env.toRecordEnvelope()
                             send(HawkNetMessage.Record(if (share == null) record else record.copy(copyTickets = share)))
                             focus?.sent(key)

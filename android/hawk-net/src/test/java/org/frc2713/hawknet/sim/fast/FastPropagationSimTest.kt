@@ -1,5 +1,6 @@
 package org.frc2713.hawknet.sim.fast
 
+import org.frc2713.hawknet.engine.RoutingOptions
 import org.frc2713.hawknet.sim.MeshSimScenario
 import org.frc2713.hawknet.sim.SimTopology
 import org.frc2713.hawknet.sim.SimWorkload
@@ -9,6 +10,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FastPropagationSimTest {
+    @Test
+    fun staggeredArrivalsWaitForTheLastDigestDeadline() {
+        val sim = FastPropagationSim(1)
+        val receiver = sim.addPeer()
+        val sender = sim.addPeer()
+        val id = "0123456789abcdef"
+        sender.joinChannel(id)
+        receiver.joinChannel(id)
+        receiver.start()
+        val before = receiver.localDigestHex
+        fun receive(uuid: String) {
+            assertTrue(receiver.receiveRecord(sender.publish(id, uuid), sender.peerIdHex, emptyMap()))
+        }
+        receive("first")
+        sim.runFor(100)
+        receive("second")
+        sim.runUntil(249)
+        assertEquals(before, receiver.localDigestHex)
+        sim.runUntil(250)
+        assertTrue(before != receiver.localDigestHex)
+    }
+
+    @Test
+    fun interruptionDuringFirstRecordPreservesSecondSprayBudget() {
+        val sim = FastPropagationSim(1, routing = RoutingOptions(copyTickets = true))
+        val sender = sim.addPeer()
+        val id = "0123456789abcdef"
+        sender.joinChannel(id)
+        val ids = listOf("first", "second")
+        ids.forEach { sender.publish(id, it) }
+        fun plan() = sender.getForwardableRecords(ids, emptyList(), null, emptyMap())
+        val records = plan()
+        assertEquals(listOf(2, 2), records.map { it.copyTickets })
+        sender.chargeAttempts(records, byteBudget = 1)
+        assertEquals(listOf(1, 2), plan().map { it.copyTickets })
+    }
+
 
     @Test
     fun `same seed produces identical deterministic results`() {

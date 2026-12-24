@@ -216,12 +216,21 @@ internal class FastPropagationSim(
         wireBytes += if (client.config.routing.compactWant) {
             wantBytes(clientWants.size, serverManifestBuild) + wantBytes(serverWants.size, clientManifestBuild) + 16L
         } else wanted * 22L + 32L
+        val controlBytes = wireBytes
         if (client.config.routing.copyTickets) wireBytes += serverToClient.size + clientToServer.size
         for (rec in serverToClient) wireBytes += rec.wireSizeBytes + 12L
         for (rec in clientToServer) wireBytes += rec.wireSizeBytes + 12L
 
         val transferMs = radioModel.transferMs(wireBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         val disconnectAtMs = radioModel.midSessionDisconnectAtMs(transferMs, radioRandom)
+
+        if (client.config.routing.copyTickets || server.config.routing.copyTickets) {
+            // Model the two streams in wire accounting order. A partially sent Record spends its share.
+            val attempted = if (disconnectAtMs == null) wireBytes else wireBytes * disconnectAtMs / transferMs
+            val budget = attempted - controlBytes
+            server.chargeAttempts(serverToClient, budget)
+            client.chargeAttempts(clientToServer, budget - serverToClient.sumOf { it.wireSizeBytes + 13L })
+        }
 
         if (disconnectAtMs != null) {
             // Link drops partway through the session
