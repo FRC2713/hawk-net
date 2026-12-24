@@ -1,0 +1,78 @@
+<!-- HawkNet Relay adaptive icon foreground:
+     Unmodified Wing R single-wing mark from FRC2713/hawk-brand assets/logos/wing-single-white.svg
+     (commit e8dfbb0be2c81c817b37b7c811f72ed3ae2a3161) with a Light Teal (#5FC7BA) mesh network
+     constellation on top. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Unmodified single-wing R mark (viewBox 0 0 1041.46 331.42) -->
+    <group
+        android:scaleX="0.05761"
+        android:scaleY="0.05761"
+        android:translateX="24.0"
+        android:translateY="49.0">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M0,0.02c126.56,108.48,334.91,99.9,495.88,99.9h540.53l3.92,-22.22c0.75,-4.38,1.13,-8.81,1.12,-13.26,0.36,-17.17,-5.84,-33.18,-18.11,-45.2C1011.08,6.87,991.89,-0.44,974.48,0.02H0Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M245.42,125.2c90.87,77.91,193.93,77.91,324.29,78.24h81.73l14.37,-78.24H245.42Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M450.8,231.89c85,59.87,148.97,83.71,177.98,93.07l17.09,-91.26,-195.07,-1.81Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M660.77,331.42h108.57l22.59,-126.23h115.98l-21.85,126.23h108.57l21.66,-126.23v-5.6c-1.12,-12.35,-6.31,-23.97,-14.75,-33.05,13.45,-9.34,25.13,-25.56,29.82,-41.25h-332.74l-37.85,206.13h0Z" />
+    </group>
+
+    <!-- Knockout pass in True Red (#BA0C2F) for clean separation above the Wing R -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M35,39 L52,29 L70,34 L56,45 Z M52,29 L56,45"
+        android:strokeWidth="4.4"
+        android:strokeColor="#BA0C2F"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#BA0C2F"
+        android:pathData="M35,34.4 A4.6,4.6 0 1,0 35,43.6 A4.6,4.6 0 1,0 35,34.4 Z" />
+    <path
+        android:fillColor="#BA0C2F"
+        android:pathData="M52,24.4 A4.6,4.6 0 1,0 52,33.6 A4.6,4.6 0 1,0 52,24.4 Z" />
+    <path
+        android:fillColor="#BA0C2F"
+        android:pathData="M70,28.8 A5.2,5.2 0 1,0 70,39.2 A5.2,5.2 0 1,0 70,28.8 Z" />
+    <path
+        android:fillColor="#BA0C2F"
+        android:pathData="M56,40.4 A4.6,4.6 0 1,0 56,49.6 A4.6,4.6 0 1,0 56,40.4 Z" />
+
+    <!-- Mesh network links in Light Teal (#5FC7BA) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M35,39 L52,29 L70,34 L56,45 Z M52,29 L56,45"
+        android:strokeWidth="2.3"
+        android:strokeColor="#5FC7BA"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Mesh Peer nodes -->
+    <path
+        android:fillColor="#5FC7BA"
+        android:pathData="M35,36 A3,3 0 1,0 35,42 A3,3 0 1,0 35,36 Z" />
+    <path
+        android:fillColor="#5FC7BA"
+        android:pathData="M52,26 A3,3 0 1,0 52,32 A3,3 0 1,0 52,26 Z" />
+    <path
+        android:fillColor="#5FC7BA"
+        android:pathData="M56,42 A3,3 0 1,0 56,48 A3,3 0 1,0 56,42 Z" />
+    <!-- Primary Relay Peer hub node -->
+    <path
+        android:fillColor="#5FC7BA"
+        android:pathData="M70,30.4 A3.6,3.6 0 1,0 70,37.6 A3.6,3.6 0 1,0 70,30.4 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M70,32.6 A1.4,1.4 0 1,0 70,35.4 A1.4,1.4 0 1,0 70,32.6 Z" />
+</vector>

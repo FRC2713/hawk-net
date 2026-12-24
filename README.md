@@ -90,18 +90,23 @@ hawk-net/
 ├── GLOSSARY.md             # Canonical domain vocabulary
 ├── conformance/            # Language-neutral JSON test vectors
 ├── android/                # Android Gradle project (:hawk-net, :hawk-net-ui, :hawk-net-bridge, :app)
+│   └── relay/              # HawkNet Relay, the Relay Peer app (:relay)
+├── firmware/esp32/         # ESP32-S3 battery-powered Relay Peer firmware
 ├── docs/                   # Plain-language explainer, diagrams, and venue-scale simulation research
 ├── site/                   # Astro Starlight documentation site (GitHub Pages)
 ├── llms.txt                # Self-contained integration guide and guardrails for AI coding agents
+├── Makefile                # Shortcuts: make test, make android, make firmware, make site
 ├── AGENTS.md               # Repository rules for coding agents
 └── LICENSE                 # MIT License
 ```
 
-Android is the first platform implementation; Apple support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
+Android is the reference implementation. The [ESP32 firmware](firmware/esp32/README.md) still speaks the `v1.0.0-alpha.1` wire format, so it can't exchange Records with current Peers yet. Apple support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
 
 ## Building and testing locally
 
-Requires JDK 21 and Android SDK platform 35. Run Gradle from `android/` (put `local.properties` there too):
+`make test` from the repo root runs the Android, firmware and conformance tests.
+
+The Android build requires JDK 21 and Android SDK platforms 35 and 36. Run Gradle from `android/` (put `local.properties` there too):
 
 ```bash
 cd android

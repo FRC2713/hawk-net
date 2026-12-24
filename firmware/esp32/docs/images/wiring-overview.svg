@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 600" width="1040" height="600" font-family="Barlow, 'Open Sans', Helvetica, Arial, sans-serif" font-size="14" fill="#333333">
+  <rect width="1040" height="600" fill="#FFFFFF"/>
+  <text x="30" y="40" font-size="22" font-weight="700" font-style="italic">RELAY PEER POWER AND WIRING</text>
+  <text x="30" y="62" fill="#555">Grey boxes are already on the board. You add only the LiPo (JST socket)</text>
+  <text x="30" y="80" fill="#555">and the antenna pigtail (u.FL jack).</text>
+
+  <!-- display board outline -->
+  <rect x="250" y="90" width="560" height="440" rx="14" fill="none" stroke="#333" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="270" y="116" font-weight="700">XIAO 1.47" IPS Touch Display (ESP32-S3)</text>
+  <rect x="470" y="130" width="320" height="330" rx="10" fill="none" stroke="#777" stroke-width="2"/>
+  <text x="630" y="152" text-anchor="middle" font-weight="700" fill="#555">XIAO ESP32-S3 Plus module</text>
+
+  <!-- USB-C -->
+  <rect x="660" y="60" width="70" height="22" rx="6" fill="#A3A19E" stroke="#333"/>
+  <text x="742" y="76" font-weight="700">USB-C: charge + flash</text>
+  <line x1="695" y1="82" x2="695" y2="215" stroke="#BA0C2F" stroke-width="4"/>
+  <text x="705" y="120" font-size="12">VBUS 5 V</text>
+
+  <!-- charger -->
+  <rect x="490" y="180" width="160" height="70" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="570" y="208" text-anchor="middle" font-weight="700">SGM40567 charger</text>
+  <text x="570" y="226" text-anchor="middle" font-size="12">linear, 4.2 V, about 100 mA</text>
+  <text x="570" y="242" text-anchor="middle" font-size="12">(220k on IREF)</text>
+  <line x1="695" y1="215" x2="650" y2="215" stroke="#BA0C2F" stroke-width="4"/>
+
+  <!-- system path -->
+  <rect x="680" y="280" width="90" height="50" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="725" y="302" text-anchor="middle" font-weight="700" font-size="13">diode +</text>
+  <text x="725" y="319" text-anchor="middle" font-weight="700" font-size="13">PMOS</text>
+  <line x1="695" y1="165" x2="725" y2="165" stroke="#BA0C2F" stroke-width="4"/>
+  <line x1="725" y1="165" x2="725" y2="280" stroke="#BA0C2F" stroke-width="4"/>
+  <text x="715" y="350" text-anchor="end" font-size="12">load sharing: USB runs the</text>
+  <text x="715" y="364" text-anchor="end" font-size="12">unit when plugged in</text>
+  <line x1="725" y1="330" x2="725" y2="390" stroke="#BA0C2F" stroke-width="4"/>
+  <rect x="660" y="390" width="120" height="50" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="720" y="412" text-anchor="middle" font-weight="700" font-size="13">3.3 V buck</text>
+  <text x="720" y="429" text-anchor="middle" font-size="12">→ ESP32-S3R8</text>
+
+  <!-- VBAT rail -->
+  <line x1="570" y1="250" x2="570" y2="305" stroke="#BA0C2F" stroke-width="4"/>
+  <line x1="400" y1="305" x2="680" y2="305" stroke="#BA0C2F" stroke-width="4"/>
+  <text x="585" y="296" font-size="12" font-weight="700">VBAT</text>
+
+  <!-- divider -->
+  <rect x="320" y="420" width="150" height="60" rx="6" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="395" y="444" text-anchor="middle" font-weight="700" font-size="13">÷3 divider</text>
+  <text x="395" y="462" text-anchor="middle" font-size="12">→ GPIO10 (ADC1_CH9)</text>
+  <line x1="452" y1="305" x2="452" y2="420" stroke="#BA0C2F" stroke-width="3"/>
+
+  <!-- slide switch -->
+  <circle cx="356" cy="305" r="6" fill="#FFF" stroke="#333" stroke-width="2"/>
+  <circle cx="400" cy="305" r="6" fill="#FFF" stroke="#333" stroke-width="2"/>
+  <line x1="360" y1="301" x2="396" y2="284" stroke="#333" stroke-width="3"/>
+  <text x="378" y="270" text-anchor="middle" font-weight="700">Power slide switch</text>
+  <text x="378" y="336" text-anchor="middle" font-size="12">must be ON to charge</text>
+
+  <!-- JST socket -->
+  <rect x="262" y="285" width="44" height="60" rx="4" fill="#F2F2F2" stroke="#333" stroke-width="2"/>
+  <text x="284" y="370" text-anchor="middle" font-size="12" font-weight="700">JST PH 2.0</text>
+  <line x1="306" y1="305" x2="350" y2="305" stroke="#BA0C2F" stroke-width="4"/>
+
+  <!-- LiPo -->
+  <rect x="40" y="260" width="170" height="110" rx="10" fill="#FFFFFF" stroke="#333" stroke-width="2"/>
+  <text x="125" y="298" text-anchor="middle" font-weight="700" font-size="16">1S LiPo</text>
+  <text x="125" y="318" text-anchor="middle">3.7 V, 1000 to 1200 mAh</text>
+  <text x="125" y="338" text-anchor="middle" font-size="12">with built-in protection</text>
+  <line x1="210" y1="300" x2="262" y2="300" stroke="#BA0C2F" stroke-width="4"/>
+  <line x1="210" y1="330" x2="262" y2="330" stroke="#000" stroke-width="4"/>
+  <text x="236" y="292" text-anchor="middle" font-size="12" font-weight="700" fill="#BA0C2F">+</text>
+  <text x="236" y="350" text-anchor="middle" font-size="12" font-weight="700">−</text>
+  <text x="125" y="395" text-anchor="middle" font-size="12" fill="#BA0C2F" font-weight="700">Check polarity before plugging in:</text>
+  <text x="125" y="411" text-anchor="middle" font-size="12" fill="#BA0C2F">JST leads come wired both ways</text>
+
+  <!-- antenna -->
+  <circle cx="790" cy="480" r="8" fill="#FFF" stroke="#333" stroke-width="2"/>
+  <text x="790" y="508" text-anchor="middle" font-size="12" font-weight="700">u.FL</text>
+  <path d="M798 480 C 860 480, 860 400, 900 400" fill="none" stroke="#333" stroke-width="3"/>
+  <rect x="900" y="388" width="40" height="24" rx="3" fill="#A3A19E" stroke="#333"/>
+  <text x="920" y="436" text-anchor="middle" font-size="12" font-weight="700">RP-SMA bulkhead</text>
+  <line x1="920" y1="388" x2="920" y2="250" stroke="#333" stroke-width="6" stroke-linecap="round"/>
+  <text x="935" y="300" font-size="12" font-weight="700">2.4 GHz whip</text>
+
+  <text x="30" y="568" fill="#555" font-size="13">USB plugged in: the unit runs from USB and the charger tops up the cell at about 100 mA. Unplugged: the cell runs the unit. No reboot either way.</text>
+  <text x="30" y="586" fill="#555" font-size="13">Switch OFF: the cell is disconnected. USB still runs the unit, but the cell doesn't charge.</text>
+</svg>

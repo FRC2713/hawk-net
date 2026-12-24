@@ -3,8 +3,21 @@ name: CI
 on:
   push:
     branches: [main]
+    # Path filters don't apply to tag pushes, so library releases always run.
     tags: ["v*"]
+    paths:
+      - 'android/**'
+      - 'conformance/**'
+      - 'PROTOCOL.md'
+      - 'jitpack.yml'
+      - '.github/workflows/ci.yml'
   pull_request:
+    paths:
+      - 'android/**'
+      - 'conformance/**'
+      - 'PROTOCOL.md'
+      - 'jitpack.yml'
+      - '.github/workflows/ci.yml'
 
 jobs:
   conformance-vectors:
@@ -34,3 +47,9 @@ jobs:
 
       - name: Run unit tests (including conformance vectors) and build all modules
         run: ./gradlew testDebugUnitTest assembleRelease :app:assembleDebug
+
+      - name: Check the Relay app still has no internet, location, camera or battery-exemption permission
+        run: |
+          manifest=$(find relay/build/intermediates/merged_manifests/release -name AndroidManifest.xml)
+          grep -q BLUETOOTH_SCAN "$manifest"
+          if grep -E 'permission\.(INTERNET|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|CAMERA|WAKE_LOCK|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)"' "$manifest"; then exit 1; fi
