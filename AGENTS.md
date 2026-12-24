@@ -6,7 +6,7 @@ Monorepo for HawkNet, the offline, BLE-only peer-to-peer encrypted gossip Mesh: 
 
 - `PROTOCOL.md`, `GLOSSARY.md`, `conformance/`: platform-neutral v1 wire spec, canonical vocabulary, and JSON test vectors.
 - `android/`: Gradle project with `:hawk-net` (core BLE Mesh + pure-JVM `MeshEngine`), `:hawk-net-ui` (Compose UI), `:hawk-net-bridge` (HTTP/TBA bridge), `:app` (demo and tablet test harness), and `:relay` (HawkNet Relay, the Relay Peer app on Google Play; read `android/relay/AGENTS.md` before changing it). Unit tests live under each module's `src/test/`.
-- `firmware/relay-node/`: ESP32-S3 Relay Peer firmware, C++17 with ESP-IDF / PlatformIO; read `firmware/relay-node/AGENTS.md` before changing it.
+- `firmware/esp32/`: ESP32-S3 Relay Peer firmware, C++17 with ESP-IDF / PlatformIO; read `firmware/esp32/AGENTS.md` before changing it.
 - `site/`: Astro Starlight documentation site published to GitHub Pages (`site/src/content/docs/`).
 - `docs/`: plain-language explainer (`docs/explainer.md`) and research notes (`docs/research/`).
 - `llms.txt`: self-contained integration guide for AI coding assistants.

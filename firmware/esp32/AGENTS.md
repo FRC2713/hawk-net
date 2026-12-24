@@ -1,4 +1,4 @@
-# HawkNet relay node (`firmware/relay-node`)
+# HawkNet relay node (`firmware/esp32`)
 
 ESP32-S3 battery-powered BLE Relay Peer for HawkNet v1. These rules add to the repo-wide [AGENTS.md](../../AGENTS.md) and apply only to this folder.
 

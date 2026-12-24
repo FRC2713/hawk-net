@@ -18,7 +18,7 @@ See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/bu
 ## Repository layout
 
 ```text
-firmware/relay-node/
+firmware/esp32/
 ├── components/
 │   └── hawknet_core/       # Portable C++17 v1 wire protocol, framing, PSRAM Relay Buffer, sync engine
 ├── main/                   # ESP-IDF NimBLE BLE transport, battery ADC, LED status, app_main

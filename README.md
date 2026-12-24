@@ -91,7 +91,7 @@ hawk-net/
 ├── conformance/            # Language-neutral JSON test vectors
 ├── android/                # Android Gradle project (:hawk-net, :hawk-net-ui, :hawk-net-bridge, :app)
 │   └── relay/              # HawkNet Relay, the Relay Peer app (:relay)
-├── firmware/relay-node/    # ESP32-S3 battery-powered Relay Peer firmware
+├── firmware/esp32/         # ESP32-S3 battery-powered Relay Peer firmware
 ├── docs/                   # Plain-language explainer, diagrams, and venue-scale simulation research
 ├── site/                   # Astro Starlight documentation site (GitHub Pages)
 ├── llms.txt                # Self-contained integration guide and guardrails for AI coding agents
@@ -100,7 +100,7 @@ hawk-net/
 └── LICENSE                 # MIT License
 ```
 
-Android is the reference implementation. The [ESP32 firmware](firmware/relay-node/README.md) still speaks the `v1.0.0-alpha.1` wire format, so it can't exchange Records with current Peers yet. Apple support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
+Android is the reference implementation. The [ESP32 firmware](firmware/esp32/README.md) still speaks the `v1.0.0-alpha.1` wire format, so it can't exchange Records with current Peers yet. Apple support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
 
 ## Building and testing locally
 

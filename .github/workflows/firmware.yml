@@ -24,4 +24,4 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y zlib1g-dev
 
       - name: Run protocol core tests on the host
-        run: make -C firmware/relay-node test
+        run: make -C firmware/esp32 test

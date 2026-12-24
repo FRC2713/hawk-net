@@ -6,9 +6,9 @@ test: conformance android firmware
 android:
 	cd android && ./gradlew testDebugUnitTest
 
-# Host tests; see firmware/relay-node/README.md to build and flash the board.
+# Host tests; see firmware/esp32/README.md to build and flash the board.
 firmware:
-	$(MAKE) -C firmware/relay-node test
+	$(MAKE) -C firmware/esp32 test
 
 conformance:
 	python3 conformance/tools/generate_vectors.py
