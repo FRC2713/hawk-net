@@ -87,7 +87,7 @@ jobs:
           packageName: org.frc2713.hawknet.relay
           releaseFiles: android/relay/build/outputs/bundle/release/relay-release.aab
           mappingFile: android/relay/build/outputs/mapping/release/mapping.txt
-          track: ${{ inputs.track || 'internal' }}
+          tracks: ${{ inputs.track || 'internal' }}
           status: completed
 
       - name: Publish GitHub Release
