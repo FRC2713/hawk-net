@@ -62,6 +62,8 @@ To reach Google Play, the workflow signs in with Workload Identity Federation, s
 | `GCP_WORKLOAD_IDENTITY_PROVIDER` | `projects/<number>/locations/global/workloadIdentityPools/github/providers/hawk-net`, in the `hawknet-relay` Google Cloud project. The provider trusts only `FRC2713/hawk-net`. |
 | `GCP_SERVICE_ACCOUNT` | `github-actions-play-publisher@hawknet-relay.iam.gserviceaccount.com`. In Play Console it has release permissions for this app. |
 
+This repo uses GitHub's immutable OIDC subjects, so a job's token carries `repo:FRC2713@7528511/hawk-net@1482825778:environment:play-store` rather than the repo's name. The provider's attribute condition and the service account's impersonation grant both match that exact subject. If the subject format ever changes, update both, or the upload step fails with "rejected by the attribute condition".
+
 ## License
 
 MIT — built by Red Hawk Robotics (FRC Team 2713).
