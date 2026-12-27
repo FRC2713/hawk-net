@@ -11,8 +11,8 @@ namespace hawknet_hw {
 // - GPIO10 (ADC1_CH9): battery sense. The display board divides the switched
 //   battery (after its power slide switch) by about 3 (1M over 499k on the v1.0
 //   KiCad files; the wiki lists 316k over 160k, the same ratio).
-// - GPIO12: LCD backlight MOSFET gate, 1M pull-down on the board. Held low so the
-//   backlight stays dark; the display isn't used.
+// - GPIO12: LCD backlight MOSFET gate, 1M pull-down on the board. Held low at boot;
+//   debug_display.cpp turns it on once the panel is cleared.
 constexpr int STATUS_LED_GPIO = 21;
 constexpr bool STATUS_LED_ACTIVE_LOW = true;
 constexpr int LCD_BACKLIGHT_GPIO = 12;

@@ -6,7 +6,7 @@ It joins the shared FRC venue BLE Mesh as a pure Relay Peer (zero subscribed Cha
 
 ## Hardware target
 
-- **Board:** Seeed Studio XIAO 1.47" IPS Touch Display (ESP32-S3): a XIAO ESP32-S3 Plus (8 MB OPI PSRAM, 16 MB flash, u.FL jack) on a carrier with a JST battery socket, power switch, battery-voltage divider, display, and microSD slot. The display and microSD aren't used.
+- **Board:** Seeed Studio XIAO 1.47" IPS Touch Display (ESP32-S3): a XIAO ESP32-S3 Plus (8 MB OPI PSRAM, 16 MB flash, u.FL jack) on a carrier with a JST battery socket, power switch, battery-voltage divider, display, and microSD slot. The display shows a [debug screen](docs/hardware.md#debug-screen); the microSD slot isn't used.
 - **Antenna:** u.FL to RP-SMA bulkhead pigtail + 2.4 GHz 2 to 3 dBi whip antenna
 - **Power:** 1S LiPo (1000 to 1200 mAh, protected, JST PH 2.0) charged at about 100 mA through the board's USB-C, which also flashes the firmware
 - **Battery sense:** built in on `GPIO10` (`ADC1_CH9`)
@@ -19,7 +19,7 @@ See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/bu
 firmware/esp32/
 ├── components/
 │   └── hawknet_core/       # Portable C++17 v1 wire protocol, framing, PSRAM Relay Buffer, sync engine
-├── main/                   # ESP-IDF NimBLE BLE transport, battery ADC, LED status, app_main
+├── main/                   # ESP-IDF NimBLE BLE transport, battery ADC, LED status, debug screen, app_main
 ├── test_host/              # Host C++ unit tests (macOS / Linux, no ESP-IDF required)
 ├── docs/
 │   ├── bom.md / bom.csv    # Parts, tools, and consumables per unit
