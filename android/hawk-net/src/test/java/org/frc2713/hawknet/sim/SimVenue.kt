@@ -129,12 +129,6 @@ internal class SimVenue(
         ch.members.all { member -> recordUuids(member, ch).containsAll(ch.expectedUuids) }
     }
 
-    /** Whether every member of every Channel holds every Record published so far to it. */
-    fun deliveredSoFar(channels: List<SimVenueChannel> = this.channels): Boolean = channels.all { ch ->
-        val due = ch.expectedUuids.filter { ch.publishedAtMs.getValue(it) <= sim.nowMs }
-        ch.members.all { member -> recordUuids(member, ch).containsAll(due) }
-    }
-
     override fun close() = sim.close()
 
     private fun watchedStore(peerIndex: Int): MeshLocalStore = SubscribedRemovalWatchingStore(

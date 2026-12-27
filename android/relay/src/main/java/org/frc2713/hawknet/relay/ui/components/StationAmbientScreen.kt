@@ -10,7 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import org.frc2713.hawknet.relay.relay.RelayFormatters
+import org.frc2713.hawknet.HawkNetFormat
 import org.frc2713.hawknet.relay.relay.RelayUiState
 import org.frc2713.hawknet.relay.ui.theme.BrandColors
 import org.frc2713.hawknet.relay.ui.theme.BrandFonts
@@ -40,7 +40,7 @@ fun StationAmbientScreen(state: RelayUiState, onExitStationView: () -> Unit, mod
                 style = MaterialTheme.typography.titleMedium, color = BrandColors.LightTeal)
             StationCount("Nearby Peers", state.nearbyPeers.size.toString())
             StationCount("Records relayed", state.sessionRecordsRelayed.toString())
-            Text("Buffer ${RelayFormatters.formatBytes(state.relayBufferBytes)} · Peer ${state.peerIdHex}",
+            Text("Buffer ${HawkNetFormat.bytes(state.relayBufferBytes)} · Peer ${state.peerIdHex}",
                 color = BrandColors.CoolGrey7, style = MaterialTheme.typography.bodyMedium)
             state.batteryPercent?.let {
                 Text(if (state.isCharging) "$it% · Charging" else "$it% battery", color = BrandColors.CoolGrey7)

@@ -4,29 +4,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// compileSdk, minSdk and JVM target are shared from the root build.gradle.kts.
 android {
     namespace = "org.frc2713.scouting"
-    compileSdk = 35
 
     defaultConfig {
         applicationId = "org.frc2713.scouting"
-        minSdk = 31
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0-poc"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {

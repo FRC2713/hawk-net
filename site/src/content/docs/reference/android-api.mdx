@@ -21,7 +21,9 @@ All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `eng
 | `HawkNetStartResult` / `HawkNetState` / `HawkNetErrorReason` | Lifecycle status types returned by `start()` (`Started`, `AlreadyRunning`, `Failure`) and exposed on `client.state` (`Stopped`, `Running`, `Error`) with typed error reasons. |
 | `DuplicateRecordException` | `IllegalStateException` subclass thrown by `channel.publish(...)` when `uuid` already exists in that Channel. |
 | `HawkNetPowerMode` / `HawkNetRadioMode` | Radio duty-cycle config (`ADAPTIVE`, `LOW_LATENCY`, `BATTERY_SAVER`) and observed live radio state (`ACTIVE`, `QUIET`, `IDLE`). |
-| `HawkNetRelayRole` / `RelayWillingness` | Configured relay role (`AUTO`, `BACKBONE`, `PREFERRED`, `NORMAL`, `MINIMAL`) and advertised 2-bit wire willingness (`MINIMAL`, `NORMAL`, `PREFERRED`, `BACKBONE`). |
+| `HawkNetRelayRole` / `RelayWillingness` | Configured relay role (`AUTO`, `BACKBONE`, `PREFERRED`, `NORMAL`, `MINIMAL`) and advertised 2-bit wire willingness (`MINIMAL`, `NORMAL`, `PREFERRED`, `BACKBONE`), whose `label` is the display name. |
+| `HawkNetBattery` | Battery `percent` and `isCharging`: `read(context)` once, or `observe(context)` as a `Flow`. Needs no permission. |
+| `HawkNetFormat` | Shared display formatting: `bytes(count)` returns text such as `1.5 KB`. |
 | `RecordTypes` | Standard Record Type tags: `MATCH_REPORT`, `SCHEDULE`, `ASSIGNMENT`, `HEARTBEAT`, `SUPER_SCOUT_NOTE`, `PIT_REPORT`. Any non-blank UTF-8 string up to 64 bytes is accepted. |
 | `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `attachClient`, `detachClient`, `updateNotification`, `setClientProvider`, `createStartIntent`, `createStopIntent`, `createUpdateNotificationIntent`, `isRunning` — use this in `onStop()` guards, `state`, `lastError`). |
 | `HawkNetNotificationConfig` | Notification channel, title, text, icon, tap intent, and stop action label for `HawkNetService`. |

@@ -220,18 +220,6 @@ internal object ManifestReconciler {
         )
     }
 
-    fun buildLocalManifest(
-        subscribedChannelIds: Set<String>,
-        envelopes: List<EnvelopeMetadata>,
-        nowMs: Long,
-        config: RelayBufferConfig,
-    ): List<ChannelManifest> = buildLocalManifestSnapshot(
-        subscribedChannelIds = subscribedChannelIds,
-        envelopes = envelopes,
-        nowMs = nowMs,
-        config = config,
-    ).manifest
-
     /**
      * Computes Round 2 bucket requests for any remote bucketed Channel whose [ChannelManifest.channelDigestHex]
      * differs from the local Channel. Returns an empty list when Round 2 can be skipped completely.

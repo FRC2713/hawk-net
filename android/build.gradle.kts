@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.CommonExtension
 import com.android.build.gradle.LibraryExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
@@ -27,18 +28,25 @@ subprojects {
         }
     }
 
-    // Shared config for the published HawkNet libraries (:hawk-net, :hawk-net-ui, :hawk-net-bridge).
-    plugins.withId("com.android.library") {
-        extensions.configure<LibraryExtension> {
+    // Shared config for every Android module, apps and libraries. A module can override it, as :relay does compileSdk.
+    plugins.withId("com.android.base") {
+        extensions.configure<CommonExtension<*, *, *, *, *, *>>("android") {
             compileSdk = 35
             defaultConfig {
                 minSdk = 31
-                consumerProguardFiles("consumer-rules.pro")
+                testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
             }
             compileOptions {
                 sourceCompatibility = JavaVersion.VERSION_17
                 targetCompatibility = JavaVersion.VERSION_17
             }
+        }
+    }
+
+    // Shared config for the published HawkNet libraries (:hawk-net, :hawk-net-ui, :hawk-net-bridge).
+    plugins.withId("com.android.library") {
+        extensions.configure<LibraryExtension> {
+            defaultConfig { consumerProguardFiles("consumer-rules.pro") }
             publishing {
                 singleVariant("release") { withSourcesJar() }
             }

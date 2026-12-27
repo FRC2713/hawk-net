@@ -80,11 +80,6 @@ class RelayPolicyTest {
 
     @Test
     fun formattersAndDeltaComputation() {
-        assertEquals("0 B", RelayFormatters.formatBytes(0))
-        assertEquals("512 B", RelayFormatters.formatBytes(512))
-        assertEquals("1.5 KB", RelayFormatters.formatBytes(1536))
-        assertEquals("2.50 MB", RelayFormatters.formatBytes(2L * 1024 * 1024 + 512 * 1024))
-
         assertEquals("45s", RelayFormatters.formatDuration(45))
         assertEquals("12m", RelayFormatters.formatDuration(720))
         assertEquals("2h 15m", RelayFormatters.formatDuration(2 * 3600 + 15 * 60))

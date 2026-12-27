@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.frc2713.hawknet.HawkNetFormat
 import org.frc2713.hawknet.relay.data.RelayPreferences
 import org.frc2713.hawknet.relay.relay.RelayFormatters
 import org.frc2713.hawknet.relay.relay.RelayUiState
@@ -178,7 +179,7 @@ fun SettingsSheet(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Text("Relay role · ${state.localRelayWillingness.name.lowercase().replaceFirstChar { it.uppercase() }}",
+            Text("Relay role · ${state.localRelayWillingness.label}",
                 style = MaterialTheme.typography.titleMedium)
 
             // Relay Buffer info & clear
@@ -189,7 +190,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "${state.relayBufferRecordCount} encrypted Records · ${RelayFormatters.formatBytes(state.relayBufferBytes)} of 32 MB. Records expire within 24 hours.",
+                    text = "${state.relayBufferRecordCount} encrypted Records · ${HawkNetFormat.bytes(state.relayBufferBytes)} of 32 MB. Records expire within 24 hours.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

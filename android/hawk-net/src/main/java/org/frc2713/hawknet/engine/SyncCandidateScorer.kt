@@ -30,8 +30,6 @@ internal data class PeerLinkHealth(
         successRateEwma = (1.0 - EWMA_ALPHA) * successRateEwma,
     )
 
-    fun resetBackoff(): PeerLinkHealth = copy(consecutiveFailures = 0)
-
     fun halveBackoff(): PeerLinkHealth = copy(consecutiveFailures = consecutiveFailures / 2)
 
     companion object {
