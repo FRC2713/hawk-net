@@ -37,7 +37,7 @@ const char* radio_mode_name(hawknet::RadioMode m) {
 
 // Formats a byte count in at most 6 characters: "512B", "12.3K", "4.0M".
 std::string bytes_short(size_t bytes) {
-    char buf[16];
+    char buf[32];
     if (bytes < 1024) {
         std::snprintf(buf, sizeof(buf), "%uB", static_cast<unsigned>(bytes));
     } else if (bytes < 1024 * 1024) {
@@ -50,7 +50,7 @@ std::string bytes_short(size_t bytes) {
 
 // Formats a duration as "45s", "12m", "3h", or "2d".
 std::string ago_short(int64_t ms) {
-    char buf[16];
+    char buf[32];
     int64_t s = ms / 1000;
     if (s < 60) {
         std::snprintf(buf, sizeof(buf), "%llds", static_cast<long long>(s));
