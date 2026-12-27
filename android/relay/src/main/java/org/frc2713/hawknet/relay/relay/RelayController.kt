@@ -7,8 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.BatteryManager
-import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.frc2713.hawknet.HawkNetBattery
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetConfig
 import org.frc2713.hawknet.HawkNetNotificationConfig
@@ -54,7 +53,6 @@ class RelayController(
     private val _uiState = MutableStateFlow(
         RelayUiState(
             peerIdHex = client.peerIdHex,
-            relayBufferMaxBytes = RELAY_BUFFER_CONFIG.maxTotalBytes,
             hasBluetoothPermissions = HawkNetClient.hasRequiredPermissions(appContext),
             isBluetoothEnabled = readBluetoothEnabled(),
         ),
@@ -73,8 +71,7 @@ class RelayController(
     private var activeTimerJob: Job? = null
 
     init {
-        readInitialBatteryState()
-        registerSystemReceivers()
+        observeBluetoothState()
         observeFlows()
     }
 
@@ -143,6 +140,13 @@ class RelayController(
         }
 
         scope.launch {
+            HawkNetBattery.observe(appContext).collect { battery ->
+                _uiState.update { it.copy(batteryPercent = battery.percent, isCharging = battery.isCharging) }
+                reconcilePolicy()
+            }
+        }
+
+        scope.launch {
             client.peers.collect { peers ->
                 _uiState.update { it.copy(nearbyPeers = peers) }
                 if (peers.isNotEmpty()) {
@@ -168,7 +172,6 @@ class RelayController(
                         relayBufferRecordCount = stats.relayBufferRecordCount,
                         relayBufferBytes = stats.relayBufferBytes,
                         localRelayWillingness = stats.localRelayWillingness,
-                        radioMode = stats.radioMode,
                     )
                 }
                 updateLiveNotificationIfRunning()
@@ -321,79 +324,11 @@ class RelayController(
         return manager?.adapter?.isEnabled == true
     }
 
-    private fun readInitialBatteryState() {
-        val intent = runCatching {
-            appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        }.getOrNull()
-        applyBatteryIntent(intent)
-    }
-
-    private fun applyBatteryIntent(intent: Intent?) {
-        if (intent == null) return
-        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        val percent = if (level >= 0 && scale > 0) {
-            ((level * 100) / scale).coerceIn(0, 100)
-        } else {
-            null
-        }
-        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
-        val charging = plugged != 0 ||
-            status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-
-        val prev = _uiState.value
-        if (prev.batteryPercent != percent || prev.isCharging != charging) {
-            _uiState.update {
-                it.copy(
-                    batteryPercent = percent,
-                    isCharging = charging,
-                )
-            }
-            reconcilePolicy()
-        }
-    }
-
-    private fun registerSystemReceivers() {
+    private fun observeBluetoothState() {
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    BluetoothAdapter.ACTION_STATE_CHANGED -> {
-                        val btState = intent.getIntExtra(
-                            BluetoothAdapter.EXTRA_STATE,
-                            BluetoothAdapter.ERROR,
-                        )
-                        val enabled = btState == BluetoothAdapter.STATE_ON
-                        if (_uiState.value.isBluetoothEnabled != enabled) {
-                            _uiState.update { it.copy(isBluetoothEnabled = enabled) }
-                            reconcilePolicy()
-                        }
-                    }
-
-                    Intent.ACTION_BATTERY_CHANGED -> applyBatteryIntent(intent)
-
-                    Intent.ACTION_POWER_CONNECTED,
-                    Intent.ACTION_POWER_DISCONNECTED,
-                    -> readInitialBatteryState()
-                }
-            }
+            override fun onReceive(ctx: Context?, intent: Intent?) = refreshPermissionsAndBluetooth()
         }
-
-        val filter = IntentFilter().apply {
-            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
-            addAction(Intent.ACTION_BATTERY_CHANGED)
-            addAction(Intent.ACTION_POWER_CONNECTED)
-            addAction(Intent.ACTION_POWER_DISCONNECTED)
-        }
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                appContext.registerReceiver(receiver, filter)
-            }
-        }
+        appContext.registerReceiver(receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
     }
 
     companion object {

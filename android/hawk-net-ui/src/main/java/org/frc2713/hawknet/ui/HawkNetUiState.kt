@@ -1,13 +1,13 @@
 package org.frc2713.hawknet.ui
 
 import org.frc2713.hawknet.HawkNetErrorReason
+import org.frc2713.hawknet.HawkNetFormat
 import org.frc2713.hawknet.HawkNetPeer
 import org.frc2713.hawknet.HawkNetRadioMode
 import org.frc2713.hawknet.HawkNetState
 import org.frc2713.hawknet.HawkNetStats
 import org.frc2713.hawknet.RelayBufferConfig
 import org.frc2713.hawknet.RelayWillingness
-import java.util.Locale
 
 /**
  * High-level Mesh status displayed by [HawkNetStatusBadge].
@@ -110,14 +110,7 @@ object HawkNetUiFormatter {
 
     fun formatPeerCount(count: Int): String = if (count == 1) "1 peer" else "$count peers"
 
-    fun formatBytes(bytes: Long): String {
-        val safe = bytes.coerceAtLeast(0L)
-        return when {
-            safe >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
-            safe >= 1024L -> String.format(Locale.US, "%.1f KB", safe / 1024.0)
-            else -> "$safe B"
-        }
-    }
+    fun formatBytes(bytes: Long): String = HawkNetFormat.bytes(bytes)
 
     fun relayBufferFraction(
         relayBufferBytes: Long,
@@ -145,12 +138,7 @@ object HawkNetUiFormatter {
         HawkNetRadioMode.IDLE -> "1000 ms adv · Balanced scan"
     }
 
-    fun relayWillingnessLabel(willingness: RelayWillingness): String = when (willingness) {
-        RelayWillingness.MINIMAL -> "Minimal"
-        RelayWillingness.NORMAL -> "Normal"
-        RelayWillingness.PREFERRED -> "Preferred"
-        RelayWillingness.BACKBONE -> "Backbone"
-    }
+    fun relayWillingnessLabel(willingness: RelayWillingness): String = willingness.label
 
     fun relayWillingnessDetail(willingness: RelayWillingness): String = when (willingness) {
         RelayWillingness.MINIMAL -> "Low battery · 16 foreign/sync"
@@ -160,9 +148,9 @@ object HawkNetUiFormatter {
     }
 
     fun relayWillingnessBadge(willingness: RelayWillingness): RelayWillingnessBadge? = when (willingness) {
-        RelayWillingness.BACKBONE -> RelayWillingnessBadge(label = "Backbone", colorArgb = 0xFF6C5CE7)
-        RelayWillingness.PREFERRED -> RelayWillingnessBadge(label = "Preferred", colorArgb = 0xFF0984E3)
-        RelayWillingness.MINIMAL -> RelayWillingnessBadge(label = "Minimal", colorArgb = 0xFF636E72)
+        RelayWillingness.BACKBONE -> RelayWillingnessBadge(willingness.label, colorArgb = 0xFF6C5CE7)
+        RelayWillingness.PREFERRED -> RelayWillingnessBadge(willingness.label, colorArgb = 0xFF0984E3)
+        RelayWillingness.MINIMAL -> RelayWillingnessBadge(willingness.label, colorArgb = 0xFF636E72)
         RelayWillingness.NORMAL -> null
     }
 

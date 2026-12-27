@@ -38,7 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import org.frc2713.hawknet.relay.relay.RelayFormatters
+import org.frc2713.hawknet.HawkNetFormat
 import org.frc2713.hawknet.relay.relay.RelayRunStatus
 import org.frc2713.hawknet.relay.relay.RelayUiState
 import org.frc2713.hawknet.relay.ui.components.BrandNumeralMark
@@ -144,7 +144,7 @@ fun RelayDashboardScreen(
                     ActivityRow("Nearby Peers", state.nearbyPeers.size.toString(), opensDetails = true)
                 }
                 ActivityRow("Records relayed this session", state.sessionRecordsRelayed.toString())
-                ActivityRow("Relay Buffer", RelayFormatters.formatBytes(state.relayBufferBytes))
+                ActivityRow("Relay Buffer", HawkNetFormat.bytes(state.relayBufferBytes))
             }
             if (state.preferences.stationModeEnabled && state.isActivelyRelaying) {
                 OutlinedButton(onClick = onEnterAmbientStationView) { Text("Show station display", color = tokens.link) }

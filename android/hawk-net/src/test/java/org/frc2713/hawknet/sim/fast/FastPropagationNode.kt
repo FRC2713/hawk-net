@@ -782,7 +782,7 @@ internal class FastPropagationNode(
         if (!digestDirty) return localDigestHex
         digestDirty = false
         val combined = mix64(digestXor xor mix64(digestSum))
-        return toHex14(combined)
+        return toHex(combined, 14)
     }
 
     /** [stored] with the hop count it goes out with ([ManifestReconciler.sendHopCount], #80). */
@@ -829,23 +829,14 @@ internal class FastPropagationNode(
                 xor = xor xor h
                 sum += h
             }
-            return toHex16(mix64(xor xor mix64(sum)))
+            return toHex(mix64(xor xor mix64(sum)), 16)
         }
 
-        private fun toHex14(value: Long): String {
-            val out = CharArray(14)
+        /** The low [digits] hex digits of [value]. */
+        private fun toHex(value: Long, digits: Int): String {
+            val out = CharArray(digits)
             var v = value
-            for (i in 13 downTo 0) {
-                out[i] = HEX_CHARS[(v and 0xF).toInt()]
-                v = v ushr 4
-            }
-            return String(out)
-        }
-
-        private fun toHex16(value: Long): String {
-            val out = CharArray(16)
-            var v = value
-            for (i in 15 downTo 0) {
+            for (i in digits - 1 downTo 0) {
                 out[i] = HEX_CHARS[(v and 0xF).toInt()]
                 v = v ushr 4
             }

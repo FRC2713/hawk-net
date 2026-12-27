@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.frc2713.hawknet.HawkNetPeer
-import org.frc2713.hawknet.RelayWillingness
 import org.frc2713.hawknet.relay.relay.RelayFormatters
 import org.frc2713.hawknet.relay.ui.components.StatusChiclet
 import org.frc2713.hawknet.relay.ui.theme.BrandFonts
@@ -83,12 +82,6 @@ private fun PeerRow(peer: HawkNetPeer) {
         peer.isInSync -> tokens.chicletInSyncBg to tokens.chicletInSyncFg
         else -> tokens.chicletPendingBg to tokens.chicletPendingFg
     }
-    val willingnessLabel = when (peer.relayWillingness) {
-        RelayWillingness.BACKBONE -> "Backbone"
-        RelayWillingness.PREFERRED -> "Preferred"
-        RelayWillingness.NORMAL -> "Normal"
-        RelayWillingness.MINIMAL -> "Minimal"
-    }
 
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -114,7 +107,7 @@ private fun PeerRow(peer: HawkNetPeer) {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "$willingnessLabel · ${peer.rssi} dBm",
+                    text = "${peer.relayWillingness.label} · ${peer.rssi} dBm",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

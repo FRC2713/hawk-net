@@ -92,8 +92,6 @@ internal class HawkNetServiceController<C : Any>(
 
     fun currentClient(): C? = activeClient ?: attachedClient
 
-    fun currentNotificationConfig(): HawkNetNotificationConfig = notificationConfig
-
     fun attachClient(client: C) {
         synchronized(lock) {
             attachedClient = client

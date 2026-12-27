@@ -86,18 +86,18 @@ data class HawkNetEnvelope(
  * Allows dense venues to steer foreign Relay Buffer traffic through plugged-in or dedicated
  * Backbone Peers while conserving battery on low-battery tablets.
  */
-enum class RelayWillingness(val wireValue: Int) {
+enum class RelayWillingness(val wireValue: Int, val label: String) {
     /** Low battery (< 20%) or BATTERY_SAVER power mode; reduced foreign pull cap (16/session). */
-    MINIMAL(0),
+    MINIMAL(0, "Minimal"),
 
     /** Standard battery-powered Peer (default). */
-    NORMAL(1),
+    NORMAL(1, "Normal"),
 
     /** Plugged-in / charging Peer or opt-in background HawkNetService relay. */
-    PREFERRED(2),
+    PREFERRED(2, "Preferred"),
 
     /** Explicitly configured Lead Scout / dedicated relay / pit bridge (16 MB Relay Buffer). */
-    BACKBONE(3),
+    BACKBONE(3, "Backbone"),
     ;
 
     companion object {

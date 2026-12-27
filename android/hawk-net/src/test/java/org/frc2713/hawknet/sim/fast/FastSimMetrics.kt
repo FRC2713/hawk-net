@@ -112,8 +112,8 @@ internal class FastSimMetrics {
                 "deliveryRatio" to deliveryRatio,
                 "convergedAtMs" to convergedAtMs,
                 "subscribedRemovals" to subscribedRemovals,
-                "latencyMs" to percentileMapLong(sortedLatencies),
-                "hops" to (percentileMapInt(sortedHops) + ("mean" to meanHops)),
+                "latencyMs" to percentileMap(sortedLatencies),
+                "hops" to (percentileMap(sortedHops) + ("mean" to meanHops)),
             ),
             "sessions" to linkedMapOf(
                 "attempts" to syncAttempts,
@@ -122,7 +122,7 @@ internal class FastSimMetrics {
                 "connectCapDenials" to syncConnectCapDenials,
                 "incomplete" to syncIncomplete,
                 "bucketedChannels" to bucketedSyncChannels,
-                "perPeer" to percentileMapInt(peerSessions),
+                "perPeer" to percentileMap(peerSessions),
             ),
             "wire" to linkedMapOf(
                 "modeledBytes" to modeledWireBytes,
@@ -153,17 +153,7 @@ internal class FastSimMetrics {
     )
 
     companion object {
-        private fun percentileMapLong(sorted: List<Long>): Map<String, Any?> {
-            if (sorted.isEmpty()) return mapOf("p50" to null, "p90" to null, "p99" to null, "max" to null)
-            return linkedMapOf(
-                "p50" to pct(sorted, 0.50),
-                "p90" to pct(sorted, 0.90),
-                "p99" to pct(sorted, 0.99),
-                "max" to sorted.last(),
-            )
-        }
-
-        private fun percentileMapInt(sorted: List<Int>): Map<String, Any?> {
+        private fun percentileMap(sorted: List<Any>): Map<String, Any?> {
             if (sorted.isEmpty()) return mapOf("p50" to null, "p90" to null, "p99" to null, "max" to null)
             return linkedMapOf(
                 "p50" to pct(sorted, 0.50),

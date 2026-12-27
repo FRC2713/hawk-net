@@ -28,13 +28,13 @@ val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
+// minSdk and JVM target are shared from the root build.gradle.kts.
 android {
     namespace = "org.frc2713.hawknet.relay"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "org.frc2713.hawknet.relay"
-        minSdk = 31
         targetSdk = 36
         // CI passes -PrelayVersion=<x.y.z> from the relay-v* tag; versionCode is then
         // major*10000 + minor*100 + patch, which stays above the hand-set codes (<= 5).
@@ -50,8 +50,6 @@ android {
             versionCode = 5
             versionName = "1.0.3"
         }
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -77,11 +75,6 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {

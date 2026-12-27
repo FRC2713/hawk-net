@@ -266,14 +266,7 @@ class HawkNetDownlinkBridge(
         md.update(recordType.toByteArray(Charsets.UTF_8))
         md.update('\n'.code.toByte())
         md.update(jsonPayload.toByteArray(Charsets.UTF_8))
-        val digest = md.digest()
-        val out = CharArray(digest.size * 2)
-        for (i in digest.indices) {
-            val v = digest[i].toInt() and 0xFF
-            out[i * 2] = HEX_DIGITS[v ushr 4]
-            out[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
-        }
-        return String(out)
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     companion object {
@@ -281,7 +274,6 @@ class HawkNetDownlinkBridge(
         const val DEFAULT_MAX_RECORD_JSON_BYTES = 32_768
         private const val MAX_ERROR_BODY_CHARS = 1_024
         private const val MAX_ETAG_LENGTH = 256
-        private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
         private fun sanitizeEtag(raw: String?): String? {
             val trimmed = raw?.trim() ?: return null
