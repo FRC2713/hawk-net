@@ -41,7 +41,7 @@ Starting HawkNet v1 Relay Peer (Peer ID=1a2b3c4d)
 
 **Write down the Peer ID**; you'll put it on the unit's label. It's generated on first boot and stored in flash, so it survives reflashing unless you erase flash.
 
-A new board runs Seeed's factory demo on the display. After flashing, the display goes dark and stays dark: the firmware doesn't use it.
+A new board runs Seeed's factory demo on the display. After flashing, the display shows the [debug screen](hardware.md#debug-screen) and the Peer ID is on its second line.
 
 If the upload can't connect, put the ESP32-S3 in download mode: hold the module's BOOT button while you plug in USB, then retry.
 
@@ -88,7 +88,7 @@ Seeed's wiki links a [community enclosure](https://www.printables.com/model/1843
 
 ## Measure charge current and draw
 
-Neither the charge current (about 110 mA by calculation) nor the draw (60 to 100 mA estimated) has been measured on this board. On the first unit you build, with an inline USB power meter between the charger and the board:
+Neither the charge current (about 110 mA by calculation) nor the draw (60 to 100 mA estimated, before the debug screen's backlight) has been measured on this board. On the first unit you build, with an inline USB power meter between the charger and the board:
 
 1. **Draw.** With the cell full (no charging), the meter reads only what the unit uses. Note the average over a few minutes, including some time with a tablet syncing.
 2. **Charge current.** Run the cell down to about 3.7 V, plug in, and read the meter. Subtract the draw from step 1.
@@ -105,5 +105,6 @@ Record both numbers in [hardware.md](hardware.md#battery-size).
 | Runs on USB, dead on battery | Power switch off, cell flat, or the cell's protection circuit tripped after a deep discharge. Plug in USB with the switch on for a few minutes. |
 | Cell never charges | Power switch off. The switch sits between the cell and the charger. |
 | `batt_mv` reads well off the multimeter | Divider values differ on your board revision. Adjust `BATTERY_DIVIDER_NUM` / `BATTERY_DIVIDER_DEN`. |
-| Display backlight on after flashing | Old firmware still running. Reflash. |
+| Display shows Seeed's demo after flashing | Old firmware still running. Reflash. |
+| Display dark after flashing | `DEBUG_DISPLAY_ENABLED` is `false` in `main/debug_display.hpp`, or the panel failed to start: look for `hawknet_lcd` errors in the serial log. |
 | Short range | Pigtail not seated on the u.FL jack, SMA/RP-SMA gender mismatch (the center pin is missing on one side), or the antenna lying flat. |

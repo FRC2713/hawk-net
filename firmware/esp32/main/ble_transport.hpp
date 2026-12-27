@@ -22,4 +22,26 @@ void refresh_advertisement(int64_t now_ms, hawknet::RelayWillingness willingness
 
 bool is_syncing();
 
+// Point-in-time copy of the transport's state for the debug screen and logs, read under the BLE lock.
+struct DebugSnapshot {
+    bool ble_ready = false;
+    hawknet::RadioMode radio_mode = hawknet::RadioMode::ACTIVE;
+    size_t peer_count = 0;
+    hawknet::RelayStoreStats store{};
+    size_t buffer_capacity_bytes = 0;
+
+    bool syncing = false;
+    bool sync_is_initiator = false;
+    uint32_t syncs_ok = 0;
+    uint32_t syncs_failed = 0;
+
+    // Most recent finished Sync Session; last_sync_ms is 0 until one finishes.
+    int64_t last_sync_ms = 0;
+    bool last_sync_ok = false;
+    size_t last_sync_rx = 0;
+    size_t last_sync_tx = 0;
+};
+
+DebugSnapshot debug_snapshot();
+
 }  // namespace hawknet_ble

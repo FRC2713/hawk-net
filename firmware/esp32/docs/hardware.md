@@ -24,7 +24,7 @@ From Seeed's KiCad files for the XIAO ESP32-S3 Plus (V1.0) and the display carri
 - **No battery protection** on either board. Use a LiPo with its own protection circuit.
 - **Charge LED:** red LED on the XIAO module while charging. It may be hidden behind the carrier.
 - **Battery voltage:** the carrier divides the switched battery voltage by about 3 into `GPIO10` (`ADC1_CH9`). The KiCad files use 1M over 499k; the wiki lists 316k over 160k. The ratio is the same within 1%. Firmware reads it by default.
-- **Display backlight:** a MOSFET on `GPIO12` with a 1M pull-down, so it's dark unless driven. Firmware holds it low. The display panel itself is never initialized.
+- **Display backlight:** a MOSFET on `GPIO12` with a 1M pull-down, so it's dark unless driven. Firmware holds it low at boot and turns it on once the [debug screen](#debug-screen) is ready.
 
 ## Battery size
 
@@ -36,7 +36,7 @@ Charging at about 100 mA is the limit on battery size. A LiPo that's bigger than
 | 1200 mAh | about 12 to 13 h | about 1000 mAh | about 17 h | about 10 h |
 | 2000 mAh | about 20 h | about 1700 mAh | about 28 h | about 17 h |
 
-The 60 to 100 mA draw is an estimate; **it hasn't been measured on this board.** See [Measure charge current and draw](build-guide.md#measure-charge-current-and-draw).
+The 60 to 100 mA draw is an estimate that leaves out the debug screen's backlight; **it hasn't been measured on this board.** Turn the screen off (see [Debug screen](#debug-screen)) for the longest runtime. See [Measure charge current and draw](build-guide.md#measure-charge-current-and-draw).
 
 Ways to get more than one day:
 
@@ -65,9 +65,14 @@ The divider is high-impedance (about 330k), so the firmware averages 16 ADC read
 | --- | --- | --- |
 | Status LED | `GPIO21` | Yellow user LED on the XIAO module, active-low |
 | Battery sense | `GPIO10` / `ADC1_CH9` | Carrier divider, about ÷3 |
-| LCD backlight | `GPIO12` | Held low (off) |
+| LCD backlight | `GPIO12` | On while the debug screen runs |
+| LCD SPI clock | `GPIO7` (D8) | Shared with the microSD slot |
+| LCD SPI data | `GPIO9` (D10) | Shared with the microSD slot |
+| LCD chip select | `GPIO3` (D2) | |
+| LCD data/command | `GPIO4` (D3) | |
+| LCD reset | `GPIO13` (D17) | |
 
-Everything else on the carrier (display SPI, microSD, touch and IMU on I2C, buttons, microphone) is left idle. Seeed's [wiki](https://wiki.seeedstudio.com/getting_started_1.47_inch_touch_display_esp32s3/) has the full pin map.
+Everything else on the carrier (microSD, touch and IMU on I2C, buttons, microphone) is left idle. Seeed's [wiki](https://wiki.seeedstudio.com/getting_started_1.47_inch_touch_display_esp32s3/) has the full pin map.
 
 ## Status LED
 
@@ -77,6 +82,26 @@ Everything else on the carrier (display SPI, microSD, touch and IMU on I2C, butt
 - **Blinking once per second:** Active GATT `Sync Session` in progress.
 
 The LED is on the XIAO module, which sits on the carrier. Whether it's visible from outside depends on the enclosure; the serial log shows the same state.
+
+## Debug screen
+
+The display shows live status in landscape, refreshed once a second:
+
+| Line | Shows |
+| --- | --- |
+| `HawkNet Relay  h:mm:ss` | Uptime since boot |
+| `Peer ID` | This unit's Peer ID |
+| `BAT` | Cell voltage and the Relay Willingness it maps to: green `BACKBONE`, yellow `PREFERRED` or `NORMAL`, red `MINIMAL` |
+| `BLE` | Radio mode (`ACTIVE`, `QUIET`, `IDLE`) and Peers in range |
+| `Recs` / `Chans` | Records and Channels in the Relay Buffer |
+| `Buf` | Relay Buffer bytes used and capacity |
+| `Sync` | `idle`, or `IN` / `OUT` (yellow) during a Sync Session, with counts of finished and failed Sync Sessions |
+| `Last` | Result of the last Sync Session, how long ago, and Records received and sent |
+| `Heap` / `PSRAM` | Free internal RAM and PSRAM |
+
+The panel is a JD9853A, driven with ESP-IDF's ST7789 driver (the panel takes the ST7789 init sequence). The orientation, the 34-pixel offset, and BGR color order come from Seeed_GFX2's driver for this board. If the image is mirrored or shifted on your unit, adjust `esp_lcd_panel_mirror` or `LCD_Y_GAP` in `main/debug_display.cpp`.
+
+The backlight costs battery. Set `DEBUG_DISPLAY_ENABLED = false` in `main/debug_display.hpp` to leave the display and backlight off.
 
 ## FRC venue compliance
 

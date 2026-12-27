@@ -73,6 +73,14 @@ struct ActiveSession {
 
 ActiveSession s_sess;
 
+// Sync Session counters for the debug screen.
+uint32_t s_syncs_ok = 0;
+uint32_t s_syncs_failed = 0;
+int64_t s_last_sync_ms = 0;
+bool s_last_sync_ok = false;
+size_t s_last_sync_rx = 0;
+size_t s_last_sync_tx = 0;
+
 int64_t uptime_ms() {
     return esp_timer_get_time() / 1000LL;
 }
@@ -135,6 +143,16 @@ void clear_session_locked(bool success, int64_t now_ms) {
     bool was_initiator = s_sess.is_initiator;
     hawknet::PeerId peer_id = s_sess.remote_peer_id;
     hawknet::StateDigest digest_at_start = s_sess.remote_digest_at_start;
+
+    if (success) {
+        s_syncs_ok++;
+    } else {
+        s_syncs_failed++;
+    }
+    s_last_sync_ms = now_ms;
+    s_last_sync_ok = success;
+    s_last_sync_rx = s_sess.session ? s_sess.session->records_received() : 0;
+    s_last_sync_tx = s_sess.session ? s_sess.session->records_sent() : 0;
 
     if (s_sess.session) {
         ESP_LOGI(TAG, "Sync finished (%s, ok=%d, rx=%u, tx=%u)",
@@ -692,6 +710,28 @@ bool is_syncing() {
     bool active = s_sess.active;
     unlock();
     return active;
+}
+
+DebugSnapshot debug_snapshot() {
+    DebugSnapshot snap;
+    lock();
+    snap.ble_ready = s_ble_ready;
+    snap.radio_mode = s_active_radio_mode;
+    if (s_scheduler) snap.peer_count = s_scheduler->peer_count();
+    if (s_store) {
+        snap.store = s_store->stats();
+        snap.buffer_capacity_bytes = s_store->config().max_total_bytes;
+    }
+    snap.syncing = s_sess.active;
+    snap.sync_is_initiator = s_sess.is_initiator;
+    snap.syncs_ok = s_syncs_ok;
+    snap.syncs_failed = s_syncs_failed;
+    snap.last_sync_ms = s_last_sync_ms;
+    snap.last_sync_ok = s_last_sync_ok;
+    snap.last_sync_rx = s_last_sync_rx;
+    snap.last_sync_tx = s_last_sync_tx;
+    unlock();
+    return snap;
 }
 
 }  // namespace hawknet_ble
