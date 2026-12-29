@@ -9,7 +9,7 @@ export default defineConfig({
     starlight({
       title: 'hawk-net',
       description:
-        'An open, offline Bluetooth Low Energy mesh protocol and sync library for FRC scouting and any BLE-capable device, built by Red Hawk Robotics (FRC Team 2713).',
+        'A free, open-source, offline Bluetooth Low Energy mesh for FRC scouting that any BLE-capable device can join, built by Red Hawk Robotics (FRC Team 2713).',
       logo: {
         light: './src/assets/brand/wing-single-red.svg',
         dark: './src/assets/brand/wing-single-white.svg',

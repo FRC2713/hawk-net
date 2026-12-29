@@ -1,6 +1,6 @@
 # hawk-net
 
-An open, offline Bluetooth Low Energy (BLE) mesh protocol and sync library built by Red Hawk Robotics (*FIRST*® Robotics Competition Team 2713). HawkNet is designed so **any device that speaks BLE** — phones, tablets, laptops, microcontrollers, pit displays, or dedicated relay boxes — can join one shared venue mesh and sync data with no Wi-Fi, no cell service, and no scanning QR codes after every match.
+A free, open-source Bluetooth Low Energy (BLE) mesh protocol and sync library for the *FIRST*® Robotics Competition (FRC), built by Red Hawk Robotics (Team 2713). HawkNet is designed so **any device that speaks BLE** — phones, tablets, laptops, microcontrollers, pit displays, or dedicated relay boxes — can join one shared venue mesh and sync data with no Wi-Fi, no cell service, and no scanning QR codes after every match.
 
 FRC scouting is the first and primary use case. At FRC events, venue rules restrict Wi-Fi networks, cell reception drops in packed arenas, and scanning QR codes from every device after every match slows scouters down. Those rules restrict Wi-Fi, not Bluetooth — and BLE is the only radio HawkNet uses. (HawkNet runs on standard BLE advertising and GATT, not Bluetooth SIG Mesh.)
 
