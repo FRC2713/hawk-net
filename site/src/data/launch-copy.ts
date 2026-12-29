@@ -131,7 +131,7 @@ export const closing = {
   body: 'Every device that joins adds another path from the stands to the pits for every team in the building.',
   primary: 'Sign up as a tester',
   secondary: 'Explore on GitHub',
-  simulator: 'See what more phones do',
+  simulator: 'Try the venue simulator',
 };
 
 export const footer = {
