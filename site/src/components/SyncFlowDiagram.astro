@@ -4,7 +4,7 @@ const steps = [
     dir: 'both',
     phase: 'Discovery',
     label: 'BLE Adv + 12B ScanResp (v1, peerId, State Digest)',
-    note: 'digests differ; Pairwise-Hash picks Peer A',
+    note: 'Digests differ; Pairwise-Hash picks Peer A to connect',
   },
   {
     dir: 'a-to-b',
@@ -16,13 +16,13 @@ const steps = [
     dir: 'both',
     phase: 'Round 1',
     label: 'MANIFEST <-> MANIFEST (inline <= 32 UUIDs, or 16 bucket hashes)',
-    note: 'Channels with matching channelDigest are skipped immediately',
+    note: 'Channels with a matching channelDigest are skipped right away',
   },
   {
     dir: 'both',
     phase: 'Round 2 (optional)',
     label: 'BUCKET_REQ -> BUCKET_UUIDS',
-    note: 'Only sent for bucketed Channels whose bucket hashes differ',
+    note: 'Sent only for bucketed Channels whose bucket hashes differ',
   },
   {
     dir: 'both',
@@ -34,7 +34,7 @@ const steps = [
     dir: 'both',
     phase: 'Transfer',
     label: 'RECORD frames (DEFLATE-then-encrypt Envelopes + CRC32) -> SYNC_DONE',
-    note: 'Both Peers stream in WANT order, then Peer A disconnects cleanly',
+    note: 'Both Peers stream missing Records in WANT order, then Peer A disconnects cleanly',
   },
 ];
 ---

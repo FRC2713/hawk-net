@@ -1,17 +1,17 @@
 ---
 title: Modules overview
-description: Choose the right HawkNet Gradle modules for your Android app and understand their permission boundaries.
+description: Pick the HawkNet Gradle modules your Android app needs and see which permissions each one adds.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-HawkNet ships as three Gradle modules under `com.github.FRC2713.hawk-net`. Separating UI and HTTP networking from the core Mesh keeps `:hawk-net` strictly offline, lightweight, and free of permissions your app may not want.
+HawkNet ships as three Gradle modules under `com.github.FRC2713.hawk-net`. Splitting UI and HTTP networking out of the core Mesh keeps `:hawk-net` strictly offline, small, and free of permissions your app may not want.
 
 | Module | JitPack artifact | Permissions merged | When to include it |
 | --- | --- | --- | --- |
-| Core Mesh | `com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.3` | `BLUETOOTH_SCAN` (`neverForLocation`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` | Always required. Runs the BLE GATT Mesh, Room database, encryption, and optional `HawkNetService`. |
-| Compose UI | `com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.3` | `CAMERA` (for built-in QR scanner) | Include in Jetpack Compose apps that want a ready-made status pill, live Mesh inspector sheet, and QR Channel Invite dialogs. |
-| Internet Bridge | `com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.3` | `INTERNET` | Include on lead tablets, pit laptops, or mentor phones that occasionally get Wi-Fi or cellular and upload Records or pull TBA schedules. |
+| Core Mesh | `com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.3` | `BLUETOOTH_SCAN` (`neverForLocation`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` | Always required. Runs the BLE GATT Mesh, Room database, encryption, and opt-in `HawkNetService`. |
+| Compose UI | `com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.3` | `CAMERA` (for built-in QR scanner) | Add in Jetpack Compose apps that want a ready-made status badge, live Mesh inspector sheet, and QR Channel Invite dialogs. |
+| Internet Bridge | `com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.3` | `INTERNET` | Add on lead tablets, pit devices, or mentor phones that occasionally get Wi-Fi or cell service to upload Records or pull TBA schedules. |
 
 ## `:hawk-net` (Core Mesh)
 
@@ -20,24 +20,24 @@ Package: `org.frc2713.hawknet`
 The core library handles BLE advertising, scanning, GATT server and client Sync Sessions, Room persistence, AES-256-GCM encryption, raw DEFLATE compression, and the bounded Relay Buffer. Everything under `ble`, `data`, `engine`, and `protocol` is `internal`.
 
 Core guarantees:
-- **Zero network permissions.** `:hawk-net` never declares `INTERNET`.
-- **No location permission.** `BLUETOOTH_SCAN` carries `usesPermissionFlags="neverForLocation"`, so scouters are never prompted for GPS access.
-- **No UI framework dependency.** Works with Jetpack Compose, XML Views, or headless `Service`-only apps.
-- **Opt-in background service.** `HawkNetService` is included in `:hawk-net`, but its foreground-service permissions are not merged automatically. You only declare them in `AndroidManifest.xml` if your app needs screen-off relaying.
+- **No internet permission.** `:hawk-net` never declares `INTERNET`.
+- **No location permission.** `BLUETOOTH_SCAN` includes `usesPermissionFlags="neverForLocation"`, so scouters are never asked for GPS access.
+- **No UI framework required.** Works with Jetpack Compose, XML Views, or headless `Service`-only apps.
+- **Opt-in background service.** `HawkNetService` lives in `:hawk-net`, but its foreground-service permissions aren't merged automatically. Add them in `AndroidManifest.xml` only if your app needs screen-off relaying.
 
 ## `:hawk-net-ui` (Compose UI)
 
 Package: `org.frc2713.hawknet.ui`
 
-Provides Material 3 Composables wired directly to `HawkNetClient` and `HawkNetChannel`:
-- `HawkNetStatusBadge`: compact status pill for your top app bar showing stopped, scanning, active, syncing, or error (`HawkNetBadgeStatus.ERROR`) state and live Peer count.
-- `HawkNetInspectorSheet` and `HawkNetInspectorContent`: live `HawkNetStats`, Relay Buffer usage bar (automatically scaled to `stats.relayBufferMaxBytes`, e.g., 16 MB on `BACKBONE` or 4 MB default), Subscribed Channels list, and nearby Peers.
-- `HawkNetPeerRow` and `HawkNetMetricTile`: building blocks for custom screens.
+Ready-made Material 3 Composables wired straight to `HawkNetClient` and `HawkNetChannel`:
+- `HawkNetStatusBadge`: compact status pill for your top bar showing stopped, scanning, active, syncing, or error (`HawkNetBadgeStatus.ERROR`) state plus the nearby Peer count.
+- `HawkNetInspectorSheet` and `HawkNetInspectorContent`: live `HawkNetStats`, Relay Buffer usage bar (scaled automatically to `stats.relayBufferMaxBytes`, such as 16 MB on `BACKBONE` or 4 MB default), Subscribed Channels list, and nearby Peers.
+- `HawkNetPeerRow` and `HawkNetMetricTile`: building blocks for custom diagnostics screens.
 - `ChannelInviteQrDialog`, `ChannelInviteQrCard`, `ChannelInviteQrCode`: vector QR code generator for `hawknet://v1/channel?...` invites (marks copied invite URIs as sensitive on the clipboard).
 - `ChannelInviteJoinDialog` and `ChannelInviteQrScannerDialog`: validated paste and CameraX QR scanner dialogs.
 - `ChannelInviteQrCodec` and `ChannelInviteValidationResult`: pure-JVM ZXing QR encoder/decoder and URI validator.
 
-`:hawk-net-ui` merges `android.permission.CAMERA` for `ChannelInviteQrScannerDialog`. If your app only uses `HawkNetStatusBadge` or `HawkNetInspectorSheet` and does not need the built-in scanner, remove it in `AndroidManifest.xml`:
+`:hawk-net-ui` merges `android.permission.CAMERA` for `ChannelInviteQrScannerDialog`. If your app only uses `HawkNetStatusBadge` or `HawkNetInspectorSheet` and never opens the camera scanner, strip it in `AndroidManifest.xml`:
 
 ```xml
 <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
@@ -47,11 +47,11 @@ Provides Material 3 Composables wired directly to `HawkNetClient` and `HawkNetCh
 
 Package: `org.frc2713.hawknet.bridge`
 
-Connects the offline BLE Mesh to HTTP servers whenever a single Peer regains connectivity:
+Bridges the offline BLE Mesh to HTTP servers whenever even a single Peer gets internet access:
 - `HawkNetUplinkBridge`: POSTs decrypted team Records (`startDecryptedUplink`) or raw encrypted Envelopes (`startBlindEnvelopeUplink`) with local UUID deduplication via `SharedPreferencesUploadedRecordStore`.
-- `HawkNetDownlinkBridge`: polls HTTP JSON endpoints or The Blue Alliance v3 (`DownlinkConfig.forTba`) using `ETag` / `If-None-Match` caching and publishes changes into a Channel.
-- `UrlConnectionBridgeHttpClient`: zero-dependency JDK `HttpURLConnection` client that enforces `https://` by default, disables automatic redirects, and caps response reads at 4 MB.
+- `HawkNetDownlinkBridge`: polls HTTP JSON endpoints or The Blue Alliance v3 (`DownlinkConfig.forTba`) using `ETag` / `If-None-Match` caching and publishes updates into a Channel.
+- `UrlConnectionBridgeHttpClient`: zero-dependency JDK `HttpURLConnection` client that requires `https://` by default, disables automatic redirects, and caps response reads at 4 MB.
 
 <Aside type="note" title="Strictly offline apps">
-If you are building a dedicated offline Relay Peer app (like [HawkNet Relay](https://github.com/FRC2713/hawk-net/tree/main/android/relay)), depend only on `:hawk-net` and omit `:hawk-net-bridge`. That keeps `INTERNET` out of your merged `AndroidManifest.xml`.
+If you're building a dedicated offline Relay Peer app (like [HawkNet Relay](https://github.com/FRC2713/hawk-net/tree/main/android/relay)), depend only on `:hawk-net` and skip `:hawk-net-bridge`. That keeps `INTERNET` completely out of your merged `AndroidManifest.xml`.
 </Aside>

@@ -82,7 +82,7 @@ fun MeshPocScreen(
             ) {
                 Column {
                     Text(
-                        text = "2713 BLE Mesh Sync POC",
+                        text = "HawkNet Mesh Demo",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                     )
@@ -120,9 +120,9 @@ fun MeshPocScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Bluetooth permissions are required to discover and sync peers.")
+                        Text("Allow Bluetooth access to discover and sync with nearby Peers.")
                         Button(onClick = onRequestPermissions) {
-                            Text("Grant Permissions")
+                            Text("Allow Bluetooth")
                         }
                     }
                 }
@@ -191,7 +191,7 @@ fun MeshPocScreen(
                         HawkNetMetricTile(
                             label = "Relay Buffer",
                             value = HawkNetUiFormatter.formatBytes(stats.relayBufferBytes),
-                            subtitle = "${stats.relayBufferRecordCount} foreign rec",
+                            subtitle = "${stats.relayBufferRecordCount} foreign",
                             modifier = Modifier.weight(1f),
                         )
                         HawkNetMetricTile(
@@ -218,7 +218,7 @@ fun MeshPocScreen(
                     Spacer(Modifier.height(6.dp))
                     if (peers.isEmpty()) {
                         Text(
-                            text = "Scanning for Team 2713 tablets...",
+                            text = "Scanning for nearby HawkNet Peers...",
                             color = Color(0xFF8E8E98),
                             fontSize = 13.sp,
                         )
@@ -246,7 +246,7 @@ fun MeshPocScreen(
                     Spacer(Modifier.height(6.dp))
                     if (records.isEmpty()) {
                         Text(
-                            text = "No records yet. Tap Create Sample Record on any tablet to test sync.",
+                            text = "No Records yet. Tap Create Sample Record on any tablet to test syncing.",
                             color = Color(0xFF8E8E98),
                             fontSize = 13.sp,
                         )

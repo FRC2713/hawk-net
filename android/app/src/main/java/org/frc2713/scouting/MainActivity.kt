@@ -248,6 +248,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val DEFAULT_DEMO_PASSPHRASE = "frc-2713-hawknet-demo"
-        private const val DEFAULT_DEMO_CHANNEL_NAME = "Team 2713 Demo"
+        private const val DEFAULT_DEMO_CHANNEL_NAME = "HawkNet Demo"
     }
 }

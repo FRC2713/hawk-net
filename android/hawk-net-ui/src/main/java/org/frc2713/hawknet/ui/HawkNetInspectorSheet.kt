@@ -151,7 +151,7 @@ fun HawkNetInspectorContent(
             HawkNetMetricTile(
                 label = "Relay Buffer",
                 value = HawkNetUiFormatter.formatBytes(stats.relayBufferBytes),
-                subtitle = "${stats.relayBufferRecordCount} foreign rec",
+                subtitle = "${stats.relayBufferRecordCount} foreign",
                 modifier = Modifier.weight(1f),
             )
             HawkNetMetricTile(
@@ -225,7 +225,7 @@ fun HawkNetInspectorContent(
         }
         if (channels.isEmpty()) {
             Text(
-                text = "No Channels joined yet. Create a Channel or scan a Channel Invite QR.",
+                text = "No Channels joined yet. Create a Channel or scan a Channel Invite QR code.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -277,7 +277,7 @@ fun HawkNetInspectorContent(
         if (peers.isEmpty()) {
             Text(
                 text = if (isRunning) {
-                    "Scanning for nearby HawkNet Peers over BLE..."
+                    "Scanning for nearby HawkNet Peers over Bluetooth..."
                 } else {
                     "Mesh is stopped."
                 },

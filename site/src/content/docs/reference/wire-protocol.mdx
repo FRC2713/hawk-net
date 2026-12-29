@@ -8,7 +8,7 @@ import ByteLayout from '../../../components/ByteLayout.astro';
 import SyncFlowDiagram from '../../../components/SyncFlowDiagram.astro';
 
 <Aside type="note" title="Visual quick reference">
-This page summarizes HawkNet wire protocol version `1` (shipped since library `v1.0.0-alpha.2`; not wire-compatible with `v1.0.0-alpha.1`) with byte diagrams and the Sync Session flow. For the complete normative specification — including error handling, validation on receipt, `BUCKET_REQ`/`BUCKET_UUIDS`/`WANT` layouts, PRoPHET gradient routing, and Appendix A scheduler timings — read [`PROTOCOL.md`](https://github.com/FRC2713/hawk-net/blob/main/PROTOCOL.md) and pass all [conformance test vectors](/hawk-net/reference/conformance/).
+This page summarizes HawkNet wire protocol version `1` (shipped since library `v1.0.0-alpha.2`; not wire-compatible with `v1.0.0-alpha.1`) with byte diagrams and the Sync Session flow. For the complete normative specification — including error handling, validation on receipt, `BUCKET_REQ`/`BUCKET_UUIDS`/`WANT` layouts, PRoPHET gradient routing, and Appendix A scheduler timings — read [`PROTOCOL.md`](https://github.com/FRC2713/hawk-net/blob/main/PROTOCOL.md) and pass every [conformance test vector](/hawk-net/reference/conformance/). Looking to help with Apple / iOS support? See [issue #23](https://github.com/FRC2713/hawk-net/issues/23).
 </Aside>
 
 All multi-byte integers are **big-endian** (network byte order). Section numbers match `PROTOCOL.md` 1-to-1.

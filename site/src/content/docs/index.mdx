@@ -1,10 +1,10 @@
 ---
 title: hawk-net
-description: Offline BLE peer-to-peer encrypted gossip Mesh library for Android, built by Red Hawk Robotics (FRC Team 2713).
+description: Free, open-source Bluetooth syncing for FRC scouting tablets on Android 12+, built by Red Hawk Robotics (FRC Team 2713).
 template: splash
 hero:
-  title: Offline BLE Mesh for FRC Scouting
-  tagline: Sync immutable JSON Records across Android tablets over Bluetooth Low Energy alone. No Wi-Fi, no cell service, no per-match QR data transfer.
+  title: Offline Bluetooth Sync for FRC Scouting
+  tagline: Share scouting reports automatically across Android 12+ tablets over Bluetooth Low Energy — no Wi-Fi, no cell service, and no QR codes after every match.
   image:
     html: '<img src="/hawk-net/images/explainer/3-reports-hop-across-venue.gif" alt="A scouting report hopping tablet to tablet in the stands, then carried to the pits by a scout who walks over" width="760" height="440" />'
   actions:
@@ -20,7 +20,11 @@ hero:
       variant: minimal
 ---
 
-import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<Aside type="note" title="Early pre-release (v1.0.0-alpha.3) — testers and contributors welcome">
+HawkNet is built by Red Hawk Robotics (*FIRST*® Robotics Competition Team 2713) for Android 12+ (`minSdk 31`). We have synced 140 reports across seven Samsung tablets in 28 seconds across rooms, though it has not been proven at a full competition yet. There is no iOS version yet — help design one in [issue #23](https://github.com/FRC2713/hawk-net/issues/23).
+</Aside>
 
 <div class="hawk-metrics-grid">
   <div class="hawk-metric-card">
@@ -47,20 +51,37 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 ## Why teams use HawkNet
 
-At FRC events, rogue Wi-Fi hotspots are banned, cellular drops during packed matches, and per-match QR scanning slows down scouters. HawkNet moves scouting Records over standard Bluetooth Low Energy (not Bluetooth SIG Mesh) with no central server. FRC's venue rules restrict Wi-Fi networks. They don't ban Bluetooth, which is the only radio HawkNet uses.
+At FRC events, venue rules restrict Wi-Fi networks, cell service drops in packed arenas, and scanning QR codes from every tablet after every match slows scouters down. Those rules restrict Wi-Fi, not Bluetooth — and Bluetooth Low Energy (BLE) is the only radio HawkNet uses. (HawkNet runs on standard BLE advertising and GATT, not Bluetooth SIG Mesh.)
 
 <CardGrid>
   <Card title="One shared venue Mesh" icon="random">
-    Every Peer uses the same 128-bit Service UUID, so neighboring teams' tablets relay opaque Envelopes across the stands. More tablets in the building means more paths to the pits.
+    Every Peer (any tablet, phone, or relay running HawkNet) uses the same 128-bit Service UUID, so nearby teams help pass locked Envelopes across the stands. More devices in the building mean more paths to the pits.
   </Card>
-  <Card title="Encrypted Channels with AAD" icon="approve-check-circle">
-    Records are compressed with raw DEFLATE and encrypted with AES-256-GCM. Immutable Envelope fields are bound as Additional Authenticated Data (AAD), so relays can increment `hopCount` without reading or tampering with Records.
+  <Card title="Private per-team Channels" icon="approve-check-circle">
+    Records are compressed with raw DEFLATE and encrypted with AES-256-GCM. Immutable Envelope fields are bound as Additional Authenticated Data (AAD), so other teams' devices can relay your data without reading or tampering with it.
   </Card>
   <Card title="Bounded Relay Buffer" icon="setting">
-    Foreign Channel Records live in a bounded, short-lived, role-scaled Relay Buffer. Subscribed team Records are durable and never evicted.
+    Other teams' Foreign Channel Records live in a bounded, short-lived, role-scaled Relay Buffer. Your own Subscribed Channel Records are stored durably and never evicted.
   </Card>
   <Card title="Drop-in Compose UI and Bridge" icon="puzzle">
-    Add `:hawk-net-ui` for a status pill, live Mesh inspector, and CameraX QR Channel Invites. Add `:hawk-net-bridge` to sync over HTTPS with your backend or The Blue Alliance whenever one tablet gets signal.
+    Add `:hawk-net-ui` for a status badge, live Mesh inspector, and CameraX QR Channel Invites. Add `:hawk-net-bridge` to sync over HTTPS with your team backend or The Blue Alliance whenever one tablet gets signal.
+  </Card>
+</CardGrid>
+
+## The HawkNet ecosystem — and how you can help
+
+<CardGrid>
+  <Card title="Android library (v1.0.0-alpha.3)" icon="laptop">
+    Drop `:hawk-net` into any Android 12+ scouting app via JitPack. Follow the [Quickstart](/hawk-net/getting-started/quickstart/) or hand [`llms.txt`](https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt) to your AI coding assistant.
+  </Card>
+  <Card title="HawkNet Relay app (testers wanted)" icon="rocket">
+    Turn a mentor's phone, parent's phone, or spare tablet into an offline Relay Peer that helps every team's reports cross the stands. Zero internet permission, zero access to any team's data. It isn't publicly listed on Google Play yet — we need at least 12 testers opted in for 14 days in a row. [See how to help test](https://github.com/FRC2713/hawk-net/blob/main/android/relay/README.md#help-test-the-app).
+  </Card>
+  <Card title="ESP32 relay node (in progress)" icon="setting">
+    A roughly $38 battery-powered ESP32-S3 Relay Peer built on the same open wire spec, showing how extensible HawkNet is beyond Android. It builds and passes host tests and conformance vectors, but has not been tested on a board with real tablets yet. [See firmware/esp32](https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32).
+  </Card>
+  <Card title="iOS and other platforms" icon="open-book">
+    No iOS version exists yet because Apple devices can't advertise BLE packets the way our v1 protocol expects. Help design a solution in [issue #23](https://github.com/FRC2713/hawk-net/issues/23), or build a port for another platform using [Wire protocol v1](/hawk-net/reference/wire-protocol/) and the [conformance test vectors](/hawk-net/reference/conformance/).
   </Card>
 </CardGrid>
 
@@ -103,7 +124,7 @@ See [Quickstart](/hawk-net/getting-started/quickstart/) for Gradle setup, runtim
   />
   <LinkCard
     title="Wire protocol v1 and conformance"
-    description="Byte-exact BLE GATT spec and JSON test vectors for iOS, Flutter, desktop, or Raspberry Pi."
+    description="Byte-exact BLE GATT spec and JSON test vectors for ESP32, Flutter, desktop, Raspberry Pi, or new platform ports."
     href="/hawk-net/reference/wire-protocol/"
   />
 </CardGrid>

@@ -142,7 +142,9 @@ val matchReports by remember(channel) {
 }.collectAsStateWithLifecycle(initialValue = emptyList())
 ```
 
-Read a persisted Channel and the newest single-Record entry (such as a scout assignment or a small `<= 32 KB` schedule) from a coroutine. (`joinedChannels` is ordered by `joinedAtMs` ascending; persist the active `channelIdHex` and look it up with `getChannel(...)` if your app supports multiple Channels. For TBA schedules chunked into multiple `SCHEDULE` Records by `HawkNetDownlinkBridge`, observe all `SCHEDULE` Records via `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays by match key, keeping the entry from the Record with the newest `createdAtMs`, instead of calling `getLatestByType`.)
+Read a persisted Channel and the newest single-Record entry (such as a scout assignment or a small `<= 32 KB` schedule) from a coroutine. Note two details:
+- `joinedChannels` is ordered by `joinedAtMs` ascending; if your app supports multiple Channels, persist the active `channelIdHex` and look it up with `getChannel(...)`.
+- For TBA schedules chunked into multiple `SCHEDULE` Records by `HawkNetDownlinkBridge`, do not call `getLatestByType`; observe all `SCHEDULE` Records via `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays by match key, keeping the entry from the Record with the newest `createdAtMs`.
 
 ```kotlin
 mesh.awaitReady()
@@ -310,4 +312,4 @@ downlink.startPolling(
    - Default `HawkNetRelayRole.AUTO` resolves 2-bit `RelayWillingness` in strict order: `HawkNetPowerMode.BATTERY_SAVER` → `MINIMAL`, charging → `PREFERRED`, unplugged `< 20%` → `MINIMAL`, `HawkNetService` running → `PREFERRED`, else `NORMAL`.
    - Pin `HawkNetRelayRole.BACKBONE` on dedicated lead scout tablets or Relay Peers for a 16 MB total / 1 MB per Foreign Channel Relay Buffer (an explicit role replaces only `RelayWillingness` and role-scaled `RelayBufferConfig` defaults; `powerMode` still controls radio duty cycle). Switch live via `client.setRelayRole(...)` and empty the Relay Buffer via `client.clearRelayBuffer()`.
    - Observe live willingness on `HawkNetStats.localRelayWillingness` and `HawkNetPeer.relayWillingness` (show it with `.label`; see `PROTOCOL.md` §2, §7, and Appendix A for suppression and buffer rules).
-9. **Use canonical domain names.** Follow all 17 terms in `GLOSSARY.md` (`Mesh`, `Peer`, `Relay Peer`, `Peer ID`, `Relay Willingness`, `Channel`, `Subscribed Channel` / `Foreign Channel`, `Channel ID`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Pairwise-Hash tie-breaking`, and `Sync Session`).
+9. **Use canonical domain names.** Follow the canonical terms in `GLOSSARY.md` (including `Mesh`, `Peer`, `Relay Peer`, `Peer ID`, `Relay Willingness`, `Channel`, `Subscribed Channel` / `Foreign Channel`, `Channel ID`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Pairwise-Hash tie-breaking`, and `Sync Session`).

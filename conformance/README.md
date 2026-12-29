@@ -1,6 +1,6 @@
 # HawkNet conformance vectors
 
-These files are the shared test data every HawkNet implementation must pass, whatever its platform or language. [PROTOCOL.md](../PROTOCOL.md) defines the wire format; these vectors pin down the exact bytes so two implementations that both pass them agree on the covered primitives.
+These files are the shared byte-exact test data every HawkNet implementation must pass, regardless of platform or language. [PROTOCOL.md](../PROTOCOL.md) defines the v1 wire format; these vectors lock down exact inputs and outputs so any two implementations that pass them agree on the covered primitives.
 
 ## Layout
 
@@ -14,24 +14,24 @@ These files are the shared test data every HawkNet implementation must pass, wha
 | `vectors/bucket-index.json` | Which Manifest bucket (`0..15`) a Record UUID maps to | §6 Bucketed Manifests and Sync Session flow |
 | `vectors/record-message.json` | Binary Envelope, uncompressed `CRC32 \|\| Envelope` body, and MTU framing of `RECORD` | §3 framing, §5 Binary Envelope format |
 
-Each file is JSON with `spec`, `description`, and a `cases` array. All byte strings are lowercase hex. UUID test cases include unsorted lists so sorting behavior is verified too.
+Each JSON file has `spec`, `description`, and a `cases` array. All byte strings are lowercase hex, and UUID test cases include unsorted lists so sorting behavior is checked too.
 
-## Using them
+## Running them
 
-- **Android:** `ConformanceVectorsTest` in `android/hawk-net` runs every file as part of `cd android && ./gradlew testDebugUnitTest`.
-- **ESP32 firmware:** `make -C firmware/esp32 test` runs every file on the host except `passphrase-kdf.json`, because a Relay Peer never holds Channel keys.
-- **Other platforms:** Point your test suite directly at `conformance/vectors/` (or pin a tagged release) rather than copying the JSON files by hand, so new cases are picked up automatically.
+- **Android:** `ConformanceVectorsTest` in `android/hawk-net` runs every file automatically as part of `cd android && ./gradlew testDebugUnitTest`.
+- **ESP32 firmware:** `make -C firmware/esp32 test` runs every file on the host except `passphrase-kdf.json`, since a Relay Peer never holds Channel keys.
+- **Other platforms:** Point your test suite directly at `conformance/vectors/` (or pin a tagged release) instead of copying JSON by hand, so new cases are picked up automatically.
 
 ## Regenerating and verifying
 
-`tools/generate_vectors.py` writes every file in `vectors/`. It is an independent Python standard-library implementation written from `PROTOCOL.md`, so it cross-checks the Android code rather than copying it.
+`tools/generate_vectors.py` generates every file in `vectors/`. It is an independent Python standard-library implementation written directly from `PROTOCOL.md`, so it cross-checks the Android reference code instead of copying it.
 
 ```bash
 python3 conformance/tools/generate_vectors.py
 git diff --exit-code conformance/vectors
 ```
 
-When the wire format changes, update `PROTOCOL.md`, the generator, and the vectors in the same PR, then make every implementation pass.
+Whenever the wire format changes, update `PROTOCOL.md`, the generator, and the vectors in the same PR, then verify every implementation passes.
 
 ## Not covered yet
 

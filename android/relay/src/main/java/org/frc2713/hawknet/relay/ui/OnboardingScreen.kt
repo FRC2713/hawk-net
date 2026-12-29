@@ -25,14 +25,14 @@ fun OnboardingScreen(
         ) {
             BrandNumeralMark()
             Text("HAWKNET RELAY", style = MaterialTheme.typography.displaySmall)
-            Text("Help scouting tablets share Records across the stands. Your phone passes them over Bluetooth, even with the screen locked.",
+            Text("Help scouting tablets pass encrypted Records across the stands. Your phone relays them over Bluetooth, even with the screen locked.",
                 style = MaterialTheme.typography.bodyMedium)
             HorizontalDivider()
             Text("Bluetooth access", style = MaterialTheme.typography.titleMedium)
-            Text("Allow Nearby devices so your phone can find other Peers. Records stay encrypted. The app cannot read them and works without internet or location access.",
+            Text("Allow Nearby devices so your phone can find nearby HawkNet Peers. Every Record stays encrypted — this app can't read any team's data and never uses internet or location.",
                 style = MaterialTheme.typography.bodyMedium)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Text("Notifications are optional. Allow them to see relay status and stop from the notification.",
+                Text("Notifications are optional. Allow them to see live relay status and stop relaying from your notification shade.",
                     style = MaterialTheme.typography.bodyMedium)
             }
             Button(onClick = if (isReplay) onDismissReplay else onGrantPermissionsAndStart) {

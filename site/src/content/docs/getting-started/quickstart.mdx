@@ -1,15 +1,15 @@
 ---
 title: Quickstart
-description: Add offline BLE Mesh sync to an Android 12+ scouting app using JitPack or an AI coding agent.
+description: Add offline Bluetooth Mesh syncing to an Android 12+ scouting app using JitPack or an AI coding assistant.
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-HawkNet targets Android 12+ (`minSdk 31`) and is published through [JitPack](https://jitpack.io/#FRC2713/hawk-net). Only the core `:hawk-net` module is required.
+HawkNet (`v1.0.0-alpha.3`, pre-release) targets Android 12+ (`minSdk 31`) and is published through [JitPack](https://jitpack.io/#FRC2713/hawk-net). Only the core `:hawk-net` module is required.
 
 ## Option A: Integrate with an AI coding agent
 
-If you use Claude Code, Cursor, Codex, Antigravity, or Copilot, paste this prompt into your scouting app session. It points the agent at `llms.txt`, which carries the exact API signatures and production guardrails.
+If you use Claude Code, Cursor, Codex, Antigravity, or Copilot, paste this prompt into your scouting app's coding session. It points the agent at `llms.txt`, which has the exact API signatures and production guardrails.
 
 ```text
 Add offline BLE scouting sync to this Android app using FRC2713/hawk-net v1.0.0-alpha.3.
@@ -27,7 +27,7 @@ Specifically:
 
 <Steps>
 
-1. **Add the JitPack repository** to `settings.gradle.kts`.
+1. **Add JitPack to `settings.gradle.kts`.**
 
    ```kotlin
    dependencyResolutionManagement {
@@ -39,7 +39,7 @@ Specifically:
    }
    ```
 
-2. **Add the Gradle dependencies** to your app's `build.gradle.kts`.
+2. **Add the Gradle dependencies to your app's `build.gradle.kts`.**
 
    ```kotlin
    dependencies {
@@ -53,11 +53,11 @@ Specifically:
    }
    ```
 
-   Android 12+ Bluetooth permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, and `BLUETOOTH_CONNECT`) are merged from `:hawk-net`. See [Modules overview](/hawk-net/getting-started/modules/) for `:hawk-net-ui` (`CAMERA`, optional) and `:hawk-net-bridge` (`INTERNET`).
+   `:hawk-net` merges the Android 12+ Bluetooth permissions (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_ADVERTISE`, and `BLUETOOTH_CONNECT`) automatically. See [Modules overview](/hawk-net/getting-started/modules/) for `:hawk-net-ui` (`CAMERA`, optional) and `:hawk-net-bridge` (`INTERNET`).
 
-3. **Create one process-scoped `HawkNetClient` in `Application` and wire permissions.**
+3. **Create one `HawkNetClient` on your `Application` class and wire permissions.**
 
-   `HawkNetClient.create(...)` throws `IllegalStateException` if a second live client is created for the same `serviceUuid` (such as on screen rotation inside an `Activity`), so hold it on your `Application` class and register `android:name=".ScoutingApplication"` in `AndroidManifest.xml`:
+   Only one live `HawkNetClient` can exist per `serviceUuid` — creating a second one (for example, when an `Activity` recreates on screen rotation) throws `IllegalStateException`. Keep it on your `Application` class and register `android:name=".ScoutingApplication"` in `AndroidManifest.xml`:
 
    ```kotlin
    class ScoutingApplication : Application() {
@@ -149,18 +149,18 @@ Specifically:
 </Steps>
 
 <Aside type="caution" title="Keep the default Service UUID in production">
-Never change `HawkNetConfig.serviceUuid` per team. Every production Peer uses `27130001-7268-7220-7363-6f7574696e67` so all teams at a venue form one BLE Mesh while Channels stay end-to-end encrypted. Override `serviceUuid` only in isolated lab or unit tests.
+Never change `HawkNetConfig.serviceUuid` per team. Every production Peer uses `27130001-7268-7220-7363-6f7574696e67` so all teams at a venue share one BLE Mesh while Channels stay end-to-end encrypted. Override `serviceUuid` only in isolated desk or unit tests.
 </Aside>
 
 ## Local co-development
 
-If you are developing `hawk-net` alongside a scouting app on the same machine, point your app's `settings.gradle.kts` at `android/`:
+If you are editing `hawk-net` alongside your scouting app on the same machine, point your app's `settings.gradle.kts` at `android/`:
 
 ```kotlin
 includeBuild("../hawk-net/android")
 ```
 
-To run the pure-JVM unit tests (including the shared conformance vectors) from `hawk-net`:
+To run the pure-JVM unit tests (including the shared conformance vectors) inside `hawk-net`:
 
 ```bash
 cd android
@@ -169,5 +169,5 @@ cd android
 
 ## Next steps
 
-- Read [Modules overview](/hawk-net/getting-started/modules/) to decide whether your app needs `:hawk-net-ui` or `:hawk-net-bridge`.
-- Follow the [Build an offline scouting app](/hawk-net/tutorials/scouting-app/) tutorial for latest-wins match corrections and one-shot schedule reads.
+- Read [Modules overview](/hawk-net/getting-started/modules/) to decide whether you want `:hawk-net-ui` or `:hawk-net-bridge`.
+- Follow [Build an offline scouting app](/hawk-net/tutorials/scouting-app/) for latest-wins match corrections and one-shot schedule reads.

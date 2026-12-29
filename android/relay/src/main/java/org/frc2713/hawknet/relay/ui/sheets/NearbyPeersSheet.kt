@@ -49,12 +49,12 @@ fun NearbyPeersSheet(
         ) {
             item { SheetHeading("NEARBY PEERS (${peers.size})", onDismiss) }
             item {
-                Text("Peers use random IDs. Team numbers and Channel names stay private.",
+                Text("Each Peer uses a random ID. Team numbers and Channel names are never shared.",
                     style = MaterialTheme.typography.bodyMedium)
             }
             if (peers.isEmpty()) {
                 item {
-                    Text("No nearby Peers. Scouting tablets and other relay phones appear here when they come within Bluetooth range.",
+                    Text("No Peers in range yet. Scouting tablets and other relay phones appear here when they come within Bluetooth range.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

@@ -1,18 +1,18 @@
 ---
 title: Build an offline scouting app
-description: Step-by-step tutorial for wiring HawkNet into an Android 12+ Jetpack Compose scouting app with singleton lifecycle, encrypted Channels, and latest-wins corrections.
+description: Step-by-step tutorial for adding HawkNet to an Android 12+ Jetpack Compose scouting app with singleton lifecycle, encrypted Channels, and latest-wins corrections.
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk 31`) Jetpack Compose scouting app.
+This tutorial walks through adding `:hawk-net` to an Android 12+ (`minSdk 31`) Jetpack Compose scouting app.
 
 ## What you will build
 
-- A single process-wide `HawkNetClient` stored on your `Application` class.
-- Runtime Bluetooth permission handling on `Activity` startup.
-- Encrypted Channel creation and joining, persisted automatically in Room across restarts.
-- Publishing immutable `match_report` Records and observing them reactively in Compose.
+- One process-wide `HawkNetClient` held on your `Application` class.
+- Runtime Bluetooth permission handling when your `Activity` starts.
+- Encrypted Channel creation and joining, saved automatically in Room across restarts.
+- Publishing immutable `match_report` Records and observing them live in Compose.
 - Handling match re-scouts with latest-wins resolution by `createdAtMs`.
 
 <Steps>
@@ -40,7 +40,7 @@ This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk
 
 2. **Create or join an encrypted Channel.**
 
-   Joined Channels are persisted in Room. On a lead tablet, let the user tap a button to create a new event Channel with a random 256-bit key:
+   Joined Channels persist in Room across app restarts. On the lead tablet, let the lead scout tap a button to create a new event Channel with a random 256-bit key:
 
    ```kotlin
    suspend fun createEventChannel(mesh: HawkNetClient, eventName: String): HawkNetChannel {
@@ -48,7 +48,7 @@ This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk
    }
    ```
 
-   On scouter tablets, join from the scanned `Channel Invite` URI:
+   On scouter tablets, join using the scanned `Channel Invite` URI:
 
    ```kotlin
    suspend fun joinFromQr(mesh: HawkNetClient, inviteUri: String): HawkNetChannel {
@@ -57,12 +57,12 @@ This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk
    ```
 
    <Aside type="tip">
-   If you want a drop-in QR generator and CameraX QR scanner instead of building your own, follow [Add status badge, inspector, and QR invites](/hawk-net/tutorials/compose-ui-and-qr/).
+   Want a drop-in QR generator and CameraX QR scanner instead of building your own? Follow [Add status badge, inspector, and QR invites](/hawk-net/tutorials/compose-ui-and-qr/).
    </Aside>
 
 3. **Publish immutable JSON Records.**
 
-   Call `channel.publish(...)` only from explicit user actions (like tapping Submit) or throttled background jobs, never inside a tight loop or Compose recomposition.
+   Call `channel.publish(...)` only from explicit user actions (like tapping Submit) or throttled background jobs — never inside a tight loop or Compose recomposition.
 
    ```kotlin
    fun submitMatchReport(
@@ -93,13 +93,13 @@ This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk
    }
    ```
 
-   These field names match the parser you will use in the next step, which skips any report without `match`, `team`, and `alliance`. If you rename a field, change both.
+   These field names match the parser in the next step, which skips any report missing `match`, `team`, or `alliance`. If you rename a field, update both places.
 
-   Each Record payload must be at most `32,768` UTF-8 bytes (`32 KB`; byte length is validated, not JSON syntax). Pass `ttlSec` only to shorten how long non-member Relay Buffers keep the Envelope (relays clamp it to their `RelayBufferConfig.foreignTtlSec`, default `7,200 s`; Subscribed Channel Records never expire). Publishing with a `uuid` that already exists in the Channel throws `DuplicateRecordException` (subclass of `IllegalStateException`).
+   Each Record payload can be at most `32,768` UTF-8 bytes (`32 KB`; HawkNet checks byte length, not JSON syntax). Pass `ttlSec` only if you want non-member Relay Buffers to drop the Envelope sooner (relays clamp it to their `RelayBufferConfig.foreignTtlSec`, default `7,200 s`; Subscribed Channel Records never expire). Publishing with a `uuid` that already exists in the Channel throws `DuplicateRecordException` (a subclass of `IllegalStateException`).
 
-4. **Observe synced Records in Compose and resolve corrections.**
+4. **Observe synced Records in Compose and handle corrections.**
 
-   Because Records are immutable across the Mesh, a re-scout publishes a new Record with a new UUID. Observe `observeLatestMatchReports()` from [Integration recipes](/hawk-net/examples/recipes/#1-multi-record-scouting-schema-with-latest-wins-corrections) (which resolves latest-wins by `createdAtMs` with deterministic UUID tie-breaking):
+   Because Records are immutable across the Mesh, a re-scout publishes a new Record with a new UUID. Observe `observeLatestMatchReports()` from [Integration recipes](/hawk-net/examples/recipes/#1-multi-record-scouting-schema-with-latest-wins-corrections), which keeps the newest entry per `(matchNumber, teamNumber)` by `createdAtMs` with deterministic UUID tie-breaking:
 
    ```kotlin
    @Composable
@@ -123,7 +123,7 @@ This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk
 
 ## Read one-shot single-Record types
 
-For single-Record types (`<= 32 KB`) where you only care about the newest copy (such as a scout rotation `ASSIGNMENT` or a small schedule pushed by the lead tablet), use `getLatestByType`. On cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
+For single-Record types (`<= 32 KB`) where you only need the newest copy — like a scout rotation `ASSIGNMENT` or a small schedule pushed from the lead tablet — call `getLatestByType`. On a cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
 
 ```kotlin
 mesh.awaitReady()
@@ -131,4 +131,4 @@ val channel = mesh.getChannel(teamChannelIdHex)
 val latestAssignment: HawkNetRecord? = channel?.getLatestByType(RecordTypes.ASSIGNMENT)
 ```
 
-For large TBA schedules automatically split into multiple `<= 32 KB` `SCHEDULE` Records by `HawkNetDownlinkBridge`, observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays by match key, keeping the entry from the Record with the newest `createdAtMs`, rather than calling `getLatestByType`.
+For large TBA schedules that `HawkNetDownlinkBridge` splits across multiple `<= 32 KB` `SCHEDULE` Records, observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays by match key — keeping the entry from the Record with the newest `createdAtMs` — instead of calling `getLatestByType`.

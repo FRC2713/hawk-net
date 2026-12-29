@@ -99,7 +99,7 @@ fun SettingsSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Use a plugged-in phone as a Backbone Peer. Open the station display from the dashboard while relaying.",
+                        text = "Keep a plugged-in phone or tablet acting as a Backbone Relay Peer, with an optional dim status display from the dashboard.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -143,7 +143,7 @@ fun SettingsSheet(
                     )
                 }
                 Text(
-                    text = "Protects the battery while unplugged. Plug in to resume.",
+                    text = "Pauses relaying automatically while unplugged to protect your battery. Plug in to resume.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -219,7 +219,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "All-time: ${state.preferences.lifetimeRecordsRelayed} Records · ${RelayFormatters.formatDuration(state.preferences.lifetimeActiveSeconds)} active · Peak ${state.preferences.peakNearbyPeers} Peers. Stored strictly on this device.",
+                    text = "All-time: ${state.preferences.lifetimeRecordsRelayed} Records · ${RelayFormatters.formatDuration(state.preferences.lifetimeActiveSeconds)} active · Peak ${state.preferences.peakNearbyPeers} Peers. Kept only on this device.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -252,7 +252,7 @@ fun SettingsSheet(
             },
             text = {
                 Text(
-                    text = "This deletes all ${state.relayBufferRecordCount} cached encrypted Records from this device. Nearby Peers will re-sync any active Records automatically.",
+                    text = "Remove all ${state.relayBufferRecordCount} cached encrypted Records from this device? Nearby Peers will re-sync any active Records automatically.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -289,7 +289,7 @@ fun SettingsSheet(
             },
             text = {
                 Text(
-                    text = "This resets your on-device all-time Records relayed, active time, and peak Peers counters to zero.",
+                    text = "Reset your on-device counters for Records relayed, active time, and peak Peers back to zero?",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },

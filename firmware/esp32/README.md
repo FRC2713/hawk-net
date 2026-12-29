@@ -1,19 +1,19 @@
-# HawkNet relay node
+# HawkNet ESP32 relay node
 
-> **In progress.** The firmware builds and passes its host tests and the shared conformance vectors. It has not been tested on a board, or over the air with an Android tablet. Don't rely on it at an event yet.
+> **In progress.** This firmware compiles and passes its host unit tests and shared conformance vectors, but it has **not** been tested on a physical board or over the air with real Android tablets yet. Don't rely on it at a competition yet.
 
-Battery-powered ESP32-S3 BLE Relay Peer for [HawkNet](../../README.md) v1.
+A battery-powered ESP32-S3 BLE **Relay Peer** for [HawkNet](../../README.md) v1, costing roughly **$38** in parts with no soldering required. It shows how HawkNet's open wire protocol extends beyond Android phones and tablets to dedicated low-cost hardware.
 
-It joins the shared FRC venue BLE Mesh as a pure Relay Peer (zero subscribed Channels), holds opaque encrypted scouting Records in PSRAM, and advertises `BACKBONE` / `PREFERRED` Relay Willingness so nearby Android tablets steer foreign traffic through its external 2.4 GHz antenna. Wi-Fi is compiled out in firmware for FRC venue compliance.
+The unit joins the shared FRC venue BLE Mesh as a pure Relay Peer (subscribed to zero Channels), holds opaque encrypted scouting Records in PSRAM, and advertises `BACKBONE` / `PREFERRED` Relay Willingness so nearby Android tablets route foreign traffic through its external 2.4 GHz antenna. FRC venue rules restrict Wi-Fi networks, not Bluetooth — so Wi-Fi is completely compiled out of this firmware.
 
 ## Hardware target
 
-- **Board:** Seeed Studio XIAO 1.47" IPS Touch Display (ESP32-S3): a XIAO ESP32-S3 Plus (8 MB OPI PSRAM, 16 MB flash, u.FL jack) on a carrier with a JST battery socket, power switch, battery-voltage divider, display, and microSD slot. The display shows a [debug screen](docs/hardware.md#debug-screen); the microSD slot isn't used.
-- **Antenna:** u.FL to RP-SMA bulkhead pigtail + 2.4 GHz 2 to 3 dBi whip antenna
-- **Power:** 1S LiPo (1000 to 1200 mAh, protected, JST PH 2.0) charged at about 100 mA through the board's USB-C, which also flashes the firmware
-- **Battery sense:** built in on `GPIO10` (`ADC1_CH9`)
+- **Board:** Seeed Studio XIAO 1.47" IPS Touch Display (ESP32-S3) — a XIAO ESP32-S3 Plus (8 MB OPI PSRAM, 16 MB flash, u.FL jack) mounted on a carrier with a JST battery socket, power slide switch, battery-voltage divider, display, and microSD slot. The display runs a live [debug screen](docs/hardware.md#debug-screen); the microSD slot isn't used.
+- **Antenna:** u.FL to RP-SMA bulkhead pigtail + 2.4 GHz 2 to 3 dBi whip antenna.
+- **Power:** 1S LiPo (1000 to 1200 mAh, with built-in protection circuit, JST PH 2.0 plug), charged at about 100 mA through the board's USB-C port (which also flashes the firmware).
+- **Battery sense:** Built in on `GPIO10` (`ADC1_CH9`).
 
-See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/build-guide.md) for assembly, and [docs/hardware.md](docs/hardware.md) for wiring, runtime, and battery thresholds.
+See [docs/bom.md](docs/bom.md) for the parts list, [docs/build-guide.md](docs/build-guide.md) for assembly and checkout, and [docs/hardware.md](docs/hardware.md) for wiring, power, runtime estimates, and battery thresholds.
 
 ## Repository layout
 
@@ -34,7 +34,7 @@ firmware/esp32/
 
 ## Running host unit tests
 
-The protocol core compiles natively on macOS or Linux with `clang++` (or `g++`) and system `zlib`:
+The protocol core builds and runs natively on macOS or Linux using `clang++` (or `g++`) and system `zlib` — no board or ESP-IDF install needed:
 
 ```bash
 make test
@@ -61,7 +61,7 @@ idf.py -p /dev/cu.usbmodem* flash monitor
 
 ## Protocol compliance
 
-Implements the v1 wire format in [PROTOCOL.md](../../PROTOCOL.md), checked against the shared [conformance vectors](../../conformance/README.md). Not wire-compatible with `v1.0.0-alpha.1` Peers:
+Implements the v1 wire format in [PROTOCOL.md](../../PROTOCOL.md) and is verified against the shared [conformance vectors](../../conformance/README.md). Not wire-compatible with `v1.0.0-alpha.1` Peers:
 
 - Canonical 128-bit Service UUID (`27130001-7268-7220-7363-6f7574696e67`), `RX` (`...0002`, Write No-Response), and `TX` (`...0003`, Notify + CCCD).
 - Legacy connectable advertising + 12-byte Service Data Scan Response (`versionAndFlags`, 4-byte `Peer ID`, 7-byte `State Digest`).

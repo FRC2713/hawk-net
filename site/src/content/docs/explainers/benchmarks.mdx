@@ -1,11 +1,16 @@
 ---
 title: Hardware benchmarks
-description: Real-world BLE throughput and multi-tablet Mesh convergence measured on 7 Samsung Galaxy Tab A11+ 5G tablets.
+description: Real-world BLE throughput and 7-tablet Mesh convergence measured on Samsung Galaxy Tab A11+ 5G tablets.
 ---
 
+import { Aside } from '@astrojs/starlight/components';
 import BenchmarkChart from '../../../components/BenchmarkChart.astro';
 
 All numbers below were measured on **7 Samsung Galaxy Tab A11+ 5G (`SM-X238U`, Android 16)** tablets using realistic ~2 KB JSON scouting reports with randomized action arrays (~2.7x raw DEFLATE compression before encryption).
+
+<Aside type="note" title="Lab-tested, not yet event-proven">
+These numbers come from our own test setup with 7 tablets, measured before the current `v1.0.0-alpha.3` pre-release. HawkNet has not been proven at a full FRC competition yet.
+</Aside>
 
 ## Point-to-point BLE throughput
 
@@ -85,4 +90,4 @@ Measured with all 7 tablets spread across rooms at signal strengths from **-62 d
 1. **DEFLATE before encryption.** Compressing JSON before AES-256-GCM cuts airtime by roughly 2.5x to 3x per Record.
 2. **MTU 517 + Write No-Response.** Each frame carries up to 504 bytes of payload instead of a 12-byte chunk at MTU 23 (20-byte ATT payload minus the 8-byte header).
 3. **Bucketed Manifests.** Once a Channel holds more than 32 Records, Sync Sessions exchange 64 bytes of bucket hashes instead of listing hundreds of UUIDs.
-4. **Pairwise-Hash parallel fan-out.** Because each Peer initiates roughly half of its edges, multiple disjoint tablet pairs sync in parallel on every hop.
+4. **Pairwise-Hash parallel fan-out.** Because each Peer initiates roughly half of its links, multiple tablet pairs sync in parallel on every hop.

@@ -114,8 +114,8 @@ fun RelayDashboardScreen(
                     val description = when (state.runStatus) {
                         RelayRunStatus.ACTIVE -> if (state.isSyncingAnyPeer) "Exchanging encrypted Records with a nearby Peer."
                             else "Listening for nearby Peers over Bluetooth."
-                        RelayRunStatus.STOPPED -> "Start to pass encrypted scouting Records over Bluetooth."
-                        RelayRunStatus.NEEDS_PERMISSIONS -> "Allow Nearby devices to use Bluetooth."
+                        RelayRunStatus.STOPPED -> "Start relaying to pass encrypted scouting Records over Bluetooth."
+                        RelayRunStatus.NEEDS_PERMISSIONS -> "Allow Nearby devices so HawkNet Relay can use Bluetooth."
                         RelayRunStatus.PAUSED_BLUETOOTH_OFF -> "Turn Bluetooth on to resume relaying."
                         RelayRunStatus.PAUSED_LOW_BATTERY -> "Battery below ${state.preferences.batteryThresholdPercent}%. Plug in to resume."
                     }

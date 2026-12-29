@@ -3,7 +3,7 @@
 
 <div class="tiebreak-widget" id="tiebreak-widget">
   <div class="tb-head">
-    <strong>Interactive Pairwise-Hash tie-breaker</strong>
+    <strong>Try Pairwise-Hash tie-breaking</strong>
     <div class="tb-presets">
       <button type="button" class="tb-preset" data-a="00000001" data-b="00000002">
         Vector 1
@@ -16,17 +16,17 @@
   </div>
   <div class="tb-inputs">
     <label>
-      <span>Peer A ID (8 hex chars)</span>
+      <span>Peer A ID (8 hex characters)</span>
       <input type="text" id="tb-peer-a" value="00000001" maxlength="8" spellcheck="false" />
     </label>
     <label>
-      <span>Peer B ID (8 hex chars)</span>
+      <span>Peer B ID (8 hex characters)</span>
       <input type="text" id="tb-peer-b" value="00000002" maxlength="8" spellcheck="false" />
     </label>
   </div>
   <div class="tb-output" id="tb-output" aria-live="polite">
     <div class="tb-row">
-      <span>Concatenated <code>minId || maxId</code></span>
+      <span>Sorted pair <code>minId || maxId</code></span>
       <code id="tb-concat">0000000100000002</code>
     </div>
     <div class="tb-row">
