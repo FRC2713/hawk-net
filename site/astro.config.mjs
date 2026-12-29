@@ -41,7 +41,8 @@ export default defineConfig({
           label: 'Start here',
           items: [
             { label: 'Overview', slug: 'docs' },
-            { label: 'Quickstart', slug: 'getting-started/quickstart' },
+            { label: 'Android quickstart', slug: 'getting-started/quickstart' },
+            { label: 'iPhone, iPad and Mac', slug: 'getting-started/apple' },
             { label: 'Modules overview', slug: 'getting-started/modules' },
           ],
         },

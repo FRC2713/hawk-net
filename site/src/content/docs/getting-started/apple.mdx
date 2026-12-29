@@ -1,0 +1,45 @@
+---
+title: Try HawkNet on iPhone, iPad or Mac
+description: Build HawkNet Relay in Xcode, run a local test with 35 encrypted reports, and help test Bluetooth with Android.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+**You can try HawkNet with one Mac.** The local test runs a scout, a Relay Peer and a pit computer on the same machine. To try the Bluetooth radio, you’ll need another device running HawkNet.
+
+<Aside title="Experimental Apple support">
+  Build the [Apple app from source](https://github.com/FRC2713/hawk-net/tree/main/apple) with Xcode. The Swift package and Android engine have exchanged encrypted reports in software tests. We still need to verify discovery, delivery and battery life on physical Apple devices. Keep a backup scouting method at events.
+</Aside>
+
+## Run the local test
+
+<Steps>
+1. On a Mac, [download HawkNet](https://github.com/FRC2713/hawk-net/archive/refs/heads/main.zip) and unzip the entire repository. Open `apple/HawkNetRelay.xcodeproj` in Xcode. The app uses the Swift package at the repository root.
+2. Choose **RelayMac** and **My Mac** for macOS 13 or later. To use a simulated iPhone or iPad instead, choose **Relay** and an iOS simulator running 16.2 or later. If no simulator appears, install the iOS runtime under **Xcode → Settings → Components**.
+3. Press **Command-R**. Select **Run local test** in the app.
+4. Look for confirmation that the pit decrypted **all 35 reports**. Select **Run again** to repeat with a fresh Channel key.
+</Steps>
+
+The scout encrypts the reports. The relay saves and forwards them without the team’s key. The pit checks every report against the originals. This tests the same message formats and storage code used by the relay, with no Bluetooth traffic.
+
+## Test with an Android device
+
+Use a Mac, physical iPhone or iPad for this test. On iOS or iPadOS, select your development team for both **Relay** and **Competition** in Xcode, give the extension a bundle ID prefixed by the app’s bundle ID, and run **Relay** on your device.
+
+1. Install [HawkNet Relay 1.0.7 for Android](https://github.com/FRC2713/hawk-net/releases/tag/relay-v1.0.7) on Android 12 or later. Enrolled [Google Play closed testers](https://play.google.com/apps/testing/org.frc2713.hawknet.relay) can update through Play.
+2. Choose **Enable and start relay** on Android and **Start relay** on Apple. Allow Bluetooth access and keep both apps open. Check **Nearby Peers** on Apple. The Android screen may not list the Apple device because Apple initiates the connection.
+3. Two empty relays have nothing to exchange. To test delivery, publish a new test report from a scouting app on the Mesh. Check **Encrypted Records** and **Completed syncs** on Apple. Confirm receipt in a second scouting app subscribed to the same Channel.
+4. For a stronger test, move the relay between a scout and a pit device that cannot reach each other directly. Repeat with a new report while the iPhone is locked, then with **Start competition mode** enabled. The Live Activity shows relay counts on the Lock Screen. Background delivery is best effort.
+
+[Share results in issue #23](https://github.com/FRC2713/hawk-net/issues/23). Include device models, OS versions, screen state, elapsed time and which reports arrived. Leave out Channel Invites, keys and scouting data.
+
+## Why Apple connects first
+
+Android Relay 1.0.7 advertises a 12-byte **Beacon** and also makes it available over a Bluetooth connection. Apple’s CoreBluetooth lets apps read that advertisement but limits what they can broadcast. An Apple Peer advertises the HawkNet service and provides its Beacon when asked.
+
+- When **Apple and Android** meet, Apple reads Android’s Beacon. If their report sets differ, Apple opens a Sync Session. Both sides can send and receive.
+- When **two Apple devices** meet, one connects briefly to read the other’s Beacon. [Pairwise-Hash tie-breaking](/hawk-net/explainers/routing-and-relay-buffer/#pairwise-hash-tie-breaking) selects which Peer starts the Sync Session. Each Swift Peer limits discovery probes to six per minute.
+
+## Add HawkNet to a Swift app
+
+Add the repository root as a local Swift package and link the **HawkNet** product. The library targets iOS 16+ and macOS 13+. The example iOS relay app requires 16.2+ for Live Activities. See the [Swift integration example](https://github.com/FRC2713/hawk-net/blob/main/apple/README.md#integrate-the-package) for Channel Invites, storage and Bluetooth permissions.

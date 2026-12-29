@@ -7,8 +7,10 @@ import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 HawkNet is an open Bluetooth Low Energy mesh for FRC scouting. Any BLE-capable device can join, and it needs no Wi-Fi, cell service, or per-match QR codes. New here? Start with [How HawkNet works](/hawk-net/explainers/how-hawknet-works/), or go straight to the [Quickstart](/hawk-net/getting-started/quickstart/).
 
-<Aside type="note" title="Alpha release (v1.0.0-alpha.3): what runs today">
-HawkNet is an early alpha release from Red Hawk Robotics (*FIRST*® Robotics Competition Team 2713). The protocol is open to any device that speaks Bluetooth Low Energy. **Working today:** the **Android 12+ (`minSdk 31`)** library and Relay app. **In progress and open to build:** a standalone ESP32-S3 relay box, plus future ports to laptops, pit displays, and other hardware. The [Swift package and relay app](https://github.com/FRC2713/hawk-net/tree/main/apple) for iOS, iPadOS and macOS are experimental. Physical Bluetooth testing is pending.
+<Aside type="note" title="Choose your platform">
+  **Android 12+** users can [install Relay 1.0.7](https://github.com/FRC2713/hawk-net/releases/tag/relay-v1.0.7) or [add the Android library](/hawk-net/getting-started/quickstart/) to a scouting app.
+
+  **iPhone, iPad and Mac** users can [build the experimental Swift relay](/hawk-net/getting-started/apple/) and run a local test on one Mac. Bluetooth testing on Apple hardware is still pending.
 </Aside>
 
 <div class="hawk-metrics-grid">
@@ -53,9 +55,7 @@ At FRC events, venue rules restrict Wi-Fi networks, cell service drops in packed
   </Card>
 </CardGrid>
 
-## First implementations and where HawkNet can go
-
-The Android library, HawkNet Relay app, and ESP32 relay node are the first implementations of the protocol, not the limits of what can join the Mesh.
+## Apps and hardware
 
 <CardGrid>
   <Card title="Android library (v1.0.0-alpha.3, working)" icon="laptop">
@@ -67,8 +67,8 @@ The Android library, HawkNet Relay app, and ESP32 relay node are the first imple
   <Card title="ESP32 relay node (in progress)" icon="setting">
     A roughly $38, no-soldering, battery-powered ESP32-S3 Relay Peer designed to sit on a pit table or in the stands and keep a mesh path open without tying up anyone's phone. Help bring it onto hardware in [firmware/esp32](https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32).
   </Card>
-  <Card title="Laptops, pit displays and more (open to build)" icon="open-book">
-    Because the protocol is open, laptops, Raspberry Pis, pit displays, and other BLE hardware could all join the same venue Mesh using [Wire protocol v1](/hawk-net/reference/wire-protocol/) and the [conformance test vectors](/hawk-net/reference/conformance/).
+  <Card title="Apple relay and Swift package (experimental)" icon="laptop">
+    Build the relay in Xcode for iPhone, iPad or Mac. [Run the 35-report test](/hawk-net/getting-started/apple/) or help verify Bluetooth delivery with Android.
   </Card>
 </CardGrid>
 
