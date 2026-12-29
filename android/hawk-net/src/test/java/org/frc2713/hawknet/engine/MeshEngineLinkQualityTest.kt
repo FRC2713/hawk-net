@@ -220,15 +220,16 @@ class MeshEngineLinkQualityTest {
             val beforeCount = transportInit.initiatedPeerIds.size
             val settledDigest = engineInit.localDigestHex.value
             bus.holdAdvertisements()
-            val foreignNew = chForeign.publish(
-                RecordTypes.MATCH_REPORT,
-                """{"from":"foreign-2"}""",
-                uuid = "33333333-2222-0000-0000-000000000003",
-            )
             val sameNew = chSame.publish(
                 RecordTypes.MATCH_REPORT,
                 """{"from":"same-2"}""",
                 uuid = "44444444-2222-0000-0000-000000000004",
+            )
+            awaitAdvertisedDigestChange(transportSame, settledDigest)
+            val foreignNew = chForeign.publish(
+                RecordTypes.MATCH_REPORT,
+                """{"from":"foreign-2"}""",
+                uuid = "33333333-2222-0000-0000-000000000003",
             )
             awaitUntil {
                 val foreignAd = transportForeign.lastAdvertisedServiceData?.let { HawkNetProtocol.decodeServiceData(it)?.digestHex }
@@ -372,8 +373,9 @@ class MeshEngineLinkQualityTest {
             val prevFlakyDigest = transportFlaky.lastAdvertisedServiceData?.let { HawkNetProtocol.decodeServiceData(it)?.digestHex }
             val prevReliableDigest = transportReliable.lastAdvertisedServiceData?.let { HawkNetProtocol.decodeServiceData(it)?.digestHex }
             bus.holdAdvertisements()
-            val flakyNew = chFlaky.publish(RecordTypes.MATCH_REPORT, """{"from":"flaky-2"}""", uuid = "22222222-4444-0000-0000-000000000002")
             val reliableNew = chReliable.publish(RecordTypes.MATCH_REPORT, """{"from":"reliable-2"}""", uuid = "33333333-4444-0000-0000-000000000003")
+            awaitAdvertisedDigestChange(transportReliable, prevReliableDigest)
+            val flakyNew = chFlaky.publish(RecordTypes.MATCH_REPORT, """{"from":"flaky-2"}""", uuid = "22222222-4444-0000-0000-000000000002")
             awaitUntil {
                 val fAd = transportFlaky.lastAdvertisedServiceData?.let { HawkNetProtocol.decodeServiceData(it)?.digestHex }
                 val rAd = transportReliable.lastAdvertisedServiceData?.let { HawkNetProtocol.decodeServiceData(it)?.digestHex }
@@ -447,8 +449,9 @@ class MeshEngineLinkQualityTest {
             val beforeCount = transportInit.initiatedPeerIds.size
             val settledDigest = engineInit.localDigestHex.value
             bus.holdAdvertisements()
-            val slowNew = chSlow.publish(RecordTypes.MATCH_REPORT, """{"from":"slow-2"}""", uuid = "33333333-5555-0000-0000-000000000003")
             val fastNew = chFast.publish(RecordTypes.MATCH_REPORT, """{"from":"fast-2"}""", uuid = "44444444-5555-0000-0000-000000000004")
+            awaitAdvertisedDigestChange(transportFast, settledDigest)
+            val slowNew = chSlow.publish(RecordTypes.MATCH_REPORT, """{"from":"slow-2"}""", uuid = "33333333-5555-0000-0000-000000000003")
             awaitUntil {
                 val sAd = transportSlow.lastAdvertisedServiceData?.let { HawkNetProtocol.decodeServiceData(it)?.digestHex }
                 val fAd = transportFast.lastAdvertisedServiceData?.let { HawkNetProtocol.decodeServiceData(it)?.digestHex }
@@ -541,6 +544,15 @@ class MeshEngineLinkQualityTest {
             val newSessions = init.transport.initiatedPeerIds.drop(beforeCount)
             assertEquals(flakyHex, newSessions.first())
         }
+    }
+
+    /**
+     * Held advertisements are delivered in the order they were sent, and the scheduler can tick between two of them.
+     * Waiting for the preferred Peer's advertisement first means that tick cannot see only the other Peer.
+     */
+    private suspend fun awaitAdvertisedDigestChange(transport: SimulatedMeshTransport, previousDigestHex: String?) = awaitUntil {
+        val digest = transport.lastAdvertisedServiceData?.let { HawkNetProtocol.decodeServiceData(it)?.digestHex }
+        digest != null && digest != previousDigestHex
     }
 
     private fun schedulerTestConfig() = MeshEngineConfig(

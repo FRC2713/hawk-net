@@ -53,7 +53,8 @@ internal class InMemoryMeshLocalStore : MeshLocalStore {
     }
 
     override suspend fun getAllUuidsSorted(): List<String> {
-        return envelopes.keys.map { it.uuid }.distinct().sorted()
+        // Read the published list, so a State Digest never covers a Record that observers cannot see yet.
+        return snapshot.value.map { it.uuid }.distinct().sorted()
     }
 
     override suspend fun getByUuids(uuids: List<String>): List<StoredEnvelope> {
@@ -113,6 +114,8 @@ internal class InMemoryMeshLocalStore : MeshLocalStore {
         emitSnapshot()
     }
 
+    // Reading the map and publishing it must be one step, or a slower thread can publish an older list last.
+    @Synchronized
     private fun emitSnapshot() {
         snapshot.value = envelopes.values.sortedByDescending { it.receivedAtMs }
     }

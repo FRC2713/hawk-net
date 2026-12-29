@@ -483,6 +483,9 @@ class MeshEngineBackboneTest {
                 engineN1.peers.value.any { it.peerIdHex == idBackbone.peerIdHex && it.relayWillingness == RelayWillingness.BACKBONE }
             }
 
+            // Step 1 used N2's digest reset, which is limited to one per 10 s, so let that window pass on the frozen clock.
+            nowMs.addAndGet(PeerTracker.DEFAULT_DIGEST_RESET_COOLDOWN_MS)
+
             // Step 3: N2 publishes a new Subscribed Channel record -> N1 must sync IMMEDIATELY (0ms elapsed, zero 8s deferral)
             val beforeSessions = tN1.initiatedPeerIds.size
             val newRec = chN2.publish(RecordTypes.MATCH_REPORT, """{"seq":2}""", uuid = "27130000-0000-0000-0000-000000000002")
