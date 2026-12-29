@@ -115,12 +115,12 @@ fun ChannelInviteQrScannerDialog(
 
                 if (!hasCameraPermission) {
                     Text(
-                        text = "Camera permission is required to scan QR codes.",
+                        text = "Allow camera access to scan a Channel Invite QR code.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
                     Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                        Text("Grant Camera Permission")
+                        Text("Allow Camera")
                     }
                 } else {
                     CameraQrPreviewBox(
@@ -216,7 +216,7 @@ private fun CameraQrPreviewBox(
                         provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) ->
                             CameraSelector.DEFAULT_FRONT_CAMERA
                         else -> {
-                            onError("No camera available on this Peer.")
+                            onError("No camera available.")
                             return@addListener
                         }
                     }
@@ -227,7 +227,7 @@ private fun CameraQrPreviewBox(
                     boundAnalysis = analysis
                     provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
                 } catch (e: Exception) {
-                    onError("Failed to start camera: ${e.message ?: "unknown error"}")
+                    onError("Couldn't start camera: ${e.message ?: "unknown error"}")
                 }
             },
             mainExecutor,

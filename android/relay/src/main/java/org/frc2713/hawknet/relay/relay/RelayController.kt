@@ -306,7 +306,7 @@ class RelayController(
         return HawkNetNotificationConfig(
             channelId = "hawknet_relay_service",
             channelName = "HawkNet Relay",
-            channelDescription = "Keeps offline BLE Mesh relaying active while your screen is off",
+            channelDescription = "Keeps offline Bluetooth Mesh relaying active while your screen is off",
             notificationId = 2713,
             title = "HawkNet Relay Active",
             contentText = RelayFormatters.buildNotificationText(

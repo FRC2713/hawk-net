@@ -98,8 +98,8 @@ class MainActivity : ComponentActivity() {
                         onDismissRequest = { accessDenied = false },
                         title = { Text("Nearby devices access needed") },
                         text = {
-                            Text(if (canRetry) "Allow Nearby devices so your phone can find other Peers over Bluetooth."
-                                else "In Android app settings, open Permissions and allow Nearby devices to start relaying.")
+                            Text(if (canRetry) "Allow Nearby devices so your phone can find nearby Peers over Bluetooth."
+                                else "Open App settings, tap Permissions, and allow Nearby devices to start relaying.")
                         },
                         confirmButton = {
                             TextButton(onClick = {

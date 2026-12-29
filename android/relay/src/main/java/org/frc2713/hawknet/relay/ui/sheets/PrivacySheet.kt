@@ -59,7 +59,7 @@ fun PrivacySheet(
         ) {
             SheetHeading("PRIVACY & HOW IT WORKS", onDismiss)
             Text(
-                text = "Your phone passes encrypted scouting Records between nearby Peers over Bluetooth.",
+                text = "Your phone quietly relays encrypted scouting Records between nearby Peers over Bluetooth.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -67,26 +67,26 @@ fun PrivacySheet(
             GuaranteeRow(
                 icon = Icons.Rounded.WifiOff,
                 railColor = tokens.calloutRuleRail,
-                title = "Zero Internet Permission",
-                body = "HawkNet Relay works offline and has no internet permission.",
+                title = "No Internet Permission",
+                body = "HawkNet Relay works completely offline and does not request Android's internet permission.",
             )
             GuaranteeRow(
                 icon = Icons.Rounded.Lock,
                 railColor = tokens.calloutRuleRail,
                 title = "End-to-End Encrypted (AES-256-GCM)",
-                body = "Records are sealed inside each team's private Channel. This Relay Peer holds no Channel keys and cannot read any payload.",
+                body = "Every Record is locked inside its team's private Channel. This Relay Peer holds no keys and can't read any team's data.",
             )
             GuaranteeRow(
                 icon = Icons.Rounded.LocationOff,
                 railColor = tokens.calloutRuleRail,
-                title = "Zero Location Permission",
+                title = "No Location Permission",
                 body = "Uses Android 12+ Bluetooth scanning with neverForLocation. Your GPS and location are never requested.",
             )
             GuaranteeRow(
                 icon = Icons.Rounded.Bluetooth,
                 railColor = tokens.calloutContextRail,
                 title = "Automatic Expiration",
-                body = "Cached Records expire automatically according to each publisher's TTL (up to 24 hours) and are stored in a 32 MB bounded Relay Buffer.",
+                body = "Cached Records live in a 32 MB Relay Buffer and expire automatically when their publisher's timer runs out (up to 24 hours).",
             )
 
             Spacer(modifier = Modifier.height(4.dp))

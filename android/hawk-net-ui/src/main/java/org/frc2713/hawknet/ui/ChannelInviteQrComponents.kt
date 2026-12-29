@@ -136,7 +136,7 @@ fun ChannelInviteQrCard(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Scan from another HawkNet Peer to join this Channel.",
+            text = "Scan this code on another HawkNet Peer to join this Channel.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -247,7 +247,7 @@ fun ChannelInviteJoinDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Paste or scan a hawknet://v1/channel?... Channel Invite URI.",
+                    text = "Scan a team QR code or paste a hawknet://v1/channel?... Channel Invite URI.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -356,7 +356,7 @@ fun ChannelInviteJoinDialog(
                     onJoined(channel)
                     onDismissRequest()
                 }.onFailure { err ->
-                    joinError = err.message ?: "Failed to join Channel"
+                    joinError = err.message ?: "Couldn't join Channel"
                 }
             }
         },
