@@ -40,6 +40,7 @@ export default defineConfig({
         {
           label: 'Start here',
           items: [
+            { label: 'Overview', slug: 'docs' },
             { label: 'Quickstart', slug: 'getting-started/quickstart' },
             { label: 'Modules overview', slug: 'getting-started/modules' },
           ],

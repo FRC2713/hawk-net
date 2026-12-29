@@ -19,7 +19,7 @@ The usual ways of moving data break down at events:
 
 FRC's venue rules restrict Wi-Fi, not Bluetooth. HawkNet is an open Bluetooth Low Energy (BLE) mesh protocol that moves scouting reports automatically between nearby devices — with no internet connection, no central server, and no scanning QR codes after every match.
 
-The protocol is open to **any device that speaks BLE**: phones, tablets, laptops, microcontrollers, pit displays, or dedicated relay boxes. Today, the working implementations are the **Android 12+** library and [HawkNet Relay](https://github.com/FRC2713/hawk-net/blob/main/android/relay/README.md) app, with a battery-powered [ESP32 relay node](https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32) in progress (not yet tested on a board with real tablets). No iPhone/iPad or laptop port exists yet.
+The protocol is open to **any device that speaks BLE** — meaning phones, tablets, laptops, microcontrollers, pit displays, and dedicated relay boxes could all share the same venue Mesh. In this alpha release, the **Android 12+** library and [HawkNet Relay](https://github.com/FRC2713/hawk-net/blob/main/android/relay/README.md) app run today, a standalone [ESP32 relay box](https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32) is in progress, and ports to laptops, pit displays, and iOS are open to build.
 
 ## Bluetooth Low Energy and State Digests
 
@@ -86,7 +86,7 @@ Peers set aside a limited **Relay Buffer** for other teams' Records and drop for
 2. Keep the scouting app open and Bluetooth turned on.
 3. Scout matches. Reports reach the strategy team's devices automatically — within seconds when Peers are nearby, or whenever someone walks past the pits.
 
-*(What works today: Android 12 or newer for the scouting library (`v1.0.0-alpha.3` pre-release) and HawkNet Relay app; HawkNet has not been proven at a full competition yet. An ESP32 relay node is in progress but not yet tested on a board with real tablets. There is no iPhone/iPad version yet because Apple devices can't advertise the way protocol v1 expects — see [issue #23](https://github.com/FRC2713/hawk-net/issues/23) — and no laptop or other port exists yet.)*
+*(Alpha release `v1.0.0-alpha.3`: today's scouting library and HawkNet Relay app run on Android 12 and up. A dedicated ESP32 relay is in progress so teams could leave a cheap box in the stands or pits, and ports for laptops and other BLE hardware are open to build. iPhone and iPad aren't supported yet because Apple doesn't let apps broadcast the 12-byte hello protocol v1 uses — help design a solution in [issue #23](https://github.com/FRC2713/hawk-net/issues/23).)*
 
 ## Want to go deeper?
 

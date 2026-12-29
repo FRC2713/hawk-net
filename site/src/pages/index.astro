@@ -1,0 +1,318 @@
+---
+import { createCipheriv, randomBytes } from 'node:crypto';
+import { getImage } from 'astro:assets';
+import '../styles/launch.css';
+import VenueScene from '../components/launch/VenueScene.astro';
+import barlowItalic from '../assets/fonts/barlow-latin-700-italic.woff2?url';
+import openSans from '../assets/fonts/open-sans-latin-400-normal.woff2?url';
+import mark from '../assets/brand/2713-white.svg?raw';
+import lockup from '../assets/brand/lockup-white.svg?raw';
+import relayShot from '../assets/launch/relay-dashboard.png';
+import { closing, faq, footer, hero, join, links, meta, nav, privacy, speed, story } from '../data/launch-copy';
+
+const inline = (svg: string) => svg.replace(/<\?xml[^>]*\?>/, '').replace(/ id="Layer_1"/, '');
+const base = 'https://frc2713.github.io';
+const pageUrl = `${base}/hawk-net/`;
+const card = `${pageUrl}images/launch/social-card.png`;
+const relayPhone = await getImage({ src: relayShot, width: 720, format: 'webp' });
+
+// Sample reports for the encryption demo. Invented data, encrypted for real.
+const samples = [
+  '{"match":42,"team":2713,"auto":18,"teleop":64,"climb":true,"notes":"fast cycles, solid defense"}',
+  '{"match":43,"team":2713,"auto":12,"teleop":71,"climb":true,"notes":"lost comms for ten seconds"}',
+  '{"match":47,"team":2713,"auto":21,"teleop":58,"climb":false,"notes":"swapped battery late, still ok"}',
+].map((text) => {
+  const cipher = createCipheriv('aes-256-gcm', randomBytes(32), randomBytes(12));
+  const secret = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]).toString('base64');
+  return { text, secret: secret.slice(0, text.length) };
+});
+const slides = [-46, -74, -58];
+const longest = Math.max(...speed.runs.map((r) => r.seconds));
+
+// Closing drawing: two halves of a mesh with one phone missing between them (index 4).
+const pts = [[50, 110], [150, 215], [60, 320], [170, 70], [290, 205], [420, 90], [410, 325], [510, 210]];
+const nodes = {
+  near: [[0, 1], [1, 2], [0, 3], [1, 3], [5, 7], [6, 7]],
+  late: [[1, 4], [3, 4], [4, 5], [4, 6]],
+};
+
+const code = `val mesh by lazy { HawkNetClient.create(this) }
+
+// Share a report with your team
+channel.publish(
+    recordType = RecordTypes.MATCH_REPORT,
+    jsonPayload = reportJson,
+)
+
+// See reports as they arrive
+channel.observeRecordsByType(RecordTypes.MATCH_REPORT)`;
+const highlighted = code
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  .replace(/(\/\/.*)/g, '<i>$1</i>')
+  .replace(/\b(val|by|this)\b/g, '<b>$1</b>');
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{meta.title}</title>
+    <meta name="description" content={meta.description} />
+    <link rel="canonical" href={pageUrl} />
+    <link rel="icon" href="/hawk-net/favicon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#BA0C2F" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={pageUrl} />
+    <meta property="og:title" content={meta.title} />
+    <meta property="og:description" content={meta.description} />
+    <meta property="og:image" content={card} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href={barlowItalic} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={openSans} as="font" type="font/woff2" crossorigin />
+    <script is:inline>document.documentElement.classList.add('js');</script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="nav">
+      <a class="nav-brand" href="/hawk-net/" aria-label="HawkNet by FRC Team 2713">
+        <span class="nav-mark" set:html={inline(mark)} aria-hidden="true" />
+        <span class="nav-name">HawkNet</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="#how" class="wide">{nav.how}</a>
+        <a href="#join" class="wide">{nav.join}</a>
+        <a href={links.docs}>{nav.docs}</a>
+        <a href={links.github}>{nav.github}</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="hero-copy">
+          <h1>{hero.headline.map((line) => <span class="line"><span>{line}</span></span>)}</h1>
+          <p class="lede" set:html={hero.body} />
+          <div class="actions">
+            <a class="btn solid" href={links.testerForm}><span>{hero.primary}</span></a>
+            <a class="btn" href={links.quickstart}><span>{hero.secondary}</span></a>
+          </div>
+          <p class="status"><span class="chip">{hero.status}</span> {hero.statusDetail}</p>
+        </div>
+        <div class="hero-arena" aria-hidden="true">
+          <canvas id="arena"></canvas>
+          <p class="arena-readout">
+            <span>{hero.counter}</span>
+            <span class="fig"><span id="arena-count">000</span>/<span id="arena-total">000</span></span>
+          </p>
+          <p class="arena-hint"><span class="for-mouse">{hero.hintMouse}</span><span class="for-touch">{hero.hintTouch}</span></p>
+        </div>
+      </section>
+
+      <section class="story" id="how">
+        <div class="wrap story-head">
+          <h2>{story.headline}</h2>
+          <p>{story.intro}</p>
+        </div>
+        <div class="story-track" style={`--steps:${story.steps.length}`}>
+          <div class="story-stage">
+            <VenueScene />
+            <ol class="captions">
+              {story.steps.map((s) => (
+                <li class="caption">
+                  <h3>{s.title}</h3>
+                  <p>{s.body}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <section class="cipher">
+        <div class="wrap">
+          <h2>{privacy.headline}</h2>
+        </div>
+        <div class="cipher-window" aria-hidden="true">
+          <div class="cipher-layer plain">
+            {samples.map((s, i) => <div class="cipher-row" data-row={slides[i]}><span>{s.text}</span></div>)}
+          </div>
+          <div class="cipher-layer locked">
+            {samples.map((s, i) => <div class="cipher-row" data-row={slides[i]}><span data-secret={s.text}>{s.secret}</span></div>)}
+          </div>
+        </div>
+        <ul class="zones">{privacy.zones.map((z) => <li>{z}</li>)}</ul>
+        <div class="wrap cipher-foot">
+          <p>{privacy.body} <a href={links.security}>{privacy.link}</a></p>
+          <p class="small" data-live={privacy.noteLive}>{privacy.noteStatic}</p>
+        </div>
+      </section>
+
+      <section class="speed">
+        <div class="wrap">
+          <div class="speed-head">
+            <h2>{speed.headline}</h2>
+            <p>{speed.intro}</p>
+          </div>
+          <ol class="tower">
+            {speed.runs.map((r) => (
+              <li data-seconds={r.seconds} class="done" style={`--run:${r.seconds / longest}`}>
+                <span class="tower-label"><strong>{r.label}</strong><span>{r.detail}</span></span>
+                <span class="tower-lane"><span class="tower-bar"></span></span>
+                <span class="tower-clock"><span class="tower-time">{String(r.seconds).padStart(2, '0')}</span><span class="tower-unit">{speed.unit}</span></span>
+              </li>
+            ))}
+          </ol>
+          <div class="speed-foot">
+            <p>{speed.caveat} <a href={links.benchmarks}>{speed.link}</a></p>
+            <button type="button" class="btn tower-replay" hidden><span>{speed.replay}</span></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="join" id="join">
+        <div class="wrap">
+          <h2>{join.headline}</h2>
+          <div class="ways">
+            <article class="way relay">
+              <div class="way-copy">
+                <span class="chip">{join.relay.status}</span>
+                <h3>{join.relay.title}</h3>
+                <p>{join.relay.body}</p>
+                <p class="need">{join.relay.need}</p>
+                <div class="actions">
+                  <a class="btn solid" href={links.testerForm}><span>{join.relay.cta}</span></a>
+                  <a class="text-link" href={links.relay}>{join.relay.link}</a>
+                </div>
+              </div>
+              <div class="handset"><img src={relayPhone.src} width={relayPhone.attributes.width} height={relayPhone.attributes.height} alt={join.relay.imageAlt} loading="lazy" /></div>
+            </article>
+
+            <article class="way library">
+              <span class="chip closed">{join.library.status}</span>
+              <h3>{join.library.title}</h3>
+              <p>{join.library.body}</p>
+              <pre tabindex="0"><code set:html={highlighted} /></pre>
+              <div class="actions">
+                <a class="btn" href={links.quickstart}><span>{join.library.cta}</span></a>
+                <a class="text-link" href={links.llms}>{join.library.link}</a>
+              </div>
+            </article>
+
+            <article class="way esp32">
+              <svg viewBox="0 0 360 220" aria-hidden="true">
+                <path d="M286 92 V20" stroke="#333333" stroke-width="13" stroke-linecap="round" />
+                <rect x="277" y="86" width="18" height="24" fill="#A3A19E" />
+                <path d="M286 110 V128 H240" fill="none" stroke="#A3A19E" stroke-width="5" />
+                <rect x="112" y="64" width="130" height="132" rx="8" fill="#333333" />
+                <rect x="124" y="76" width="106" height="86" rx="3" fill="#000000" />
+                <rect x="132" y="86" width="56" height="8" fill="#BA0C2F" /><rect x="132" y="102" width="84" height="6" fill="#A3A19E" /><rect x="132" y="116" width="66" height="6" fill="#A3A19E" /><rect x="132" y="130" width="76" height="6" fill="#A3A19E" /><rect x="132" y="146" width="40" height="8" fill="#35B7EA" />
+                <circle cx="124" cy="180" r="5" fill="#A3A19E" /><circle cx="230" cy="180" r="5" fill="#A3A19E" />
+                <rect x="160" y="190" width="34" height="14" rx="3" fill="#A3A19E" />
+                <path d="M112 150 H86 V136 M112 158 H78 V136" fill="none" stroke="#BA0C2F" stroke-width="4" />
+                <rect x="30" y="70" width="62" height="68" rx="6" fill="#A3A19E" /><rect x="30" y="70" width="62" height="14" rx="4" fill="#333333" />
+              </svg>
+              <span class="chip">{join.esp32.status}</span>
+              <h3>{join.esp32.title}</h3>
+              <p>{join.esp32.body}</p>
+              <a class="btn dark" href={links.esp32}><span>{join.esp32.cta}</span></a>
+            </article>
+
+            <article class="way port">
+              <div class="way-copy">
+                <span class="chip">{join.port.status}</span>
+                <h3>{join.port.title}</h3>
+                <p>{join.port.body}</p>
+                <div class="actions">
+                  <a class="btn dark" href={links.ios}><span>{join.port.cta}</span></a>
+                  <a class="text-link" href={links.protocol}>{join.port.link}</a>
+                </div>
+              </div>
+              <figure class="packet">
+                <figcaption>{join.port.packetLabel}</figcaption>
+                <div class="packet-bytes" aria-hidden="true">
+                  {join.port.packet.map((p, i) => Array.from({ length: p.bytes }, () => <i class={`f${i}`}></i>))}
+                </div>
+                <ul>
+                  {join.port.packet.map((p, i) => <li class={`f${i}`}><span class="fig">{p.bytes}</span> {p.name}</li>)}
+                </ul>
+              </figure>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="faq">
+        <div class="wrap">
+          <h2>{faq.headline}</h2>
+          <div class="faq-list">
+            {faq.items.map((f) => (
+              <details>
+                <summary>{f.q}</summary>
+                <p set:html={f.a} />
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section class="closing">
+        <div class="wrap">
+          <div class="closing-copy">
+            <h2>{closing.headline}</h2>
+            <p class="lede">{closing.body}</p>
+            <div class="actions">
+              <a class="btn solid" href={links.testerForm}><span>{closing.primary}</span></a>
+              <a class="btn" href={links.github}><span>{closing.secondary}</span></a>
+            </div>
+          </div>
+          <svg class="one-more" viewBox="0 0 560 420" aria-hidden="true" stroke="#FFFFFF" stroke-width="4">
+            {nodes.near.map(([a, b]) => <path d={`M${pts[a].join(' ')} L${pts[b].join(' ')}`} />)}
+            {nodes.late.map(([a, b]) => <path class="late" pathLength="1" d={`M${pts[a].join(' ')} L${pts[b].join(' ')}`} />)}
+            {pts.map(([x, y], i) => (
+              <g transform={`translate(${x} ${y}) scale(${i === 4 ? 1.5 : 1})`}>
+                <path d="M-17.7 -32 H26.3 L17.7 32 H-26.3 Z" fill="#BA0C2F" stroke="none" />
+                <path class={i === 4 ? 'new' : i > 4 ? 'far' : ''} d="M-17.7 -32 H26.3 L17.7 32 H-26.3 Z" fill="#FFFFFF" />
+              </g>
+            ))}
+          </svg>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap">
+        <a class="foot-mark" href="https://github.com/FRC2713" aria-label="Red Hawk Robotics on GitHub" set:html={inline(lockup)} />
+        <p>{footer.credit} <a href="https://github.com/FRC2713/hawk-net/blob/main/LICENSE">{footer.license}</a></p>
+        <nav aria-label="Footer">
+          <a href={links.docs}>{nav.docs}</a>
+          <a href={links.github}>{nav.github}</a>
+        </nav>
+      </div>
+    </footer>
+
+    <script>
+      import { initArena } from '../scripts/launch/arena';
+      import { initCipher } from '../scripts/launch/cipher';
+      import { initClocks } from '../scripts/launch/clocks';
+      import { initStory } from '../scripts/launch/story';
+
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      initArena(reduced);
+      if (!reduced) initStory();
+      initClocks(reduced);
+      initCipher(reduced);
+
+      const drawing = document.querySelector('.one-more');
+      if (drawing) {
+        new IntersectionObserver(([entry], io) => {
+          if (!entry.isIntersecting) return;
+          drawing.classList.add('joined');
+          io.disconnect();
+        }, { threshold: 0.6 }).observe(drawing);
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,124 @@
+---
+// The side-on venue for the scroll story. World units: ground line at y = 640, stands on the
+// left, field in the middle, pits on the right. Rendered at build time in its finished state;
+// scripts/launch/story.ts scrubs it from the start.
+import mark from '../../assets/brand/2713-white.svg?raw';
+
+const RED = '#BA0C2F';
+const CHARCOAL = '#333333';
+const GREY = '#A3A19E';
+const WHITE = '#FFFFFF';
+const SKY = '#35B7EA';
+const G = 640;
+
+const markPaths = mark.slice(mark.indexOf('<g>'), mark.lastIndexOf('</svg>'));
+
+const seated = (x: number, seat: number, shirt: string, phone = false, id = '') => `
+  <g>
+    <rect x="${x - 6}" y="${seat - 24}" width="50" height="20" rx="10" fill="${CHARCOAL}"/>
+    <rect x="${x + 27}" y="${seat - 24}" width="17" height="60" rx="8" fill="${CHARCOAL}"/>
+    <rect x="${x - 22}" y="${seat - 76}" width="42" height="72" rx="17" fill="${shirt}"/>
+    <circle cx="${x + 1}" cy="${seat - 97}" r="17" fill="${CHARCOAL}"/>
+    <path d="M${x} ${seat - 56} L${x + 14} ${seat - 34} L${x + 38} ${seat - 42}" fill="none" stroke="${shirt}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    ${phone ? `<g transform="translate(${x + 42} ${seat - 56}) rotate(10)"><rect x="-9" y="-16" width="18" height="32" rx="4" fill="${CHARCOAL}"/><rect ${id ? `id="${id}"` : ''} x="-6" y="-12" width="12" height="24" rx="1.5" fill="${WHITE}"/></g>` : ''}
+  </g>`;
+
+const TIERS = 9;
+const tierX = (i: number) => 60 + i * 120;
+const tierTop = (i: number) => G - (TIERS - i) * 36;
+
+// Which tier each character sits on: our scout, then two devices from other teams.
+const crowd = [
+  [0, 40, GREY], [0, 100, CHARCOAL], [1, 44, CHARCOAL], [1, 104, GREY], [2, 30, GREY], [2, 92, GREY],
+  [3, 0, ''], [4, 66, GREY], [5, 0, ''], [6, 66, CHARCOAL], [7, 0, ''], [8, 70, GREY],
+] as [number, number, string][];
+
+const stands = Array.from({ length: TIERS }, (_, i) =>
+  `<rect x="-900" y="${tierTop(i)}" width="${tierX(i) + 1020}" height="37" fill="${i % 2 ? '#D3D1CF' : '#DEDDDB'}"/>
+   <rect x="${tierX(i)}" y="${tierTop(i)}" width="120" height="5" fill="${GREY}"/>`).join('');
+
+const people =
+  crowd.filter(([, , c]) => c).map(([t, dx, c]) => seated(tierX(t) + dx, tierTop(t), c)).join('') +
+  seated(tierX(3) + 60, tierTop(3), RED, true, 'ph-0') +
+  seated(tierX(5) + 60, tierTop(5), CHARCOAL, true, 'ph-1') +
+  seated(tierX(7) + 60, tierTop(7), GREY, true, 'ph-2');
+
+const robot = (x: number, bumper: string, arm: number, s = 1) => `
+  <g transform="translate(${x} ${G}) scale(${s})">
+    <path d="M-8 -52 L${arm} -128 L${arm + 34} -118" fill="none" stroke="${GREY}" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="-46" y="-62" width="92" height="34" fill="${CHARCOAL}"/>
+    <rect x="-58" y="-36" width="116" height="24" rx="4" fill="${bumper}"/>
+    <circle cx="-34" cy="-9" r="9" fill="${CHARCOAL}"/><circle cx="34" cy="-9" r="9" fill="${CHARCOAL}"/>
+  </g>`;
+
+const field = `
+  <g>
+    <path d="M1300 ${G} V348 M1900 ${G} V348" stroke="${GREY}" stroke-width="12"/>
+    <path d="M1288 336 H1912 M1288 368 H1912" stroke="${GREY}" stroke-width="7"/>
+    <path d="${Array.from({ length: 13 }, (_, i) => `M${1288 + i * 48} 368 L${1312 + i * 48} 336 L${1336 + i * 48} 368`).join(' ')}" stroke="${GREY}" stroke-width="4" fill="none"/>
+    ${robot(1420, RED, -26, 0.92)}${robot(1600, SKY, 22, 0.92)}${robot(1778, RED, 30, 0.92)}
+    <rect x="1310" y="${G - 62}" width="580" height="62" fill="${WHITE}" opacity="0.55"/>
+    <path d="M1310 ${G - 62} H1890" stroke="${CHARCOAL}" stroke-width="6"/>
+    <path d="M1310 ${G - 62} V${G} M1455 ${G - 62} V${G} M1600 ${G - 62} V${G} M1745 ${G - 62} V${G} M1890 ${G - 62} V${G}" stroke="${CHARCOAL}" stroke-width="4"/>
+  </g>`;
+
+const pits = `
+  <g>
+    <path d="M2060 ${G} V330 M2520 ${G} V330" stroke="${CHARCOAL}" stroke-width="9"/>
+    <rect x="2050" y="318" width="480" height="104" fill="${RED}"/>
+    <svg x="2220" y="349" width="140" height="42" viewBox="0 0 849.61 247.09" fill="${WHITE}">${markPaths}</svg>
+    <rect x="2410" y="${G - 92}" width="100" height="92" fill="${GREY}"/>
+    <path d="M2410 ${G - 62} H2510 M2410 ${G - 32} H2510" stroke="${WHITE}" stroke-width="4"/>
+    <path d="M2168 ${G - 96} V${G - 4} M2130 ${G - 4} H2206" stroke="${CHARCOAL}" stroke-width="10" stroke-linecap="round"/>
+    <rect x="2086" y="${G - 200}" width="164" height="108" rx="6" fill="${CHARCOAL}"/>
+    <rect x="2094" y="${G - 192}" width="148" height="92" rx="2" fill="#4a4a4a"/>
+    <g id="opened">
+      <rect x="2094" y="${G - 192}" width="148" height="92" rx="2" fill="${WHITE}"/>
+      <rect x="2094" y="${G - 192}" width="148" height="22" fill="${RED}"/>
+      <text x="2104" y="${G - 176}" font-family="Barlow, Arial, sans-serif" font-weight="700" font-style="italic" font-size="15" fill="${WHITE}">MATCH 42</text>
+      <rect x="2104" y="${G - 160}" width="96" height="10" fill="${RED}"/>
+      <rect x="2104" y="${G - 143}" width="124" height="10" fill="${CHARCOAL}"/>
+      <rect x="2104" y="${G - 126}" width="62" height="10" fill="${GREY}"/>
+    </g>
+  </g>
+  <g transform="translate(2322 ${G})">
+    <path d="M-7 -78 V-8 M9 -78 V-8" stroke="${CHARCOAL}" stroke-width="16" stroke-linecap="round"/>
+    <rect x="-22" y="-146" width="44" height="78" rx="18" fill="${RED}"/>
+    <circle cx="-1" cy="-168" r="18" fill="${CHARCOAL}"/>
+    <path d="M-2 -124 L-26 -104 L-46 -128" fill="none" stroke="${RED}" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>`;
+
+const envelope = `
+  <rect x="-22" y="-15" width="44" height="30" rx="2" fill="${RED}"/>
+  <path d="M-21 -14 L0 4 L21 -14" fill="none" stroke="${WHITE}" stroke-width="3"/>
+  <g transform="translate(19 11)"><path d="M-5 -4 V-9 a5 5 0 0 1 10 0 V-4" fill="none" stroke="${CHARCOAL}" stroke-width="3"/><rect x="-9" y="-5" width="18" height="14" rx="2" fill="${CHARCOAL}"/></g>`;
+
+const scene = `
+  <g opacity="0.9">${stands}</g>
+  ${people}${field}${pits}
+  <rect id="ground-line" x="-600" y="${G}" width="3800" height="7" fill="${GREY}"/>
+  <rect id="trail" x="480" y="${G}" width="1560" height="7" fill="${RED}"/>
+  <g id="ping" fill="none" stroke="${RED}" stroke-width="3"><circle r="30" vector-effect="non-scaling-stroke"/><circle r="30" vector-effect="non-scaling-stroke"/><circle r="30" vector-effect="non-scaling-stroke"/></g>
+  <path id="link" stroke="${CHARCOAL}" stroke-width="4" stroke-dasharray="3 11" stroke-linecap="round" fill="none"/>
+  <g id="walker" transform="translate(2010 ${G})">
+    <g id="leg-b"><path d="M0 -78 V-8" stroke="#555555" stroke-width="16" stroke-linecap="round"/></g>
+    <g id="leg-a"><path d="M0 -78 V-8" stroke="${CHARCOAL}" stroke-width="16" stroke-linecap="round"/></g>
+    <rect x="-22" y="-146" width="44" height="80" rx="18" fill="${RED}"/>
+    <circle cx="2" cy="-168" r="18" fill="${CHARCOAL}"/>
+    <path d="M0 -124 L10 -98 L34 -108" fill="none" stroke="#8f0924" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <g transform="translate(39 -122) rotate(10)"><rect x="-9" y="-16" width="18" height="32" rx="4" fill="${CHARCOAL}"/><rect id="ph-w" x="-6" y="-12" width="12" height="24" rx="1.5" fill="${SKY}"/></g>
+  </g>
+  <g id="copies"><g data-copy="1" transform="translate(786 384) scale(.62)">${envelope}</g><g data-copy="2" transform="translate(1026 456) scale(.62)">${envelope}</g></g>
+  <g id="paper" opacity="0">
+    <path d="M-62 -78 H46 L62 -62 V78 H-62 Z" fill="${WHITE}" stroke="${CHARCOAL}" stroke-width="4"/>
+    <text x="-48" y="-48" font-family="Barlow, Arial, sans-serif" font-weight="700" font-style="italic" font-size="19" fill="${RED}">MATCH 42</text>
+    <rect x="-48" y="-32" width="72" height="11" fill="${RED}"/><rect x="-48" y="-10" width="92" height="11" fill="${CHARCOAL}"/><rect x="-48" y="12" width="46" height="11" fill="${GREY}"/><rect x="-48" y="34" width="82" height="11" fill="${CHARCOAL}"/>
+  </g>
+  <g id="envelope" opacity="0">${envelope}</g>`;
+---
+
+<svg id="venue" class="venue" viewBox="300 250 2280 480" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A scouting report travels from a scout in the stands, through two other teams' phones, to a scout who walks it past the field to a display in the pits." set:html={scene} />
+
+<style is:global>
+  .venue { display: block; width: 100%; height: 100%; }
+</style>
