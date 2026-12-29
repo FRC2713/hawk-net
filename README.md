@@ -1,12 +1,23 @@
 # hawk-net
 
-Open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android (`minSdk 31`, Android 12+), built by Red Hawk Robotics (FRC Team 2713). (HawkNet runs over standard BLE advertising and GATT — not Bluetooth SIG Mesh.)
+Free, open-source Bluetooth syncing for *FIRST*® Robotics Competition (FRC) scouting tablets — no Wi-Fi, no cell service, and no scanning QR codes after every match. Built by Red Hawk Robotics (FRC Team 2713) for Android 12+ (`minSdk 31`).
 
-FRC competition venues prohibit rogue Wi-Fi and Wi-Fi Direct hotspots in the stands, cellular reception drops during busy matches, and per-match QR data transfer slows down scouters. FRC's venue rules restrict Wi-Fi networks. They don't ban Bluetooth, which is the only radio HawkNet uses. `hawk-net` syncs immutable JSON Records across nearby Android tablets over Bluetooth Low Energy alone — no central server, no internet connection, and only a one-time QR invite to join a team's AES-256-GCM Channel. Every team shares one venue-wide Mesh so nearby tablets relay opaque Envelopes across the stands without reading or tampering with them.
+At FRC events, venue rules restrict Wi-Fi networks, cell reception drops in packed arenas, and scanning QR codes from every tablet after every match slows scouters down. Those rules restrict Wi-Fi, not Bluetooth — and Bluetooth Low Energy (BLE) is the only radio HawkNet uses. (HawkNet runs on standard BLE advertising and GATT, not Bluetooth SIG Mesh.)
 
-**Documentation:** [frc2713.github.io/hawk-net](https://frc2713.github.io/hawk-net/) (tutorials, explainers, integration recipes, API reference, and wire spec). New to Bluetooth or mesh networks? Start with [How HawkNet works](https://frc2713.github.io/hawk-net/explainers/how-hawknet-works/) (or [docs/explainer.md](docs/explainer.md)).
+With HawkNet, scouting tablets share immutable JSON **Records** automatically across nearby Android tablets. Every team at an event shares one venue-wide **Mesh** so nearby tablets help pass reports across the stands, while each team's data stays end-to-end encrypted inside its own **Channel** (AES-256-GCM). Scouters scan one QR **Channel Invite** at the start of the event, and nobody outside your team can read or tamper with your reports.
+
+> **Early pre-release (`v1.0.0-alpha.3`):** HawkNet is ready for teams to test, not yet proven at a full competition. We have synced 140 reports across seven Samsung tablets in 28 seconds across rooms, and we're looking for testers and contributors across FRC. Android 12+ is required; there is no iOS version yet (see [#23](https://github.com/FRC2713/hawk-net/issues/23)).
+
+**Documentation:** [frc2713.github.io/hawk-net](https://frc2713.github.io/hawk-net/) (quickstart, tutorials, explainers, API reference, and wire spec). New to Bluetooth or mesh networks? Start with [How HawkNet works](https://frc2713.github.io/hawk-net/explainers/how-hawknet-works/) (or [docs/explainer.md](docs/explainer.md)).
 
 ![A scouting report hopping tablet to tablet in the stands, then carried to the pits by a scout who walks over](docs/images/explainer/3-reports-hop-across-venue.gif)
+
+## Ways to try HawkNet or help out
+
+- **Help test the HawkNet Relay app (Android 12+):** [HawkNet Relay](android/relay/README.md) turns a mentor's phone, parent's phone, or spare tablet into a **Relay Peer** that carries every team's encrypted reports across the venue. It has no internet permission and can't read any team's data. Before Google Play lets us list it publicly, we need at least 12 testers opted in for 14 days in a row — see [how to help test](android/relay/README.md#help-test-the-app).
+- **Add HawkNet to your scouting app:** Use the [Quickstart](#quickstart) below (or our [docs quickstart](https://frc2713.github.io/hawk-net/getting-started/quickstart/)) to add the Android library (`v1.0.0-alpha.3`) through JitPack.
+- **Try the ESP32 relay hardware:** [firmware/esp32](firmware/esp32/README.md) is a roughly $38 battery-powered ESP32-S3 Relay Peer built on the same open wire protocol, showing that HawkNet isn't limited to Android phones and tablets. It is **in progress**: it builds and passes its host tests and shared conformance vectors, but it has not been tested on a board with real tablets yet.
+- **Port to iOS or another platform:** Apple devices can't advertise BLE packets the way our v1 protocol expects, so we'd love help designing a solution in [#23](https://github.com/FRC2713/hawk-net/issues/23). [PROTOCOL.md](PROTOCOL.md) and the [conformance test vectors](conformance/README.md) are open for ports to any platform.
 
 ## Quickstart
 
@@ -21,9 +32,9 @@ Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and 
 
 ### Manual setup
 
-1. Add `maven("https://jitpack.io")` to `settings.gradle.kts`, then add `:hawk-net` (and optional `:hawk-net-ui` / `:hawk-net-bridge`) from [Modules](#modules) to `app/build.gradle.kts`. For local co-development, add `includeBuild("../hawk-net/android")` to `settings.gradle.kts`.
-2. Create one process-scoped `HawkNetClient` in your `Application`, request `HawkNetClient.REQUIRED_PERMISSIONS`, and manage `start()` / `stop()` in `onStart()` / `onStop()` (guarding `onStop()` with `if (!HawkNetService.isRunning.value) mesh.stop()`).
-3. Restore any persisted Channel via `mesh.awaitReady()` and `mesh.joinedChannels` on launch; only create a new Channel (`createChannel()`) from an explicit lead-scout action, and let other tablets join via QR (`joinFromUri(qrUri)`) or passphrase (`joinChannel(passphrase)`):
+1. Add `maven("https://jitpack.io")` to `settings.gradle.kts`, then add `:hawk-net` (and optional `:hawk-net-ui` / `:hawk-net-bridge`) from [Modules](#modules) to `app/build.gradle.kts`. For local co-development alongside this repo, add `includeBuild("../hawk-net/android")` to `settings.gradle.kts`.
+2. Create one process-scoped `HawkNetClient` in your `Application`, request `HawkNetClient.REQUIRED_PERMISSIONS`, and call `start()` / `stop()` in `onStart()` / `onStop()` (guarding `onStop()` with `if (!HawkNetService.isRunning.value) mesh.stop()`).
+3. Restore any saved Channel with `mesh.awaitReady()` and `mesh.joinedChannels` on launch. Only call `createChannel()` from an explicit lead-scout action, and let scouter tablets join by scanning a QR code (`joinFromUri(qrUri)`) or entering a passphrase (`joinChannel(passphrase)`):
 
 ```kotlin
 class ScoutingApplication : Application() {
@@ -43,39 +54,35 @@ lifecycleScope.launch(Dispatchers.IO) {
 }
 ```
 
-See [Quickstart](https://frc2713.github.io/hawk-net/getting-started/quickstart/) and [Tutorials](https://frc2713.github.io/hawk-net/tutorials/scouting-app/) for complete Activity lifecycle, Compose observation, UI, background `HawkNetService`, and Internet Bridge guides.
-
-## HawkNet Relay app: testers wanted
-
-[HawkNet Relay](android/relay/README.md) turns a spare Android phone or tablet into a relay that helps every team's reports cross the venue. It can't read any of them, and it has no internet permission. We're looking for testers before its public Google Play release: see [how to help test](android/relay/README.md#help-test-the-app).
+See [Quickstart](https://frc2713.github.io/hawk-net/getting-started/quickstart/) and [Build an offline scouting app](https://frc2713.github.io/hawk-net/tutorials/scouting-app/) for the full Activity lifecycle, Compose setup, QR invite UI, background `HawkNetService`, and Internet Bridge guides.
 
 ## Modules
 
-`hawk-net` ships as three Gradle modules on [JitPack](https://jitpack.io/#FRC2713/hawk-net) (only `:hawk-net` is required):
+`hawk-net` publishes three Gradle modules on [JitPack](https://jitpack.io/#FRC2713/hawk-net). Only `:hawk-net` is required:
 
-- **`:hawk-net`** (`com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.3`) — Core encrypted BLE Mesh engine, Room storage, and opt-in `HawkNetService` (merges Android 12+ BLE permissions with `neverForLocation`).
-- **`:hawk-net-ui`** (`com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.3`) — Optional Material 3 status badge, live inspector sheet, and CameraX QR Channel Invite dialogs (merges optional `CAMERA`).
+- **`:hawk-net`** (`com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.3`) — Core encrypted BLE Mesh engine, Room storage, and opt-in `HawkNetService` (merges Android 12+ BLE permissions with `neverForLocation`, zero internet or location permissions).
+- **`:hawk-net-ui`** (`com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.3`) — Optional Material 3 status badge, live Mesh inspector sheet, and CameraX QR Channel Invite dialogs (merges optional `CAMERA`).
 - **`:hawk-net-bridge`** (`com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.3`) — Optional opportunistic HTTPS uplink and HTTP / The Blue Alliance (TBA) downlink bridge (merges `INTERNET`).
 
 See [Modules overview](https://frc2713.github.io/hawk-net/getting-started/modules/) for permission opt-outs and [Android API reference](https://frc2713.github.io/hawk-net/reference/android-api/) for the full public API.
 
 ## How it works
 
-Every Peer acts as both a BLE Peripheral and a BLE Central. There is no hub: Peers sync with whichever Peers are in range and pass Records along, so losing one tablet only removes one path.
+Every **Peer** (any tablet, phone, or relay running HawkNet) acts as both a BLE Peripheral and a BLE Central. There is no hub or server: Peers sync with whichever Peers are in range and pass Records along, so losing one tablet only removes one path.
 
 ![A hub-and-spoke network failing when its router goes down, next to a mesh that routes around a missing tablet](docs/images/explainer/2-star-vs-mesh.gif)
 
-- **Digest-gated discovery.** Each Peer advertises a compact State Digest of its stored Record UUIDs. When nearby Peers match, zero GATT connections open.
-- **Collision-free scheduling.** When digests differ, deterministic Pairwise-Hash tie-breaking picks one initiator. Multi-Peer scheduling prioritizes healthy same-Channel Peers first, then a link score combining RSSI, reliability, throughput, and Relay Willingness.
-- **End-to-end encrypted Channels.** Records are compressed with raw DEFLATE and encrypted with AES-256-GCM using a 256-bit Channel key, with immutable Envelope fields bound as Additional Authenticated Data (AAD). Non-member Peers see only an opaque 8-byte `channelId`.
-- **Two-tier storage.** Subscribed Channel Records are durable and transfer first (uncapped). Foreign Channel Records live in a bounded, role-scaled Relay Buffer (see [PROTOCOL.md §7](PROTOCOL.md#7-relay-buffer-guardrails-and-anti-loop-termination)) with encounter-score-ranked eviction (LRU within the same `encounterScore`).
-- **Anti-loop convergence.** After storing new Records, a Peer recomputes its State Digest so nearby Peers pull them onward, while anti-loop tracking avoids reconnecting when Relay Buffer caps leave digests unequal.
+- **Digest-gated discovery.** Each Peer advertises a short 7-byte **State Digest** (a fingerprint of its stored Record UUIDs). When two nearby Peers have the same digest, they skip connecting altogether.
+- **Collision-free scheduling.** When digests differ, deterministic **Pairwise-Hash tie-breaking** picks one Peer to connect so both tablets don't collide trying to call each other at once. When several Peers are nearby, the scheduler prioritizes healthy same-Channel Peers first, then ranks candidates by signal strength (RSSI), reliability, throughput, and **Relay Willingness**.
+- **End-to-end encrypted Channels.** Records are compressed with raw DEFLATE and encrypted with AES-256-GCM using a 256-bit Channel key. Immutable **Envelope** fields are bound as Additional Authenticated Data (AAD), so non-member Peers can relay Envelopes using only an opaque 8-byte `channelId` without reading or tampering with them.
+- **Two-tier storage.** Your own **Subscribed Channel** Records are stored durably and transfer first with no cap. Other teams' **Foreign Channel** Records live in a bounded, role-scaled **Relay Buffer** (see [PROTOCOL.md §7](PROTOCOL.md#7-relay-buffer-guardrails-and-anti-loop-termination)) that evicts lower-ranked entries first (LRU within the same `encounterScore`).
+- **Anti-loop convergence.** As soon as a Peer stores new Records, its State Digest changes so nearby Peers pull them onward. Anti-loop tracking prevents reconnect loops when Relay Buffer limits leave two Peers with unequal digests.
 
 ![Encrypted Record Envelope — cleartext routing fields bound as AAD around AES-256-GCM ciphertext](docs/images/encrypted-envelope.jpg)
 
 ![Two-tier storage — durable Subscribed Channels vs. bounded Relay Buffer](docs/images/two-tier-storage.jpg)
 
-For the complete byte-exact v1 wire specification, see [PROTOCOL.md](PROTOCOL.md) and the [conformance test vectors](conformance/README.md).
+For the byte-exact v1 wire specification, see [PROTOCOL.md](PROTOCOL.md) and the [conformance test vectors](conformance/README.md).
 
 ## Hardware benchmarks
 
@@ -84,7 +91,7 @@ Measured on 7 Samsung Galaxy Tab A11+ 5G (`SM-X238U`, Android 16) tablets using 
 - **Point-to-point throughput:** up to **110.1 KB/s** compressed wire rate (187 reports / ~375 KB raw JSON in 1.31 s; ~600-report full regional pull in 6.03 s).
 - **7-tablet Mesh convergence (`-62` to `-102 dBm` across rooms):** **4 s** single-record fan-out from the farthest tablet, **6 s** simultaneous match submits across all 7 tablets, **7 s** 50-report burst fan-out, and **28 s** for 140 simultaneous reports (20 per tablet).
 
-Full charts and details: [Hardware benchmarks](https://frc2713.github.io/hawk-net/explainers/benchmarks/).
+Full charts and methodology: [Hardware benchmarks](https://frc2713.github.io/hawk-net/explainers/benchmarks/).
 
 ## Codebase overview
 
@@ -104,13 +111,13 @@ hawk-net/
 └── LICENSE                 # MIT License
 ```
 
-Android is the reference implementation. The [ESP32 firmware](firmware/esp32/README.md) is a relay-only C++ implementation checked against the same conformance vectors. It is **in progress**: it builds and passes its host tests, but it has not been tested on a board with real tablets yet. Apple support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
+Android is the reference implementation. The [ESP32 firmware](firmware/esp32/README.md) is a relay-only C++ implementation checked against the same conformance vectors — it builds and passes its host tests, but has not been tested on a board with real tablets yet. Apple / iOS support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
 
 ## Building and testing locally
 
-`make test` from the repo root runs the Android, firmware and conformance tests.
+Run `make test` from the repo root to run the Android, firmware, and conformance tests together.
 
-The Android build requires JDK 21 and Android SDK platforms 35 and 36. Run Gradle from `android/` (put `local.properties` there too):
+The Android build needs JDK 21 and Android SDK platforms 35 and 36. Run Gradle from `android/` (put `local.properties` there too):
 
 ```bash
 cd android
