@@ -30,8 +30,8 @@ export const hero = {
   body: 'A free, open-source Bluetooth mesh for <em>FIRST</em>® Robotics Competition (FRC). Scouting reports hop device to device — no Wi-Fi, no cell data, no per-match QR.',
   primary: 'Join the Relay test',
   secondary: 'Add to your app',
-  status: 'v1.0.0-alpha.3',
-  statusDetail: 'Early · Android 12+ now',
+  status: 'Alpha release',
+  statusDetail: 'Works on Android 12+',
   counter: 'Devices with this report',
   hintMouse: 'Move your mouse across the arena — you’re the scout walking to the pits.',
   hintTouch: 'Watch the large phone — that’s a scout carrying reports to the pits.',
@@ -69,7 +69,7 @@ export const speed = {
   ],
   unit: 's',
   replay: 'Replay timers',
-  caveat: 'Measured in our own multi-room test before the current v1.0.0-alpha.3 pre-release. HawkNet has not been proven at a full competition yet.',
+  caveat: 'Measured in our own multi-room test with seven tablets before the current alpha release — help us see how it performs at a real event.',
   link: 'Read the full benchmarks',
 };
 
@@ -94,13 +94,13 @@ export const join = {
   esp32: {
     status: 'In progress',
     title: 'Build a $38 standalone relay',
-    body: 'A battery-powered ESP32 relay made from about $38 in parts, with no soldering. It passes its software tests today, but hasn’t been tested on a real board with real tablets yet.',
-    cta: 'Explore the build',
+    body: 'Designed as a no-soldering, battery-powered ESP32 box a team could leave in the stands or pits to keep the mesh connected without anyone’s phone. Help us bring it to life.',
+    cta: 'Help build it',
   },
   port: {
     status: 'Open protocol',
     title: 'Bring it to iOS, laptops, or more',
-    body: 'Any device that speaks Bluetooth Low Energy can join — laptops, pit displays, microcontrollers, and more. No laptop or iOS port exists yet; Apple blocks apps from broadcasting these 12 bytes.',
+    body: 'Because the protocol is open, laptops, pit displays, and custom gear could all join the same mesh. Solving iOS would bring every phone in the stands in — Apple blocks these 12 bytes today.',
     cta: 'Help solve iOS',
     link: 'Read the wire protocol',
     packetLabel: 'The 12-byte Bluetooth hello',
@@ -117,10 +117,10 @@ export const faq = {
   // answers are html
   items: [
     { q: 'Is Bluetooth allowed at FRC events?', a: 'FRC venue rules restrict Wi-Fi networks, not Bluetooth. Bluetooth Low Energy is the only radio HawkNet uses.' },
-    { q: 'Does it work on iPhones or iPads?', a: 'Not yet. Apple doesn’t let apps broadcast the 12-byte Bluetooth hello our protocol uses. No laptop or other version exists yet either — <a href="https://github.com/FRC2713/hawk-net/issues/23">help us solve iOS</a>.' },
-    { q: 'Is HawkNet only for Android tablets?', a: 'No. The open protocol works for any device that speaks Bluetooth Low Energy — phones, tablets, laptops, pit displays, or microcontrollers. Today’s working library and Relay app run on Android 12 and up.' },
-    { q: 'Can our team rely on it this season?', a: 'Try it in practice first. HawkNet is an early pre-release (v1.0.0-alpha.3) and hasn’t been proven at a full competition yet, so keep a backup way to collect reports.' },
-    { q: 'Will HawkNet Relay drain my phone’s battery?', a: 'When unplugged, it pauses automatically below 20% battery by default, and you can adjust that threshold. We don’t have full-day battery numbers yet — that’s one reason we need testers.' },
+    { q: 'Does it work on iPhones or iPads?', a: 'Not yet. Apple doesn’t let apps broadcast the 12-byte Bluetooth hello our protocol uses. Solving it would let every phone in the stands help carry data — <a href="https://github.com/FRC2713/hawk-net/issues/23">help us design a way</a>.' },
+    { q: 'Is HawkNet only for Android tablets?', a: 'No. The protocol is open to any Bluetooth Low Energy device — phones, tablets, laptops, pit displays, or microcontrollers. Today’s library and Relay app run on Android 12 and up, with more platforms open to build.' },
+    { q: 'Can our team rely on it this season?', a: 'HawkNet is an alpha release (v1.0.0-alpha.3). Try it at practice first, keep your usual way of collecting reports as a backup, and tell us what you find so we can make it better.' },
+    { q: 'Will HawkNet Relay drain my phone’s battery?', a: 'When unplugged, it pauses automatically below 20% battery by default, and you can adjust that limit. Join the test to help us see how it holds up over a full competition day.' },
     { q: 'How much does it cost?', a: 'Nothing. HawkNet is free and open source under the MIT license, with no accounts, subscriptions, or servers to pay for.' },
   ],
 };

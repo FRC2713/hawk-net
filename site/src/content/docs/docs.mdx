@@ -7,8 +7,8 @@ import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 HawkNet is an open Bluetooth Low Energy mesh for FRC scouting. Any BLE-capable device can join, and it needs no Wi-Fi, cell service, or per-match QR codes. New here? Start with [How HawkNet works](/hawk-net/explainers/how-hawknet-works/), or go straight to the [Quickstart](/hawk-net/getting-started/quickstart/).
 
-<Aside type="note" title="What works today (early pre-release v1.0.0-alpha.3)">
-HawkNet is built by Red Hawk Robotics (*FIRST*® Robotics Competition Team 2713). The protocol is open to any device that speaks Bluetooth Low Energy, with the **Android 12+ (`minSdk 31`) library and Relay app** working today and an **ESP32-S3 relay node** in progress (builds and passes host tests, not yet tested on a board with real tablets). We have synced 140 reports across seven Samsung tablets in 28 seconds across rooms, though HawkNet has not been proven at a full competition yet. **Not working yet:** iPhone/iPad (Apple restricts the BLE Scan Response Service Data protocol v1 expects; see [issue #23](https://github.com/FRC2713/hawk-net/issues/23)), and no laptop or other port exists yet.
+<Aside type="note" title="Alpha release (v1.0.0-alpha.3) — what runs today">
+HawkNet is an early alpha release from Red Hawk Robotics (*FIRST*® Robotics Competition Team 2713). The protocol is open to any device that speaks Bluetooth Low Energy. **Working today:** the **Android 12+ (`minSdk 31`)** library and Relay app. **In progress and open to build:** a standalone ESP32-S3 relay box, plus future ports to laptops, pit displays, and other hardware. **Not supported yet:** iPhone and iPad, because Apple doesn't let apps broadcast the 12-byte BLE hello protocol v1 uses ([issue #23](https://github.com/FRC2713/hawk-net/issues/23)).
 </Aside>
 
 <div class="hawk-metrics-grid">
@@ -65,10 +65,10 @@ The Android library, HawkNet Relay app, and ESP32 relay node are the first imple
     Turn a mentor's phone, parent's phone, or spare Android tablet into an offline Relay Peer that helps every team's reports cross the stands. Zero internet permission, zero access to any team's data. It isn't publicly listed on Google Play yet — we need at least 12 testers opted in for 14 days in a row. [See how to help test](https://github.com/FRC2713/hawk-net/blob/main/android/relay/README.md#help-test-the-app).
   </Card>
   <Card title="ESP32 relay node (in progress)" icon="setting">
-    A roughly $38 battery-powered ESP32-S3 Relay Peer built on the same open wire spec. It builds and passes host tests and conformance vectors, but has not been tested on a board with real tablets yet. [See firmware/esp32](https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32).
+    A roughly $38, no-soldering, battery-powered ESP32-S3 Relay Peer designed to sit on a pit table or in the stands and keep a mesh path open without tying up anyone's phone. Help bring it onto hardware in [firmware/esp32](https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32).
   </Card>
   <Card title="Laptops, pit displays, iOS, and more (open to build)" icon="open-book">
-    No laptop, Raspberry Pi, or iOS implementation exists yet. Any BLE stack that supports Peripheral + Central roles, a custom GATT service, and 12-byte Scan Response Service Data can join v1 using [Wire protocol v1](/hawk-net/reference/wire-protocol/) and the [conformance test vectors](/hawk-net/reference/conformance/). Apple's CoreBluetooth blocks Scan Response Service Data today — help design an iOS path in [issue #23](https://github.com/FRC2713/hawk-net/issues/23).
+    Because the protocol is open, laptops, Raspberry Pis, pit displays, and other BLE hardware could all join the same venue Mesh using [Wire protocol v1](/hawk-net/reference/wire-protocol/) and the [conformance test vectors](/hawk-net/reference/conformance/). Solving iOS would let every phone in the stands help carry data — Apple currently blocks the 12-byte Scan Response Service Data, so join the design in [issue #23](https://github.com/FRC2713/hawk-net/issues/23).
   </Card>
 </CardGrid>
 
