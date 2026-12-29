@@ -5,26 +5,26 @@ Ready-to-paste text for Google Play Console (`org.frc2713.hawknet.relay`).
 ## App Details
 
 - **App name:** `HawkNet Relay`
-- **Short description (77 / 80 chars):**
-  `No internet. No QR codes. Automatic, private BLE Relay Peer for FRC scouting.`
+- **Short description (76 / 80 chars):**
+  `Offline Bluetooth relay for FRC scouting. No internet, no QR codes, private.`
 - **Full description:**
 
 ```text
-No internet. No QR codes. Fully automatic. Fully private.
+No internet. No QR codes. Automatic and private.
 
-From the makers of QRScout, HawkNet Relay turns your Android phone or spare pit tablet into an offline Bluetooth Low Energy (BLE) Relay Peer for the HawkNet venue Mesh at FIRST Robotics Competition (FRC) events.
+From the makers of QRScout, HawkNet Relay turns your Android 12+ phone or spare tablet into an offline Bluetooth Low Energy (BLE) Relay Peer for the HawkNet venue Mesh at FIRST® Robotics Competition (FRC) events.
 
-Competition venues prohibit rogue Wi-Fi hotspots in the stands, cellular reception drops during busy matches, and scanning QR codes after every match slows scouters down. Install HawkNet Relay on mentor phones, parent phones, or spare pit tablets to help nearby scouting tablets pass encrypted Records across the stands—without Wi-Fi, cellular data, or reading a single byte of any team's scouting data.
+FRC venue rules restrict Wi-Fi networks in the stands, cell service slows down during packed matches, and scanning QR codes from every tablet after every match slows scouters down. Those rules restrict Wi-Fi, not Bluetooth. Install HawkNet Relay on mentor phones, parent phones, or spare pit tablets to help nearby scouting tablets pass encrypted reports across the stands — with no Wi-Fi, no cell data, and zero ability to read any team's scouting data.
 
 KEY FEATURES
-• Zero Internet Permission: HawkNet Relay does not declare Android's INTERNET permission and cannot contact any server.
-• Blind & Zero-Knowledge (AES-256-GCM): Subscribes to zero Channels, holds zero decryption keys, and only holds and forwards opaque encrypted Envelopes.
+• Zero Internet Permission: HawkNet Relay does not request Android's INTERNET permission and cannot connect to any server.
+• Private by Design (AES-256-GCM): Joins zero Channels, holds zero decryption keys, and only carries locked, encrypted Envelopes.
 • Zero Location Permission: Uses Android 12+ Bluetooth scanning with neverForLocation and a random 4-byte Peer ID.
-• Pocket Mode: Runs quietly with the screen off via a connected-device foreground service, auto-pausing below your battery floor (default 20%) and auto-resuming when plugged in.
-• Dedicated Station Mode: Plug in a spare phone or tablet to pin Backbone Relay Willingness with a dim, OLED burn-in-safe ambient status display.
-• Generous Self-Cleaning Relay Buffer: Holds up to 32 MB total (4 MB per Channel) and expires Records automatically after up to 24 hours.
+• Pocket Mode: Runs quietly in the background with your screen off via a connected-device foreground service. Automatically pauses below your battery floor (default 20%) and resumes when plugged in.
+• Dedicated Station Mode: Plug in a spare phone or tablet to act as a Backbone Relay Peer with a dim, OLED burn-in-safe status screen.
+• Self-Cleaning Relay Buffer: Holds up to 32 MB total (4 MB per Channel) and clears expired Records automatically after up to 24 hours.
 
-From the makers of QRScout — built open-source by Red Hawk Robotics (FRC Team 2713).
+From the makers of QRScout — open-source software by Red Hawk Robotics (FRC Team 2713).
 ```
 
 ## Privacy Policy URL
@@ -39,8 +39,8 @@ From the makers of QRScout — built open-source by Red Hawk Robotics (FRC Team 
 ## Foreground Service Declaration (`FOREGROUND_SERVICE_CONNECTED_DEVICE`)
 
 - **Core functionality justification:**
-  `HawkNet Relay is a dedicated offline Bluetooth Low Energy (BLE) Relay Peer for robotics competition scouting tablets. It maintains local BLE advertising, scanning, and short GATT Sync Sessions with nearby HawkNet Peers while the user's phone is locked in their pocket so encrypted scouting Records can hop across a competition venue without Wi-Fi or cellular service. An ongoing status notification displays live nearby Peer and relayed Record counts and provides a one-tap Stop button.`
-- **Demo video:** Record a 15–30 second screen recording showing: (1) tapping Start Relay in the app, (2) locking/leaving the app while the persistent status notification appears showing live Peer counts, and (3) tapping Stop in the notification to stop the foreground service.
+  `HawkNet Relay is an offline Bluetooth Low Energy (BLE) Relay Peer for robotics competition scouting tablets. While the user's phone is locked in their pocket, it keeps local BLE advertising, scanning, and short GATT Sync Sessions running with nearby HawkNet Peers so encrypted scouting Records can hop across a competition venue without Wi-Fi or cell service. An ongoing status notification shows live nearby Peer and relayed Record counts and includes a one-tap Stop button.`
+- **Demo video:** Record a 15–30 second screen recording showing: (1) tapping Start relay in the app, (2) locking or leaving the app while the persistent status notification shows live Peer counts, and (3) tapping Stop in the notification to stop the foreground service.
 
 ## Graphics
 
