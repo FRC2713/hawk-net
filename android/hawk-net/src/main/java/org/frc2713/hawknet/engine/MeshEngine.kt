@@ -233,7 +233,8 @@ internal class MeshEngine(
         publishStats()
         scope.launch {
             ensureChannelsLoaded()
-            refreshDigestAndAdvertising()
+            // A refresh that ran before the transport was ready was dropped by it, so always advertise here.
+            refreshDigestAndAdvertising(forceAdvertise = true)
             startScheduler()
         }
         appendLog("Mesh started (peerId=${identity.peerIdHex}, willingness=$currentLocalWillingness)")
@@ -757,7 +758,7 @@ internal class MeshEngine(
         }
     }
 
-    private suspend fun refreshDigestAndAdvertising() {
+    private suspend fun refreshDigestAndAdvertising(forceAdvertise: Boolean = false) {
         advMutex.withLock {
             relayBuffer.pruneExpired(clock())
             val uuids = store.getAllUuidsSorted()
@@ -766,7 +767,7 @@ internal class MeshEngine(
             val flags = HawkNetProtocol.encodeScanFlags(currentLocalWillingness)
             _localDigestHex.value = hex
 
-            if (_isRunning.value && (lastAdvertisedDigestHex != hex || lastAdvertisedFlags != flags)) {
+            if (_isRunning.value && (forceAdvertise || lastAdvertisedDigestHex != hex || lastAdvertisedFlags != flags)) {
                 val serviceData = HawkNetProtocol.encodeServiceData(identity.peerIdBytes, digest, flags = flags)
                 transport.updateAdvertisement(serviceData)
                 lastAdvertisedDigestHex = hex

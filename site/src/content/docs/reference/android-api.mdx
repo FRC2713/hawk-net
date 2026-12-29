@@ -30,15 +30,15 @@ All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `eng
 
 ### Errors, persistence, and threading
 
-After `mesh.close()`, only `mesh.start()` fails (`HawkNetStartResult.Failure(CLIENT_CLOSED)`); do not use Channel handles after `close()`, and only call `HawkNetClient.create(...)` again for the same `serviceUuid` after `close()`.
+After `mesh.close()`, `mesh.start()` returns `HawkNetStartResult.Failure(CLIENT_CLOSED)`, and calls on its Channel handles are unsupported, with undefined behavior. Only call `HawkNetClient.create(...)` again for the same `serviceUuid` after `close()`.
 
 | Call | `suspend`? | Persistence / Idempotency | Throws |
 | --- | --- | --- | --- |
 | `HawkNetClient.create(...)` | No | Process singleton per `serviceUuid` (re-creatable only after `close()`) | `IllegalStateException` if another live client holds the same `serviceUuid`. |
 | `mesh.createChannel(name)` | Yes | **Not idempotent** — generates a fresh 256-bit key and persists a new Channel each call. | — |
-| `mesh.joinChannel(...)` | Yes | **Idempotent** by `channelIdHex` (updates non-blank `name`, returns an equal handle). | `IllegalArgumentException` on weak passphrase (`< 12` trimmed chars or `< 4` distinct non-whitespace chars) or wrong key length (`!= 32` B). |
+| `mesh.joinChannel(...)` | Yes | **Idempotent** by `channelIdHex` (updates non-blank `name`; the returned handle equals the old one only if `name` is unchanged). | `IllegalArgumentException` on weak passphrase (`< 12` trimmed chars or `< 4` distinct non-whitespace chars) or wrong key length (`!= 32` B). |
 | `mesh.joinFromUri(...)` | Yes | **Idempotent** by `channelIdHex` (returns an equal handle). | `IllegalArgumentException` on malformed `hawknet://v1/channel?...` URI. |
-| `channel.publish(...)` | Yes | Immutable once stored; works while BLE is stopped. | `IllegalArgumentException` on invalid `recordType`, `jsonPayload > 32,768` UTF-8 bytes, or `ttlSec < 0`; `DuplicateRecordException` on duplicate `uuid`; `IllegalStateException` after `leave()`. |
+| `channel.publish(...)` | Yes | Immutable once stored; works while BLE is stopped. | `IllegalArgumentException` on invalid `recordType`, `uuid > 64` UTF-8 bytes, `jsonPayload > 32,768` UTF-8 bytes, or `ttlSec < 0`; `DuplicateRecordException` on duplicate `uuid`; `IllegalStateException` after `leave()`. |
 | `channel.getLatestByType(...)` / `clearLocalRecords()` / `leave()` | Yes | `leave()` deletes the Channel key and its local Records; `clearLocalRecords()` clears local Records only. | — |
 | `channel.toInviteUri()` | No | Returns `hawknet://v1/channel?k=...&name=...`. | `IllegalStateException` after `leave()`. |
 
@@ -68,4 +68,4 @@ After `mesh.close()`, only `mesh.start()` fails (`HawkNetStartResult.Failure(CLI
 1. **Keep `HawkNetConfig.DEFAULT_SERVICE_UUID` in production** and one process-scoped `HawkNetClient` in `Application` (skip `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true`).
 2. **Respect Record limits and immutability:** `jsonPayload <= 32,768` UTF-8 bytes, `recordType` non-blank and `<= 64` UTF-8 bytes, never publish in tight loops or Compose recomposition, and resolve corrections with latest-wins (see [Integration recipes](/hawk-net/examples/recipes/#1-multi-record-scouting-schema-with-latest-wins-corrections)).
 3. **Never commit real Channel keys or passphrases.** Generate keys at runtime via `createChannel()` on a lead-scout action and distribute via QR.
-4. **Follow canonical vocabulary** ([Glossary](/hawk-net/reference/glossary/)). For the complete 9-item AI agent checklist (including `powerMode` and `relayRole` defaults), see [`llms.txt` §6](https://github.com/FRC2713/hawk-net/blob/main/llms.txt#L291-L307).
+4. **Follow canonical vocabulary** ([Glossary](/hawk-net/reference/glossary/)). For the complete 9-item AI agent checklist (including `powerMode` and `relayRole` defaults), see section 6 of [`llms.txt`](https://github.com/FRC2713/hawk-net/blob/main/llms.txt).

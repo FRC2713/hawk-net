@@ -955,7 +955,11 @@ class RelayBufferAndSyncTest {
                 """{"high":3,"pad":"${incompressiblePad(1400)}"}""",
                 uuid = "eeeeeeee-1111-0000-0000-000000000003",
             )
-            awaitUntil { storeReceiver.getRelayBufferEnvelopes().any { it.uuid == high3.uuid } }
+            // A session may have started just before this publish. Its retry cooldown runs on this clock, so keep it moving.
+            awaitUntil {
+                nowMs.addAndGet(10L)
+                storeReceiver.getRelayBufferEnvelopes().any { it.uuid == high3.uuid }
+            }
 
             val relayFinal = storeReceiver.getRelayBufferEnvelopes()
             val relayFinalUuids = relayFinal.map { it.uuid }.toSet()

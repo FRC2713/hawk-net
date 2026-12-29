@@ -70,15 +70,17 @@ This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk
        channel: HawkNetChannel,
        matchNumber: Int,
        teamNumber: Int,
-       autoPoints: Int,
-       teleopPoints: Int,
+       alliance: String, // "red" or "blue"
+       autoScore: Int,
+       teleopScore: Int,
    ) {
        val payload = """
            {
              "match": $matchNumber,
              "team": $teamNumber,
-             "autoPoints": $autoPoints,
-             "teleopPoints": $teleopPoints
+             "alliance": "$alliance",
+             "autoScore": $autoScore,
+             "teleopScore": $teleopScore
            }
        """.trimIndent()
 
@@ -90,6 +92,8 @@ This tutorial walks through integrating `:hawk-net` into an Android 12+ (`minSdk
        }
    }
    ```
+
+   These field names match the parser you will use in the next step, which skips any report without `match`, `team`, and `alliance`. If you rename a field, change both.
 
    Each Record payload must be at most `32,768` UTF-8 bytes (`32 KB`; byte length is validated, not JSON syntax). Pass `ttlSec` only to shorten how long non-member Relay Buffers keep the Envelope (relays clamp it to their `RelayBufferConfig.foreignTtlSec`, default `7,200 s`; Subscribed Channel Records never expire). Publishing with a `uuid` that already exists in the Channel throws `DuplicateRecordException` (subclass of `IllegalStateException`).
 
@@ -127,4 +131,4 @@ val channel = mesh.getChannel(teamChannelIdHex)
 val latestAssignment: HawkNetRecord? = channel?.getLatestByType(RecordTypes.ASSIGNMENT)
 ```
 
-For large TBA schedules automatically split into multiple `<= 32 KB` `SCHEDULE` Records by `HawkNetDownlinkBridge`, observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays rather than calling `getLatestByType`.
+For large TBA schedules automatically split into multiple `<= 32 KB` `SCHEDULE` Records by `HawkNetDownlinkBridge`, observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays by match key, keeping the entry from the Record with the newest `createdAtMs`, rather than calling `getLatestByType`.

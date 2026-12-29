@@ -1,5 +1,7 @@
 # HawkNet relay node
 
+> **In progress.** The firmware builds and passes its host tests and the shared conformance vectors. It has not been tested on a board, or over the air with an Android tablet. Don't rely on it at an event yet.
+
 Battery-powered ESP32-S3 BLE Relay Peer for [HawkNet](../../README.md) v1.
 
 It joins the shared FRC venue BLE Mesh as a pure Relay Peer (zero subscribed Channels), holds opaque encrypted scouting Records in PSRAM, and advertises `BACKBONE` / `PREFERRED` Relay Willingness so nearby Android tablets steer foreign traffic through its external 2.4 GHz antenna. Wi-Fi is compiled out in firmware for FRC venue compliance.
