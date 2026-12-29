@@ -83,7 +83,8 @@ h3 { font-size: clamp(1.6rem, 2.7vw, 2.4rem); line-height: 1; letter-spacing: -.
 .for-touch { display: none; }
 @media (hover: none) { .for-mouse { display: none; } .for-touch { display: inline; } }
 
-html:not(.js) .hero-arena { visibility: hidden; }
+.hero-arena .text-link { align-self: center; padding: .75rem; }
+html:not(.js) .hero-arena > :not(a) { display: none; }
 @media (max-width: 23rem) {
   .nav-mark { display: none; }
 }
@@ -93,6 +94,7 @@ html:not(.js) .hero-arena { visibility: hidden; }
 .story { background: var(--light); margin-top: calc(var(--cut) * -1); padding-top: calc(var(--cut) + clamp(1rem, 3vw, 3rem)); }
 .story-head { display: grid; gap: 1.25rem; padding-bottom: clamp(2rem, 4vw, 4rem); }
 .story-head p { font-size: clamp(1.1rem, 1.45vw, 1.35rem); }
+.story-next { padding-block: 2rem; text-align: center; }
 .story-stage { position: relative; }
 .story-stage .venue { height: auto; aspect-ratio: 2280 / 480; }
 .captions { background: var(--charcoal); color: var(--white); display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 2rem; padding: 2.5rem var(--gutter); }
@@ -100,7 +102,7 @@ html:not(.js) .hero-arena { visibility: hidden; }
 .caption h3 { font-size: 1.6rem; }
 #ping circle { opacity: 0; transform-box: fill-box; transform-origin: center; }
 
-@media (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: no-preference) and (width > 47.5rem) and (height >= 36rem) {
   .js .story-track { height: calc(var(--steps) * 85svh + 100svh); }
   .js .story-stage { position: sticky; top: 0; height: 100svh; overflow: hidden; }
   .js .story-stage .venue { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; }
@@ -112,7 +114,9 @@ html:not(.js) .hero-arena { visibility: hidden; }
   .js #ping.on circle { animation: ping 2.4s linear infinite; }
   .js #ping.on circle:nth-child(2) { animation-delay: -.8s; }
   .js #ping.on circle:nth-child(3) { animation-delay: -1.6s; }
+}
 
+@media (prefers-reduced-motion: no-preference) {
   .js .line > span { animation: rise .8s cubic-bezier(.16, 1, .3, 1) both; }
   .js .line:nth-child(2) > span { animation-delay: .07s; }
   .js .line:nth-child(3) > span { animation-delay: .14s; }
@@ -224,8 +228,10 @@ html:not(.js) .hero-arena { visibility: hidden; }
 }
 @media (max-width: 47.5rem) {
   .nav .wide { display: none; }
-  .js .captions { inset-block-start: calc(62% + 5px); }
-  .js .caption { grid-template-columns: minmax(0, 1fr); align-content: start; gap: .7rem; padding-top: 1.75rem; }
+  .nav nav { gap: .8rem; }
+  .hero-copy { gap: 1.25rem; }
+  .captions { grid-template-columns: 1fr; gap: 1.5rem; padding-block: 2rem; }
+  .caption { gap: .35rem; }
   .cipher-layer.locked { clip-path: polygon(calc(22% + var(--lean)) 0, calc(78% + var(--lean)) 0, 78% 100%, 22% 100%); }
   .zones { grid-template-columns: 1fr 1.3fr 1fr; }
   .tower li { grid-template-columns: minmax(0, 1fr) auto; gap: .8rem 1rem; }

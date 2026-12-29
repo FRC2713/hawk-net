@@ -58,13 +58,14 @@ const highlighted = code
         </div>
         <p class="status"><span class="chip">{hero.status}</span> {hero.statusDetail} <a class="text-link" href={links.apple}>{hero.apple}</a></p>
       </div>
-      <div class="hero-arena" aria-hidden="true">
-        <canvas id="arena"></canvas>
-        <p class="arena-readout">
+      <div class="hero-arena">
+        <canvas id="arena" aria-hidden="true"></canvas>
+        <p class="arena-readout" aria-hidden="true">
           <span>{hero.counter}</span>
           <span class="fig"><span id="arena-count">000</span>/<span id="arena-total">000</span></span>
         </p>
-        <p class="arena-hint"><span class="for-mouse">{hero.hintMouse}</span><span class="for-touch">{hero.hintTouch}</span></p>
+        <p class="arena-hint" aria-hidden="true"><span class="for-mouse">{hero.hintMouse}</span><span class="for-touch">{hero.hintTouch}</span></p>
+        <a class="text-link" href={links.simulator}>{closing.simulator} <span aria-hidden="true">→</span></a>
       </div>
     </section>
 
@@ -85,6 +86,9 @@ const highlighted = code
             ))}
           </ol>
         </div>
+      </div>
+      <div class="wrap story-next">
+        <a class="btn dark" href={links.simulator}><span>{closing.simulator} <span aria-hidden="true">→</span></span></a>
       </div>
     </section>
 

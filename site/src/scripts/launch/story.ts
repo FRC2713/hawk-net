@@ -58,6 +58,8 @@ export function initStory() {
   const captions = [...section.querySelectorAll<HTMLElement>('.caption')];
   const stage = section.querySelector<HTMLElement>('.story-stage')!;
 
+  const overview = svg.getAttribute('viewBox')!;
+  let animated = false;
   let last = -1;
   let size: Pt = [0, 0];
 
@@ -140,8 +142,10 @@ export function initStory() {
   };
 
   const update = () => {
+    if (!animated) return;
     const r = section.getBoundingClientRect();
     const span = r.height - stage.clientHeight;
+    if (span <= 0) return;
     const t = clamp(-r.top / span) * captions.length;
     if (Math.abs(t - last) < 0.0004) return;
     last = t;
@@ -149,6 +153,12 @@ export function initStory() {
   };
 
   const measure = () => {
+    // CSS switches to a static overview on small screens.
+    animated = getComputedStyle(stage).position === 'sticky';
+    if (!animated) {
+      svg.setAttribute('viewBox', overview);
+      return;
+    }
     size = [stage.clientWidth, stage.clientHeight];
     last = -1;
     update();
