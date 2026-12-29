@@ -62,7 +62,7 @@ This tutorial walks through adding `:hawk-net` to an Android 12+ (`minSdk 31`) J
 
 3. **Publish immutable JSON Records.**
 
-   Call `channel.publish(...)` only from explicit user actions (like tapping Submit) or throttled background jobs — never inside a tight loop or Compose recomposition.
+   Call `channel.publish(...)` only from explicit user actions (like tapping Submit) or throttled background jobs, never inside a tight loop or Compose recomposition.
 
    ```kotlin
    fun submitMatchReport(
@@ -123,7 +123,7 @@ This tutorial walks through adding `:hawk-net` to an Android 12+ (`minSdk 31`) J
 
 ## Read one-shot single-Record types
 
-For single-Record types (`<= 32 KB`) where you only need the newest copy — like a scout rotation `ASSIGNMENT` or a small schedule pushed from the lead device — call `getLatestByType`. On a cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
+For single-Record types (`<= 32 KB`) where you only need the newest copy, such as a scout rotation `ASSIGNMENT` or a small schedule pushed from the lead device, call `getLatestByType`. On a cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
 
 ```kotlin
 mesh.awaitReady()
@@ -131,4 +131,4 @@ val channel = mesh.getChannel(teamChannelIdHex)
 val latestAssignment: HawkNetRecord? = channel?.getLatestByType(RecordTypes.ASSIGNMENT)
 ```
 
-For large TBA schedules that `HawkNetDownlinkBridge` splits across multiple `<= 32 KB` `SCHEDULE` Records, observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays by match key — keeping the entry from the Record with the newest `createdAtMs` — instead of calling `getLatestByType`.
+For large TBA schedules that `HawkNetDownlinkBridge` splits across multiple `<= 32 KB` `SCHEDULE` Records, do not call `getLatestByType`. Instead, observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays by match key, keeping the entry from the Record with the newest `createdAtMs`.

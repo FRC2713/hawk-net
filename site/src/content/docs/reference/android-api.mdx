@@ -13,7 +13,7 @@ All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `eng
 | `HawkNetChannel` | Encrypted Channel handle: `channelIdHex`, `name`, `publish(recordType, jsonPayload, uuid, ttlSec)` (`ttlSec` can only shorten foreign Relay Buffer retention; Subscribed Records never expire; throws `DuplicateRecordException` on duplicate UUID), `observeRecords()`, `observeRecordsByType(recordType)`, `observeRawEnvelopes()`, `getLatestByType(recordType)`, `clearLocalRecords()`, `toInviteUri()`, `leave()`. |
 | `HawkNetChannelInvite` | Public Channel Invite validator (`parseMetadata`, `isValid`, `HawkNetChannelInviteMetadata`) without exposing raw symmetric key bytes; parse errors and `toString()` redact secrets. |
 | `HawkNetRecord` | Decrypted immutable Record: `uuid`, `channelIdHex`, `recordType`, `jsonPayload`, `originPeerId`, `hopCount`, `createdAtMs`, `receivedAtMs`. |
-| `HawkNetEnvelope` | Raw encrypted wire Envelope exposed for blind export without decryption (`protocolVersion`, `flags` — maps to wire `envelopeFlags`, `channelIdHex`, `uuid`, `createdAtMs`, `ttlSec`, `maxHops`, `hopCount`, `payloadBytes`, `receivedAtMs`, `isRelayBuffer`). |
+| `HawkNetEnvelope` | Raw encrypted wire Envelope exposed for blind export without decryption (`protocolVersion`, `flags`, `channelIdHex`, `uuid`, `createdAtMs`, `ttlSec`, `maxHops`, `hopCount`, `payloadBytes`, `receivedAtMs`, `isRelayBuffer`), where `flags` maps to wire `envelopeFlags`. |
 | `HawkNetPeer` | Live nearby-Peer snapshot: `peerIdHex`, `address`, `rssi`, `digestHex`, `relayWillingness`, `isInSync`, `isSyncing`, `weInitiate`, `lastSeenMs`. |
 | `HawkNetStats` | Privacy-preserving live Mesh telemetry: `nearbyPeersTotal`, `nearbySameChannelPeers`, `subscribedRecordCount`, `relayBufferRecordCount`, `relayBufferBytes`, `relayBufferMaxBytes`, `recordsRelayedForOthers`, `radioMode`, `localRelayWillingness`. |
 | `HawkNetConfig` | Configuration: `DEFAULT_SERVICE_UUID`, `serviceUuid` (keep default in production), `databaseName`, `relayBuffer`, `powerMode` (`HawkNetPowerMode`), `relayRole` (`HawkNetRelayRole`). |
@@ -25,7 +25,7 @@ All internal BLE, Room, engine, and wire-codec classes under `ble`, `data`, `eng
 | `HawkNetBattery` | Battery `percent` and `isCharging`: `read(context)` once, or `observe(context)` as a `Flow`. Needs no permission. |
 | `HawkNetFormat` | Shared display formatting: `bytes(count)` returns text such as `1.5 KB`. |
 | `RecordTypes` | Standard Record Type tags: `MATCH_REPORT`, `SCHEDULE`, `ASSIGNMENT`, `HEARTBEAT`, `SUPER_SCOUT_NOTE`, `PIT_REPORT`. Any non-blank UTF-8 string up to 64 bytes is accepted. |
-| `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `attachClient`, `detachClient`, `updateNotification`, `setClientProvider`, `createStartIntent`, `createStopIntent`, `createUpdateNotificationIntent`, `isRunning` — use this in `onStop()` guards, `state`, `lastError`). |
+| `HawkNetService` | Opt-in connected-device Foreground Service for screen-off relaying (`start`, `stop`, `attachClient`, `detachClient`, `updateNotification`, `setClientProvider`, `createStartIntent`, `createStopIntent`, `createUpdateNotificationIntent`, `isRunning`, `state`, `lastError`). Check `isRunning` in `onStop()` guards. |
 | `HawkNetNotificationConfig` | Notification channel, title, text, icon, tap intent, and stop action label for `HawkNetService`. |
 
 ### Errors, persistence, and threading
@@ -35,11 +35,11 @@ After `mesh.close()`, `mesh.start()` returns `HawkNetStartResult.Failure(CLIENT_
 | Call | `suspend`? | Persistence / Idempotency | Throws |
 | --- | --- | --- | --- |
 | `HawkNetClient.create(...)` | No | Process singleton per `serviceUuid` (re-creatable only after `close()`) | `IllegalStateException` if another live client holds the same `serviceUuid`. |
-| `mesh.createChannel(name)` | Yes | **Not idempotent** — generates a fresh 256-bit key and persists a new Channel each call. | — |
+| `mesh.createChannel(name)` | Yes | **Not idempotent:** generates a fresh 256-bit key and persists a new Channel each call. | None documented |
 | `mesh.joinChannel(...)` | Yes | **Idempotent** by `channelIdHex` (updates non-blank `name`; the returned handle equals the old one only if `name` is unchanged). | `IllegalArgumentException` on weak passphrase (`< 12` trimmed chars or `< 4` distinct non-whitespace chars) or wrong key length (`!= 32` B). |
 | `mesh.joinFromUri(...)` | Yes | **Idempotent** by `channelIdHex` (returns an equal handle). | `IllegalArgumentException` on malformed `hawknet://v1/channel?...` URI. |
 | `channel.publish(...)` | Yes | Immutable once stored; works while BLE is stopped. | `IllegalArgumentException` on invalid `recordType`, `uuid > 64` UTF-8 bytes, `jsonPayload > 32,768` UTF-8 bytes, or `ttlSec < 0`; `DuplicateRecordException` on duplicate `uuid`; `IllegalStateException` after `leave()`. |
-| `channel.getLatestByType(...)` / `clearLocalRecords()` / `leave()` | Yes | `leave()` deletes the Channel key and its local Records; `clearLocalRecords()` clears local Records only. | — |
+| `channel.getLatestByType(...)` / `clearLocalRecords()` / `leave()` | Yes | `leave()` deletes the Channel key and its local Records; `clearLocalRecords()` clears local Records only. | None documented |
 | `channel.toInviteUri()` | No | Returns `hawknet://v1/channel?k=...&name=...`. | `IllegalStateException` after `leave()`. |
 
 ## `:hawk-net-ui` (`org.frc2713.hawknet.ui`)
