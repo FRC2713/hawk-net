@@ -5,6 +5,7 @@ export const links = {
   testerForm: 'https://forms.gle/hqiTYhYL3wmnxMpZ8',
   quickstart: '/hawk-net/getting-started/quickstart/',
   docs: '/hawk-net/docs/',
+  simulator: '/hawk-net/simulator/',
   howItWorks: '/hawk-net/explainers/how-hawknet-works/',
   security: '/hawk-net/explainers/security-and-encryption/',
   benchmarks: '/hawk-net/explainers/benchmarks/',
@@ -22,7 +23,7 @@ export const meta = {
     'Free, open-source Bluetooth syncing for FRC scouting. Reports hop from stands to pits with no Wi-Fi, cell service, or QR scanning after every match.',
 };
 
-export const nav = { how: 'How it works', join: 'Join in', docs: 'Docs', github: 'GitHub' };
+export const nav = { how: 'How it works', simulator: 'Simulator', join: 'Join in', docs: 'Docs', github: 'GitHub' };
 
 export const hero = {
   headline: ['Stands to', 'pits over', 'Bluetooth'],
@@ -130,6 +131,7 @@ export const closing = {
   body: 'Every device that joins adds another path from the stands to the pits for every team in the building.',
   primary: 'Sign up as a tester',
   secondary: 'Explore on GitHub',
+  simulator: 'Try the venue simulator',
 };
 
 export const footer = {

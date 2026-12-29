@@ -1,0 +1,113 @@
+---
+import '../styles/simulator.css';
+import LaunchLayout from '../components/launch/LaunchLayout.astro';
+import { links } from '../data/launch-copy';
+import { areas, board, closing, controls, head, legend, meta, method, noScript, results } from '../data/simulator-copy';
+import summary from '../data/simulator/summary.json';
+
+const letters = Array.from({ length: summary.teams }, (_, i) => String.fromCharCode(65 + i));
+const sizes = summary.sweep.map((s) => s.relays);
+const start = sizes.indexOf(10);
+---
+
+<LaunchLayout title={meta.title} description={meta.description} path="simulator/">
+  <main id="main">
+    <section class="sim-head">
+      <div class="wrap">
+        <h1>{head.headline}</h1>
+        <p class="lede">{head.intro}</p>
+      </div>
+    </section>
+
+    <section class="sim" data-start={start} data-sizes={sizes.join()} data-copy={JSON.stringify({ controls, board, areas })}>
+      <div class="wrap">
+        <div class="crowd">
+          <label for="crowd">{controls.slider}</label>
+          <output class="crowd-value fig" for="crowd">{sizes[start]}</output>
+          <div class="crowd-track">
+            <input id="crowd" type="range" min="0" max={sizes.length - 1} step="1" value={start} />
+            <div class="crowd-ticks" aria-hidden="true">{sizes.map((s) => <span>{s}</span>)}</div>
+          </div>
+        </div>
+
+        <div class="sim-stage">
+          <canvas id="venue" role="img" aria-label={meta.description}></canvas>
+          <div class="board">
+            <p class="board-count"><span class="fig"><span id="arrived">0</span>/{summary.teams}</span> <span>{board.count}</span></p>
+            <p class="board-clock"><span class="fig" id="clock">0:00</span> <span>{board.clock}</span></p>
+            <p class="board-hint" id="teams-label">{board.teams}</p>
+            <div class="teams" role="group" aria-labelledby="teams-label">
+              {letters.map((l) => (
+                <button type="button" class="team" aria-pressed="false" aria-label={board.team.replace('{team}', l)}>
+                  <strong>{l}</strong><span class="fig"></span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div class="transport">
+          <button type="button" class="btn" id="play"><span>{controls.play}</span></button>
+          <input id="time" type="range" min="0" max="290" step="1" value="0" aria-label={controls.timeline} />
+          <ul class="legend">
+            <li class="k-relay">{legend.relay}</li>
+            <li class="k-team">{legend.team}</li>
+            <li class="k-carry">{legend.carrying}</li>
+            <li class="k-done">{legend.arrived}</li>
+          </ul>
+        </div>
+        <p class="sr" aria-live="polite" id="announce"></p>
+        <noscript><p>{noScript}</p></noscript>
+      </div>
+    </section>
+
+    <section class="results">
+      <div class="wrap">
+        <div class="results-copy">
+          <h2>{results.headline}</h2>
+          <p>{results.body}</p>
+        </div>
+        <table>
+          <thead><tr><th scope="col">{results.phones}</th><th scope="col">{results.within2}</th><th scope="col">{results.within4}</th></tr></thead>
+          <tbody>
+            {summary.sweep.map((s, i) => (
+              <tr class:list={{ now: i === start }}>
+                <th scope="row" class="fig">{s.relays}</th>
+                <td><span class="bar" style={`--share:${s.within2 / 100}`}><i></i><b class="fig">{Math.round(s.within2)}%</b></span></td>
+                <td class="fig">{Math.round(s.within4)}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="method">
+      <div class="wrap">
+        <h2>{method.headline}</h2>
+        <div class="method-items">
+          {method.items.map((m) => <div><h3>{m.title}</h3><p>{m.body}</p></div>)}
+        </div>
+        <a class="text-link" href={method.href}>{method.link}</a>
+      </div>
+    </section>
+
+    <section class="closing sim-closing">
+      <div class="wrap">
+        <div class="closing-copy">
+          <h2>{closing.headline}</h2>
+          <p class="lede">{closing.body}</p>
+          <div class="actions">
+            <a class="btn solid" href={links.testerForm}><span>{closing.primary}</span></a>
+            <a class="btn" href="/hawk-net/"><span>{closing.secondary}</span></a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    import { initSimulator } from '../scripts/launch/simulator';
+    initSimulator(matchMedia('(prefers-reduced-motion: reduce)').matches);
+  </script>
+</LaunchLayout>

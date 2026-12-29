@@ -1,6 +1,6 @@
 # HawkNet site branding record
 
-The site has two themes: the launch page at `/hawk-net/` and the Starlight documentation everywhere else. Both follow the Red Hawk Robotics (FRC Team 2713) brand guidelines from `FRC2713/hawk-brand`.
+The site has two themes: the launch theme at `/hawk-net/` and `/hawk-net/simulator/`, and the Starlight documentation everywhere else. Both follow the Red Hawk Robotics (FRC Team 2713) brand guidelines from `FRC2713/hawk-brand`.
 
 ## Documentation theme
 
@@ -30,3 +30,10 @@ Source: `src/pages/index.astro`, `src/styles/launch.css`, `src/components/launch
 - **Code and sample reports:** These use Roboto Mono, which the guide reserves for figures.
 - **Neutral tints:** The illustrated stands and code panel use greys between the palette values so shapes stay distinct.
 - **Motion:** With reduced motion turned on, or without JavaScript, the page shows the finished state of every animation.
+
+### Simulator page
+
+Source: `src/pages/simulator.astro`, `src/styles/simulator.css`, and `src/scripts/launch/simulator.ts`. All wording is in `src/data/simulator-copy.ts`. It shares the launch page's header, footer, logos, colors, and type.
+
+- **Venue map:** Relay phones are always outlined in white, Clear Sky fills any device carrying a report, and True Red marks a report that arrived.
+- **Results chart:** One measure in Cool Grey 7, with the chosen crowd size in True Red. Every bar has its value beside it.

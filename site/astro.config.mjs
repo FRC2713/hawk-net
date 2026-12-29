@@ -49,6 +49,7 @@ export default defineConfig({
           label: 'Explainers',
           items: [
             { label: 'How HawkNet works', slug: 'explainers/how-hawknet-works' },
+            { label: 'Venue simulator', link: '/simulator/' },
             { label: 'Security and encryption', slug: 'explainers/security-and-encryption' },
             { label: 'Routing, Relay Buffer, and power', slug: 'explainers/routing-and-relay-buffer' },
             { label: 'Hardware benchmarks', slug: 'explainers/benchmarks' },
