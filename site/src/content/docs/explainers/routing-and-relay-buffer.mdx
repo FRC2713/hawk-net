@@ -11,9 +11,9 @@ When dozens of devices sit near each other in FRC stands, naive Bluetooth syncin
 
 ## Pairwise-Hash tie-breaking
 
-When Peer A and Peer B advertise different State Digests, only **one** of them should open the GATT connection. If both try to connect at the same moment, Android's BLE stack wastes seconds recovering from collisions.
+When an [Apple Peer](/hawk-net/getting-started/apple/) meets a standard Android Peer, Apple initiates the Sync Session. It can read Android’s Beacon before connecting. Either side can send Records once connected.
 
-Both Peers run the same deterministic tie-breaker on their 4-byte `Peer ID` values:
+When both Peers use the same discovery mode, they use their 4-byte Peer IDs to choose a single initiator. Two GATT-only Peers may each need a brief connection to learn the other’s ID first.
 
 1. Sort the two 4-byte IDs in ascending unsigned order as `minId` and `maxId`.
 2. Compute `h = SHA-256(minId || maxId)` over the 8 concatenated bytes.
@@ -21,7 +21,7 @@ Both Peers run the same deterministic tie-breaker on their 4-byte `Peer ID` valu
    - If `1`, the **higher** `Peer ID` initiates.
    - If `0`, the **lower** `Peer ID` initiates.
 
-Because `minId || maxId` is identical on both Peers, both agree on a single initiator with zero extra packets. Across a room of `N` Peers, each Peer initiates roughly half of its links, spreading connections evenly for parallel fan-out instead of bottlenecking on whichever Peer has the highest ID.
+Because `minId || maxId` is identical on both Peers, both agree on a single initiator once they know both IDs. Across a room of `N` Peers using the same discovery mode, each Peer initiates roughly half of its links, spreading connections evenly for parallel fan-out instead of bottlenecking on whichever Peer has the highest ID.
 
 <PairwiseTiebreakDemo />
 

@@ -15,7 +15,9 @@ Use these canonical terms consistently across code, specs, docs, and UI. The **A
 | **Peer** | Any Android tablet, phone, or other BLE-capable host running a HawkNet app that participates in the Mesh. | Node, device, neighbor, client |
 | **Relay Peer** | A Peer subscribed to no Channels that participates in the Mesh solely to hold and forward opaque Envelopes in its Relay Buffer. | Repeater, relay node, dumb node, bridge |
 | **Peer ID** | A persistent random 4-byte identifier generated on first launch to distinguish Peers without relying on randomized Bluetooth MAC addresses. | Device ID, MAC address |
-| **Relay Willingness** | A 2-bit level (`MINIMAL`, `NORMAL`, `PREFERRED`, `BACKBONE`) advertised in the Scan Response so dense venues can steer foreign Relay Buffer traffic toward plugged-in or dedicated Peers. | Priority level, relay tier |
+| **Beacon** | The 12 bytes carrying the version, flags, Peer ID and State Digest in Scan Response Service Data or a GATT read. | None |
+| **GATT-only Peer** | A Peer that advertises the service UUID alone and serves its Beacon over GATT. It initiates toward a Peer that advertises Service Data. | None |
+| **Relay Willingness** | A 2-bit level (`MINIMAL`, `NORMAL`, `PREFERRED`, `BACKBONE`) carried in the Beacon so dense venues can steer foreign Relay Buffer traffic toward plugged-in or dedicated Peers. | Priority level, relay tier |
 
 ## Channels & Storage
 
@@ -34,7 +36,7 @@ Use these canonical terms consistently across code, specs, docs, and UI. The **A
 | **Record** | An immutable, UUID-keyed logical unit of data published to a Channel, with a Record Type and UTF-8 JSON payload. On the wire, a Record travels compressed and encrypted inside an Envelope. Corrections publish a new Record with a new UUID rather than modifying an existing one. (Plain-language docs may refer to a `match_report` Record as a "scouting report".) | Document, report, message, item, packet |
 | **Record Type** | A short UTF-8 string tag (1..64 bytes, such as `match_report`, `schedule`, `assignment`, `heartbeat`, `super_scout_note`, or `pit_report`) that tells consumers how to interpret a Record's payload while keeping the Mesh transport generic. | Schema, kind, category |
 | **Envelope** | The binary wire unit for one Record: cleartext routing fields (authenticated as Additional Authenticated Data, except `hopCount`) plus the sealed AES-256-GCM payload, letting non-member Peers deduplicate, enforce quotas, and relay the Record without reading it. | Header, frame, wrapper, metadata |
-| **State Digest** | A compact 7-byte fingerprint of all distinct Record UUIDs a Peer currently holds (across both Subscribed Channels and non-expired Relay Buffer entries), advertised over BLE so Peers only open a Sync Session when their Record sets differ. | Checksum, version, hash |
+| **State Digest** | A compact 7-byte fingerprint of all distinct Record UUIDs a Peer currently holds (across both Subscribed Channels and non-expired Relay Buffer entries), shared in the Beacon so Peers only open a Sync Session when their Record sets differ. | Checksum, version, hash |
 | **Manifest** | The per-Channel summaries (subscription status, 8-byte `channelDigest`, routing gradient, and either inline Record UUIDs or 16 bucket hashes) exchanged at the start of a Sync Session so each Peer can prioritize Subscribed Channels and pull within-quota foreign Records. | Index, inventory, catalog |
-| **Pairwise-Hash tie-breaking** | The deterministic `SHA-256(minId \|\| maxId)` bit-0 rule over two 4-byte Peer IDs that picks a single GATT initiator for any pair of Peers without extra packets. | None |
-| **Sync Session** | A single BLE GATT connection between two Peers, initiated by the Peer selected via Pairwise-Hash tie-breaking, that exchanges Manifests and streams missing Records before disconnecting. | Handshake, sync job, transfer |
+| **Pairwise-Hash tie-breaking** | The deterministic `SHA-256(minId \|\| maxId)` bit-0 rule over two 4-byte Peer IDs that picks a single GATT initiator when both Peers use the same discovery mode. | None |
+| **Sync Session** | A single BLE GATT connection between two Peers, initiated according to both Beacons, that exchanges Manifests and streams missing Records before disconnecting. | Handshake, sync job, transfer |

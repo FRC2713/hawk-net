@@ -3,9 +3,11 @@ import { createCipheriv, randomBytes } from 'node:crypto';
 import { getImage } from 'astro:assets';
 import LaunchLayout from '../components/launch/LaunchLayout.astro';
 import VenueScene from '../components/launch/VenueScene.astro';
+import appleShot from '../assets/launch/apple-relay.png';
 import relayShot from '../assets/launch/relay-dashboard.png';
 import { closing, faq, hero, join, links, meta, privacy, speed, story } from '../data/launch-copy';
 
+const applePhone = await getImage({ src: appleShot, width: 720, format: 'webp' });
 const relayPhone = await getImage({ src: relayShot, width: 720, format: 'webp' });
 
 // Sample reports for the encryption demo. Invented data, encrypted for real.
@@ -54,7 +56,7 @@ const highlighted = code
           <a class="btn solid" href={links.testerForm}><span>{hero.primary}</span></a>
           <a class="btn" href={links.quickstart}><span>{hero.secondary}</span></a>
         </div>
-        <p class="status"><span class="chip">{hero.status}</span> {hero.statusDetail}</p>
+        <p class="status"><span class="chip">{hero.status}</span> {hero.statusDetail} <a class="text-link" href={links.apple}>{hero.apple}</a></p>
       </div>
       <div class="hero-arena" aria-hidden="true">
         <canvas id="arena"></canvas>
@@ -145,6 +147,20 @@ const highlighted = code
             <div class="handset"><img src={relayPhone.src} width={relayPhone.attributes.width} height={relayPhone.attributes.height} alt={join.relay.imageAlt} loading="lazy" /></div>
           </article>
 
+          <article class="way apple">
+            <div class="way-copy">
+              <span class="chip">{join.apple.status}</span>
+              <h3>{join.apple.title}</h3>
+              <p>{join.apple.body}</p>
+              <p>{join.apple.need}</p>
+              <div class="actions">
+                <a class="btn dark" href={links.apple}><span>{join.apple.cta}</span></a>
+                <a class="text-link" href={links.appleSource}>{join.apple.link}</a>
+              </div>
+            </div>
+            <div class="handset"><img src={applePhone.src} width={applePhone.attributes.width} height={applePhone.attributes.height} alt={join.apple.imageAlt} loading="lazy" /></div>
+          </article>
+
           <article class="way library">
             <span class="chip closed">{join.library.status}</span>
             <h3>{join.library.title}</h3>
@@ -173,27 +189,6 @@ const highlighted = code
             <h3>{join.esp32.title}</h3>
             <p>{join.esp32.body}</p>
             <a class="btn dark" href={links.esp32}><span>{join.esp32.cta}</span></a>
-          </article>
-
-          <article class="way port">
-            <div class="way-copy">
-              <span class="chip">{join.port.status}</span>
-              <h3>{join.port.title}</h3>
-              <p>{join.port.body}</p>
-              <div class="actions">
-                <a class="btn dark" href={links.ios}><span>{join.port.cta}</span></a>
-                <a class="text-link" href={links.protocol}>{join.port.link}</a>
-              </div>
-            </div>
-            <figure class="packet">
-              <figcaption>{join.port.packetLabel}</figcaption>
-              <div class="packet-bytes" aria-hidden="true">
-                {join.port.packet.map((p, i) => Array.from({ length: p.bytes }, () => <i class={`f${i}`}></i>))}
-              </div>
-              <ul>
-                {join.port.packet.map((p, i) => <li class={`f${i}`}><span class="fig">{p.bytes}</span> {p.name}</li>)}
-              </ul>
-            </figure>
           </article>
         </div>
       </div>

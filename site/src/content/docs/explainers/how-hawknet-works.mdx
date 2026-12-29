@@ -31,12 +31,11 @@ The protocol is open to **any device that speaks BLE**. That means phones, table
 
 Bluetooth Low Energy (BLE) is the low-power radio inside phones, tablets, laptops, wireless earbuds, smartwatches, and small microcontrollers. It needs no router, no password, and no internet. Two devices just have to be close enough to hear each other, which indoors in a crowded arena is usually tens of meters at most.
 
-HawkNet relies on two basic BLE features:
+Every Peer advertises the HawkNet service. Android devices include a 12-byte **Beacon** in their Scan Response. The Beacon carries a random Peer ID, relay flags and a seven-byte fingerprint of the reports on the device. The animation labels that fingerprint “data version.” HawkNet calls it the **State Digest**.
 
-1. **Advertise.** A **Peer** repeatedly broadcasts a tiny announcement to anyone nearby without connecting: a random 4-byte ID (**Peer ID**) and a short fingerprint of every Record it currently holds. (The GIF labels that fingerprint "data version"; the code and spec call it the **State Digest**.)
-2. **Connect.** Two Peers open a direct Bluetooth connection (a **Sync Session**) and swap data.
+[Apple Peers](/hawk-net/getting-started/apple/) can read Android’s Beacon but can only offer their own over a Bluetooth connection. Two Apple Peers may need a brief connection just to compare digests.
 
-That fingerprint keeps battery usage low. When a nearby Peer's State Digest matches yours, both devices already have the exact same Records, so neither opens a connection. When the digests differ, one Peer connects, both compare what they have, and each sends only the Records the other is missing. Then they disconnect and go back to listening.
+When the digests match, the Peers skip the Sync Session. When they differ, the Peers compare their lists and transfer missing Records in both directions.
 
 ## Mesh networks versus hub-and-spoke
 

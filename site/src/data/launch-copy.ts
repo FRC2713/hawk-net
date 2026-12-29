@@ -9,11 +9,11 @@ export const links = {
   howItWorks: '/hawk-net/explainers/how-hawknet-works/',
   security: '/hawk-net/explainers/security-and-encryption/',
   benchmarks: '/hawk-net/explainers/benchmarks/',
-  protocol: '/hawk-net/reference/wire-protocol/',
   github: 'https://github.com/FRC2713/hawk-net',
   relay: 'https://github.com/FRC2713/hawk-net/blob/main/android/relay/README.md',
   esp32: 'https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32',
-  ios: 'https://github.com/FRC2713/hawk-net/issues/23',
+  apple: '/hawk-net/getting-started/apple/',
+  appleSource: 'https://github.com/FRC2713/hawk-net/tree/main/apple',
   llms: 'https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt',
 } as const;
 
@@ -29,10 +29,11 @@ export const hero = {
   headline: ['Stands to', 'pits over', 'Bluetooth'],
   // html
   body: 'Free, open-source Bluetooth syncing for <em>FIRST</em>® Robotics Competition (FRC). Scouting reports hop across nearby devices without Wi-Fi, cell service, or scanning a QR code after each match.',
-  primary: 'Sign up as a tester',
-  secondary: 'Add to your app',
+  primary: 'Sign up to test Android',
+  secondary: 'Android quickstart',
   status: 'Alpha release',
-  statusDetail: 'Works on Android 12+',
+  statusDetail: 'Android 12+',
+  apple: 'Try Apple support (experimental)',
   counter: 'Devices with this report',
   hintMouse: 'Move your mouse across the arena. You’re the scout walking to the pits.',
   hintTouch: 'The large phone is a scout carrying reports to the pits.',
@@ -43,7 +44,7 @@ export const story = {
   intro: 'From the bleachers to the pit table in five steps, and nobody ever taps sync.',
   steps: [
     { title: 'A scout hits submit', body: 'Match 42 is saved and locked right on the device with your team’s key. Nobody else can open it.' },
-    { title: 'Nearby devices spot it', body: 'Each device shares a 12-byte Bluetooth hello summarizing its reports. When two don’t match, they connect and swap.' },
+    { title: 'Nearby devices spot it', body: 'Each device shares a 12-byte Bluetooth hello summarizing its reports. When two summaries differ, the devices compare reports and swap what’s missing.' },
     { title: 'Other teams pass it on', body: 'Other teams’ devices carry the locked report without being able to open it, and your devices do the same for them.' },
     { title: 'A teammate walks out', body: 'Bluetooth won’t span an entire arena on its own, so the report hitches a ride in a pocket past the field toward the pits.' },
     { title: 'The pits unlock it', body: 'When that teammate nears your pit display, the report transfers over and unlocks for your strategy team.' },
@@ -79,11 +80,20 @@ export const join = {
   relay: {
     status: 'Testers wanted',
     title: 'Carry reports with your Android phone',
-    body: 'Install HawkNet Relay on an Android 12+ phone or tablet to pass encrypted reports along for nearby teams. It has no internet permission, holds no team keys, and can’t read any data.',
+    body: 'Install HawkNet Relay 1.0.7 on an Android 12+ phone or tablet to pass encrypted reports along for nearby teams. It has no internet permission, holds no team keys, and can’t read any data.',
     need: 'Google Play requires at least 12 testers opted in for 14 days in a row before we can list it publicly. The button below opens our sign-up form.',
     cta: 'Sign up to test',
     link: 'About HawkNet Relay',
     imageAlt: 'HawkNet Relay running on an Android phone, showing a red Relaying status card',
+  },
+  apple: {
+    status: 'Experimental',
+    title: 'Try HawkNet on iPhone, iPad or Mac',
+    body: 'Build the Swift relay in Xcode. With just a Mac, you can send 35 encrypted reports from a simulated scout to the pit through a relay that can’t read them.',
+    need: 'Have an iPhone or iPad? Help us test Bluetooth delivery with Android Relay 1.0.7, especially when the screen is locked.',
+    cta: 'Apple setup guide',
+    link: 'View Swift source',
+    imageAlt: 'iPhone Simulator showing that the pit decrypted all 35 reports in the local relay test',
   },
   library: {
     status: 'Works today',
@@ -98,19 +108,6 @@ export const join = {
     body: 'A battery-powered relay built from an ESP32 board and about $38 in parts, with no soldering. Teams could leave one in the stands or pits to keep reports flowing without using anyone’s phone.',
     cta: 'Help build it',
   },
-  port: {
-    status: 'Open protocol',
-    title: 'Test the Apple relay',
-    body: 'Our experimental Apple app shares its 12-byte hello over a Bluetooth connection. We need volunteers to test it with real phones and tablets.',
-    cta: 'Help test on iOS',
-    link: 'Read the wire protocol',
-    packetLabel: 'The 12-byte Bluetooth hello',
-    packet: [
-      { bytes: 1, name: 'Version & relay flags' },
-      { bytes: 4, name: 'Random device ID' },
-      { bytes: 7, name: 'Report fingerprint' },
-    ],
-  },
 };
 
 export const faq = {
@@ -118,10 +115,10 @@ export const faq = {
   // answers are html
   items: [
     { q: 'Is Bluetooth allowed at FRC events?', a: 'FRC venue rules restrict Wi-Fi networks, not Bluetooth. Bluetooth Low Energy is the only radio HawkNet uses.' },
-    { q: 'Does it work on iPhones or iPads?', a: 'An experimental app is available in source form. Bluetooth delivery and background operation still need <a href="https://github.com/FRC2713/hawk-net/issues/23">testing on real devices</a>.' },
-    { q: 'Is HawkNet only for Android tablets?', a: 'No. Any device with Bluetooth Low Energy could join the same network, including phones, tablets, laptops, pit displays, and small circuit boards. Today’s library and Relay app run on Android 12 and up.' },
-    { q: 'Can our team rely on it this season?', a: 'HawkNet is an alpha release (v1.0.0-alpha.3). Try it at practice first, keep your usual way of collecting reports as a backup, and tell us what you find so we can make it better.' },
-    { q: 'Will HawkNet Relay drain my phone’s battery?', a: 'When unplugged, it pauses automatically below 20% battery by default, and you can adjust that limit. Join the test to help us see how it holds up over a full competition day.' },
+    { q: 'Does it work on iPhones or iPads?', a: 'You can <a href="/hawk-net/getting-started/apple/">build the experimental relay in Xcode</a> for iOS or iPadOS 16.2 and later. The local test passes in Simulator. We still need to verify Bluetooth delivery on real devices.' },
+    { q: 'Can I try HawkNet without a phone?', a: 'Yes. On macOS 13 or later, build RelayMac in Xcode and select <strong>Run local test</strong>. All three devices run on your Mac. To test Bluetooth, you’ll need a second device running HawkNet.' },
+    { q: 'Can our team rely on it this season?', a: 'The Android library is in alpha and Apple support is experimental. Try it at practice first, keep your usual way of collecting reports as a backup, and tell us what you find so we can make it better.' },
+    { q: 'Will HawkNet Relay drain my phone’s battery?', a: 'On Android, the relay pauses below 20% battery by default when unplugged. You can adjust that limit. We haven’t measured battery use on Apple devices yet. Join the test to help us see how it holds up over a full competition day.' },
     { q: 'How much does it cost?', a: 'Nothing. HawkNet is free and open source under the MIT license, with no accounts, subscriptions, or servers to pay for.' },
   ],
 };
@@ -129,7 +126,7 @@ export const faq = {
 export const closing = {
   headline: 'One device bridges the gap',
   body: 'Every device that joins adds another path from the stands to the pits for every team in the building.',
-  primary: 'Sign up as a tester',
+  primary: 'Sign up to test Android',
   secondary: 'Explore on GitHub',
   simulator: 'Try the venue simulator',
 };
