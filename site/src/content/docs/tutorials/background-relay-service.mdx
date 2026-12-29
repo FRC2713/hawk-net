@@ -1,19 +1,19 @@
 ---
 title: Run a background or Backbone Relay Peer
-description: Keep HawkNet relaying with the screen off using HawkNetService and configure dedicated lead scout or pit Backbone tablets.
+description: Keep HawkNet relaying with the screen off using HawkNetService, and configure plugged-in lead scout or pit tablets as Backbone Peers.
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-Foreground-only scouting apps do not need a background service. For mentor pocket relays, dedicated pit tablets, or lead scout tablets that must keep syncing with the screen locked, `:hawk-net` includes an opt-in `connectedDevice` Foreground Service (`HawkNetService`) and configurable `HawkNetRelayRole` / `HawkNetPowerMode` settings.
+Foreground-only scouting apps don't need a background service. For mentor pocket relays, dedicated pit tablets, or lead scout tablets that should keep syncing while the screen is locked, `:hawk-net` includes an opt-in `connectedDevice` Foreground Service (`HawkNetService`) along with `HawkNetRelayRole` and `HawkNetPowerMode` controls.
 
 ## Enable screen-off relaying with `HawkNetService`
 
 <Steps>
 
-1. **Declare permissions and the service in `AndroidManifest.xml`.**
+1. **Declare the permissions and service in `AndroidManifest.xml`.**
 
-   `:hawk-net` intentionally does not merge foreground-service permissions automatically. Add them only in apps that opt into background relaying (on Android 13+, request `POST_NOTIFICATIONS` at runtime if you want the ongoing notification visible; the service still runs if denied, though the notification stays hidden):
+   `:hawk-net` intentionally does not merge foreground-service permissions automatically. Add them only if your app opts into background relaying. On Android 13+, request `POST_NOTIFICATIONS` at runtime if you want the ongoing status notification visible (the service still runs if denied, though the notification won't show):
 
    ```xml
    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -28,7 +28,7 @@ Foreground-only scouting apps do not need a background service. For mentor pocke
    </application>
    ```
 
-2. **Start and stop `HawkNetService` with your existing singleton `HawkNetClient`.**
+2. **Start and stop `HawkNetService` with your singleton `HawkNetClient`.**
 
    ```kotlin
    import org.frc2713.hawknet.HawkNetNotificationConfig
@@ -50,7 +50,7 @@ Foreground-only scouting apps do not need a background service. For mentor pocke
    }
    ```
 
-3. **Guard `Activity.onStop()` so the screen lock does not stop the Mesh.**
+3. **Guard `Activity.onStop()` so locking the screen doesn't stop the Mesh.**
 
    ```kotlin
    override fun onStop() {
@@ -64,7 +64,7 @@ Foreground-only scouting apps do not need a background service. For mentor pocke
 </Steps>
 
 <Aside type="caution" title="Lifecycle ownership between Activity and HawkNetService">
-`HawkNetService.start(...)` starts the managed `HawkNetClient` automatically (no need to call `mesh.start()` first), and `HawkNetService.stop(context)` stops **both** the service and its managed `HawkNetClient`.
+`HawkNetService.start(...)` starts the managed `HawkNetClient` for you (no need to call `mesh.start()` first), and `HawkNetService.stop(context)` stops **both** the service and its managed `HawkNetClient`.
 
 | State | Who owns `start()` / `stop()` |
 | --- | --- |
@@ -75,19 +75,19 @@ Foreground-only scouting apps do not need a background service. For mentor pocke
 
 `isRunning` flips to `true` synchronously when `start()` is called. If Android 14+ blocks foreground service startup, `isRunning` resets to `false`, `HawkNetService.state` becomes `HawkNetServiceState.Error`, and `HawkNetService.lastError` holds the exception.
 
-If the OS restarts `HawkNetService` after process death (`START_STICKY`) without an attached Activity, register `HawkNetService.setClientProvider { ctx -> (ctx.applicationContext as ScoutingApplication).mesh }` in `Application.onCreate()` (you can also bind/unbind an existing client manually with `attachClient` / `detachClient`).
+If Android restarts `HawkNetService` after process death (`START_STICKY`) without an attached Activity, register `HawkNetService.setClientProvider { ctx -> (ctx.applicationContext as ScoutingApplication).mesh }` in `Application.onCreate()`. You can also bind or unbind a client manually with `attachClient` / `detachClient`.
 </Aside>
 
 ## Pin a lead scout or pit tablet as `BACKBONE`
 
-By default, `HawkNetConfig.relayRole` is `HawkNetRelayRole.AUTO`, which resolves `RelayWillingness` in strict precedence order:
+By default, `HawkNetConfig.relayRole` is `HawkNetRelayRole.AUTO`, which picks `RelayWillingness` in this strict order:
 1. `HawkNetPowerMode.BATTERY_SAVER` → `MINIMAL` (16 foreign pulls/session).
-2. Plugged-in / charging → `PREFERRED`.
+2. Plugged in / charging → `PREFERRED`.
 3. Unplugged below 20% battery → `MINIMAL` (even if `HawkNetService` is running).
 4. `HawkNetService` running → `PREFERRED`.
 5. Otherwise → `NORMAL`.
 
-An explicit `HawkNetRelayRole` replaces only the advertised `RelayWillingness` and role-scaled `RelayBufferConfig` defaults; `powerMode` still controls advertising and scan duty cycle.
+Pinning an explicit `HawkNetRelayRole` replaces only the advertised `RelayWillingness` and role-scaled `RelayBufferConfig` defaults; `powerMode` still controls advertising and scan duty cycle.
 
 | Pinned role | Advertised willingness | Default Relay Buffer cap | Default per Foreign Channel cap | Foreign pulls / session |
 | --- | --- | --- | --- | --- |
@@ -95,7 +95,7 @@ An explicit `HawkNetRelayRole` replaces only the advertised `RelayWillingness` a
 | `PREFERRED` / `NORMAL` | Matching level | `4 MB` | `512 KB` | `64` |
 | `MINIMAL` | `MINIMAL` (`0b00`) | `4 MB` | `512 KB` | `16` |
 
-For a dedicated lead scout tablet, AC-powered pit kiosk, or Relay Peer plugged into a battery pack, pin `BACKBONE` at startup or live at runtime:
+For a dedicated lead scout tablet, plugged-in pit kiosk, or Relay Peer running on a battery bank, pin `BACKBONE` at startup or switch it live at runtime:
 
 ```kotlin
 // At startup:
@@ -112,15 +112,15 @@ val mesh = HawkNetClient.create(
 mesh.setRelayRole(HawkNetRelayRole.BACKBONE)
 ```
 
-Pinning `BACKBONE` scales each `RelayBufferConfig` field you left at its default (from `4 MB` / `512 KB` up to `16 MB` total / `1 MB` per Foreign Channel) and advertises `RelayWillingness.BACKBONE` (`0b11`) so nearby `NORMAL` and `MINIMAL` Peers steer foreign traffic through this tablet first.
+Pinning `BACKBONE` scales each `RelayBufferConfig` field you left at its default (from `4 MB` / `512 KB` up to `16 MB` total / `1 MB` per Foreign Channel) and advertises `RelayWillingness.BACKBONE` (`0b11`), so nearby `NORMAL` and `MINIMAL` Peers steer foreign traffic through this tablet first.
 
 ## Choose the right `HawkNetPowerMode`
 
 | Mode | Behavior | Best for |
 | --- | --- | --- |
 | `ADAPTIVE` (default) | 3-tier Adaptive Trickle (`ACTIVE` -> `QUIET` -> `IDLE`; see [Routing, Relay Buffer, and power](/hawk-net/explainers/routing-and-relay-buffer/#adaptive-trickle-power-management) for timings and all four `ACTIVE` wake triggers). | Standard scouter tablets and lead scout tablets. |
-| `BATTERY_SAVER` | Reduced radio duty cycle; advertises `MINIMAL` willingness (16 foreign pulls/session) under `AUTO` role. | All-day mentor pocket relays on phone battery. |
-| `LOW_LATENCY` | Keeps radio in `ACTIVE` low-latency advertising and scanning continuously. | Peak throughput benchmarks or AC-powered pit kiosks. |
+| `BATTERY_SAVER` | Lower radio duty cycle; advertises `MINIMAL` willingness (16 foreign pulls/session) under `AUTO` role. | All-day mentor pocket relays on phone battery. |
+| `LOW_LATENCY` | Keeps the radio in `ACTIVE` low-latency advertising and scanning continuously. | Peak throughput benchmarks or plugged-in pit kiosks. |
 
 You can observe live radio state and willingness on `mesh.stats`:
 
@@ -130,7 +130,7 @@ val stats by mesh.stats.collectAsStateWithLifecycle()
 // stats.localRelayWillingness (MINIMAL, NORMAL, PREFERRED, BACKBONE)
 ```
 
-To wipe cached foreign Records without touching Subscribed Channels (recomputes the local State Digest and updates BLE advertising automatically):
+To clear cached foreign Records without touching Subscribed Channels (automatically recomputes the local State Digest and updates BLE advertising):
 
 ```kotlin
 lifecycleScope.launch(Dispatchers.IO) {

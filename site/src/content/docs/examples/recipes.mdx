@@ -5,11 +5,11 @@ description: Copy-pasteable Kotlin, Jetpack Compose, and cross-platform patterns
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-These self-contained recipes cover the patterns most FRC teams need beyond the quickstart.
+These self-contained recipes cover the patterns most FRC teams need after finishing the quickstart.
 
 ## 1. Multi-record scouting schema with latest-wins corrections
 
-Records are immutable. When a scout corrects a match report or a lead scout updates the rotation schedule, publish a new Record with a new UUID and resolve the latest version by `createdAtMs` (breaking ties deterministically by `recordUuid`). Note that `createdAtMs` comes from each tablet's local clock, so make sure team tablets have accurate time before the event.
+Records are immutable. When a scout fixes a match report or a lead scout updates the rotation schedule, publish a new Record with a new UUID and pick the latest version by `createdAtMs` (breaking ties deterministically by `recordUuid`). Because `createdAtMs` comes from each tablet's local clock, make sure your team's tablets have accurate time before the event.
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -64,14 +64,14 @@ HawkNet accepts any non-blank UTF-8 string up to 64 bytes as `recordType`. Use t
 
 - `RecordTypes.MATCH_REPORT` (`"match_report"`): Per-match quantitative scouting reports.
 - `RecordTypes.PIT_REPORT` (`"pit_report"`): Robot dimensions, drivetrain, and pit interview data.
-- `RecordTypes.SUPER_SCOUT_NOTE` (`"super_scout_note"`): Qualitative driver/defense observations.
-- `RecordTypes.SCHEDULE` (`"schedule"`): Event match schedule pushed from TBA or lead tablet.
+- `RecordTypes.SUPER_SCOUT_NOTE` (`"super_scout_note"`): Qualitative driver and defense notes.
+- `RecordTypes.SCHEDULE` (`"schedule"`): Event match schedule pushed from TBA or a lead tablet.
 - `RecordTypes.ASSIGNMENT` (`"assignment"`): Scout-to-station rotation assignments.
 - `RecordTypes.HEARTBEAT` (`"heartbeat"`): Optional periodic tablet health ping.
 
 ## 2. Lead scout versus scouter role toggle
 
-Give your lead scout a one-tap switch in Settings to turn their plugged-in tablet into a `BACKBONE` relay with a 16 MB Relay Buffer and background `HawkNetService`:
+Give your lead scout a single toggle in Settings to turn their plugged-in tablet into a `BACKBONE` relay with a 16 MB Relay Buffer and background `HawkNetService`:
 
 ```kotlin
 @Composable
@@ -119,7 +119,7 @@ fun RelayModeSettings(
 
 ## 3. Isolated lab testing with a custom Service UUID
 
-During desk development, you may want two test tablets to sync only with each other without picking up traffic from another team's test bench. Override `serviceUuid` only in debug/test builds:
+During desk development, you may want two test tablets to sync only with each other without picking up traffic from another bench. Override `serviceUuid` only in debug or test builds:
 
 ```kotlin
 val testServiceUuid = UUID.fromString("2713ffff-7268-7220-7363-6f7574696e67")
@@ -133,9 +133,9 @@ val config = HawkNetConfig(
 )
 ```
 
-## 4. Implementing a non-Android Peer (Python / iOS / Raspberry Pi)
+## 4. Implementing a non-Android Peer (Python / Raspberry Pi / other platforms)
 
-Any BLE-capable host with Peripheral and Central support can join the v1 Mesh. Start by implementing the primitives verified by the seven vector files in [Conformance test vectors](/hawk-net/reference/conformance/):
+Any BLE-capable host that supports Peripheral and Central roles with the v1 advertisement and Scan Response format can join the Mesh. (Apple iOS devices cannot advertise the way v1 requires; see [issue #23](https://github.com/FRC2713/hawk-net/issues/23) if you want to help design Apple support.) Start by implementing the primitives verified by the seven vector files in [Conformance test vectors](/hawk-net/reference/conformance/):
 
 <Tabs>
   <TabItem label="Python: State Digest & Tie-break">
@@ -176,4 +176,4 @@ def bucket_index(uuid: str) -> int:
   </TabItem>
 </Tabs>
 
-Validate your functions against every JSON file in `conformance/vectors/` before testing against an Android tablet running `hawk-net`.
+Validate your functions against every JSON file in `conformance/vectors/` before testing over the air with an Android tablet running `hawk-net`.

@@ -5,16 +5,16 @@ description: Use :hawk-net-bridge on a lead tablet or mentor phone to upload sco
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-`:hawk-net-bridge` connects the offline BLE Mesh to HTTP services whenever even a single tablet or mentor phone briefly regains cellular or Wi-Fi. All other tablets stay completely offline. First add `:hawk-net-bridge` from [Modules overview](/hawk-net/getting-started/modules/).
+`:hawk-net-bridge` connects the offline BLE Mesh to HTTP services whenever even a single tablet or mentor phone briefly gets Wi-Fi or cell service. Every other tablet stays completely offline. First add `:hawk-net-bridge` from [Modules overview](/hawk-net/getting-started/modules/).
 
 ## Security defaults in `UrlConnectionBridgeHttpClient`
 
-The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enforces three safeguards out of the box:
+The built-in, zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) includes three safeguards by default:
 - Requires `https://` URLs (pass `allowInsecureHttp = true` only for local development).
 - Disables automatic HTTP redirects so auth headers cannot leak across domains.
 - Caps response body reads at `4 MB`.
 
-`UplinkConfig`, `DownlinkConfig`, and `BridgeHttpRequest` also redact URL query parameters, header values, and request bodies in `toString()` so tokens and API keys do not leak into logs.
+`UplinkConfig`, `DownlinkConfig`, and `BridgeHttpRequest` also redact URL query parameters, header values, and request bodies in `toString()` so tokens and API keys don't end up in logs.
 
 ## Upload Records to your team backend (Uplink)
 
@@ -22,7 +22,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
 
 1. **Create a `HawkNetUplinkBridge` with persistent UUID deduplication.**
 
-   `SharedPreferencesUploadedRecordStore` tracks which Record UUIDs have already been acknowledged by each endpoint URL, so restarting the app never re-uploads the same reports.
+   `SharedPreferencesUploadedRecordStore` remembers which Record UUIDs each endpoint URL has already acknowledged, so restarting the app never re-uploads the same reports.
 
    ```kotlin
    import org.frc2713.hawknet.RecordTypes
@@ -37,7 +37,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
 
 2. **Start Mode A (decrypted team Records) or Mode B (blind encrypted Envelopes).**
 
-   **Mode A: Decrypted team Records** (best for uploading your team's own scouting reports to your analytics server; automatically retries failures with exponential backoff and exposes `UplinkResult.lastError`, `lastErrorStatusCode`, and `lastErrorBody` via `onResult` / `onError`):
+   **Mode A: Decrypted team Records** — best for uploading your team's own scouting reports to your analytics server. It retries failures automatically with exponential backoff and reports `UplinkResult.lastError`, `lastErrorStatusCode`, and `lastErrorBody` through `onResult` / `onError`:
 
    ```kotlin
    uplink.startDecryptedUplink(
@@ -52,7 +52,7 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
    )
    ```
 
-   **Mode B: Blind encrypted Envelopes** (zero decryption; works for both Subscribed Channels and foreign Relay Buffer Envelopes):
+   **Mode B: Blind encrypted Envelopes** — zero decryption; works for both Subscribed Channels and foreign Relay Buffer Envelopes:
 
    ```kotlin
    uplink.startBlindEnvelopeUplink(
@@ -65,14 +65,14 @@ The built-in zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) enfor
    ```
 
    <Aside type="note" title="Decrypting blind Envelopes on a server">
-   If your backend later decrypts raw Envelopes exported by `startBlindEnvelopeUplink`, check `envelope.flags & 0x01` (maps to wire `envelopeFlags`). When bit 0 is set, the AES-256-GCM plaintext is raw DEFLATE compressed (RFC 1951) and must be inflated before parsing `recordType`, `originPeerId`, and `jsonPayload` (see [Wire protocol v1](/hawk-net/reference/wire-protocol/)).
+   If your server later decrypts raw Envelopes exported by `startBlindEnvelopeUplink`, check `envelope.flags & 0x01` (wire `envelopeFlags`). When bit 0 is set, the AES-256-GCM plaintext is raw DEFLATE compressed (RFC 1951) and must be inflated before parsing `recordType`, `originPeerId`, and `jsonPayload` (see [Wire protocol v1](/hawk-net/reference/wire-protocol/)).
    </Aside>
 
 </Steps>
 
 ## Pull The Blue Alliance schedules into the Mesh (Downlink)
 
-`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and in-process content deduplication (note: downlink content deduplication resets across process restarts). Because a full 100-match TBA schedule is ~55 KB (above the 32 KB per-Record limit), `HawkNetDownlinkBridge` splits JSON arrays into multiple valid JSON-array `SCHEDULE` Records, each `<= 32,768` bytes (`tbaMatchesParser()` / `chunkedJsonArrayParser()`). Consumers should observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the parsed match arrays by match key, keeping the entry from the Record with the newest `createdAtMs` so a later poll overrides older chunks, rather than calling `getLatestByType`. Non-cancellation failures are delivered to `onError` without killing the polling coroutine.
+`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and in-process content deduplication (note that downlink deduplication resets across process restarts). Because a full 100-match TBA schedule is ~55 KB (above the 32 KB per-Record limit), `HawkNetDownlinkBridge` splits JSON arrays into multiple valid JSON-array `SCHEDULE` Records, each `<= 32,768` bytes (`tbaMatchesParser()` / `chunkedJsonArrayParser()`). Observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the parsed match arrays by match key — keeping the entry from the Record with the newest `createdAtMs` so later polls override older chunks — instead of calling `getLatestByType`. Non-cancellation errors go to `onError` without stopping the polling coroutine.
 
 ```kotlin
 import org.frc2713.hawknet.bridge.DownlinkConfig
@@ -93,4 +93,4 @@ val pollingJob = downlink.startPolling(
 )
 ```
 
-For a one-shot manual refresh (for example, from a "Sync Schedule Now" button), call `downlink.pullOnce(channel, config)` inside a coroutine on `Dispatchers.IO`.
+For a one-shot manual refresh (like a "Sync Schedule Now" button), call `downlink.pullOnce(channel, config)` inside a coroutine on `Dispatchers.IO`.

@@ -9,7 +9,7 @@ export default defineConfig({
     starlight({
       title: 'hawk-net',
       description:
-        'Offline BLE peer-to-peer encrypted gossip Mesh library for Android, built by Red Hawk Robotics (FRC Team 2713).',
+        'Free, open-source Bluetooth syncing for FRC scouting tablets on Android 12+, built by Red Hawk Robotics (FRC Team 2713).',
       logo: {
         light: './src/assets/brand/wing-single-red.svg',
         dark: './src/assets/brand/wing-single-white.svg',

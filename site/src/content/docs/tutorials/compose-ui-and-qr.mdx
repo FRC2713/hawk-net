@@ -5,11 +5,11 @@ description: Drop Material 3 Mesh status controls, a live Peer inspector sheet, 
 
 import { Aside } from '@astrojs/starlight/components';
 
-`:hawk-net-ui` gives you ready-made Material 3 Composables for showing Mesh status, inspecting live Relay Buffer usage and nearby Peers, generating QR `Channel Invite` codes, and scanning them with CameraX. First add `:hawk-net-ui` from [Modules overview](/hawk-net/getting-started/modules/).
+`:hawk-net-ui` provides ready-made Material 3 Composables for showing Mesh status, inspecting live Relay Buffer usage and nearby Peers, generating QR `Channel Invite` codes, and scanning them with CameraX. First add `:hawk-net-ui` from [Modules overview](/hawk-net/getting-started/modules/).
 
 ## Wire the full UI set in one Composable
 
-Place `HawkNetStatusBadge` in your top bar and wire the inspector and QR dialogs:
+Put `HawkNetStatusBadge` in your top bar and wire up the inspector sheet and QR dialogs:
 
 ```kotlin
 import androidx.compose.runtime.Composable
@@ -62,18 +62,18 @@ fun MeshTopBarControls(client: HawkNetClient) {
 
 ## Key runtime behaviors
 
-- **`HawkNetStatusBadge`**: Surfaces reason-specific `HawkNetBadgeStatus.ERROR` labels (missing permissions, Bluetooth disabled, BLE unsupported, GATT failure, or closed client) alongside live Peer counts.
-- **`HawkNetInspectorSheet` / `HawkNetInspectorContent`**: Scales the Relay Buffer bar automatically from `stats.relayBufferMaxBytes` and lists Subscribed Channels and nearby Peers; embed `HawkNetInspectorContent` directly in a Settings tab if you prefer not to use a bottom sheet.
+- **`HawkNetStatusBadge`**: Shows live Peer counts alongside reason-specific `HawkNetBadgeStatus.ERROR` labels (missing permissions, Bluetooth off, BLE unsupported, GATT failure, or closed client).
+- **`HawkNetInspectorSheet` / `HawkNetInspectorContent`**: Scales the Relay Buffer bar automatically from `stats.relayBufferMaxBytes` and lists Subscribed Channels and nearby Peers. Embed `HawkNetInspectorContent` directly in a Settings tab if you prefer not to use a bottom sheet.
 - **`ChannelInviteQrDialog`**: Marks copied invite URIs with `ClipDescription.EXTRA_IS_SENSITIVE` on Android 13+.
-- **`ChannelInviteJoinDialog` / `ChannelInviteQrScannerDialog`**: Requests `CAMERA` permission automatically and unbinds only its own CameraX `Preview` and `ImageAnalysis` use cases when closed.
+- **`ChannelInviteJoinDialog` / `ChannelInviteQrScannerDialog`**: Requests `CAMERA` permission automatically and unbinds only its own CameraX `Preview` and `ImageAnalysis` use cases when dismissed.
 
 ### Opting out of `CAMERA` permission
 
-`:hawk-net-ui` merges `android.permission.CAMERA` (camera hardware optional) for `ChannelInviteQrScannerDialog`. If your app never opens the camera scanner, strip it in `AndroidManifest.xml` as shown in [Modules overview](/hawk-net/getting-started/modules/#hawk-net-ui-compose-ui).
+`:hawk-net-ui` merges `android.permission.CAMERA` (with camera hardware optional) for `ChannelInviteQrScannerDialog`. If your app never opens the camera scanner, strip it in `AndroidManifest.xml` as shown in [Modules overview](/hawk-net/getting-started/modules/#hawk-net-ui-compose-ui).
 
 ## Custom camera pipelines and validation
 
-If your app already owns a CameraX `ImageAnalysis` pipeline (for example, a combined QR scouting scanner), pass `onScanQrClick` to `ChannelInviteJoinDialog` and decode Y-plane frames with `ChannelInviteQrCodec`. `decodeLuminance` returns a validated `ChannelInviteValidationResult?` directly:
+If your app already has its own CameraX `ImageAnalysis` pipeline (for example, a combined QR scouting scanner), pass `onScanQrClick` to `ChannelInviteJoinDialog` and decode Y-plane frames with `ChannelInviteQrCodec`. `decodeLuminance` returns a validated `ChannelInviteValidationResult?` directly:
 
 ```kotlin
 // Pass the padded Y-plane directly without repacking rows:
@@ -92,5 +92,5 @@ if (result is ChannelInviteValidationResult.Valid) {
 ```
 
 <Aside type="tip" title="Building custom Mesh screens">
-If your app designs its own diagnostics screen instead of using `HawkNetInspectorSheet`, reuse `HawkNetPeerRow(peer)` and `HawkNetMetricTile(label, value, subtitle = ...)` from `:hawk-net-ui` to stay consistent with live Peer state.
+If you design your own diagnostics screen instead of using `HawkNetInspectorSheet`, reuse `HawkNetPeerRow(peer)` and `HawkNetMetricTile(label, value, subtitle = ...)` from `:hawk-net-ui` so Peer status stays consistent.
 </Aside>
