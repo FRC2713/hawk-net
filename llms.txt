@@ -1,6 +1,6 @@
 # HawkNet v1.0.0-alpha.3 integration guide for AI coding assistants
 
-HawkNet (`FRC2713/hawk-net`) is an open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android (`minSdk 31`, Android 12+). All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels. Non-member Peers automatically relay opaque Envelopes through a bounded Relay Buffer.
+HawkNet (`FRC2713/hawk-net`) is an open, offline Bluetooth Low Energy (BLE) gossip Mesh protocol designed so any BLE-capable device (phones, tablets, laptops, microcontrollers, pit displays, or dedicated relays) can join one shared venue Mesh, with FRC scouting as the primary use case. This guide covers the Android 12+ (`minSdk 31`) reference library (`v1.0.0-alpha.3` pre-release) — the first full client implementation. All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels, and non-member Peers automatically relay opaque Envelopes through a bounded Relay Buffer. *(An ESP32 relay node is in progress; iOS/iPadOS is not supported yet due to CoreBluetooth advertising restrictions, and no laptop or other port exists yet.)*
 
 ## 1. Gradle setup (JitPack)
 
@@ -257,7 +257,7 @@ Observe `HawkNetService.state` or `HawkNetService.lastError` to detect Android 1
 
 ## 5. Optional Internet Bridge (`:hawk-net-bridge`)
 
-On a lead tablet or mentor phone that occasionally gets Wi-Fi or cellular (`UrlConnectionBridgeHttpClient` enforces `https://` by default, disables automatic redirects, and caps response reads at 4 MB; pass `allowInsecureHttp = true` only for local dev):
+On a lead device or mentor phone that occasionally gets Wi-Fi or cellular (`UrlConnectionBridgeHttpClient` enforces `https://` by default, disables automatic redirects, and caps response reads at 4 MB; pass `allowInsecureHttp = true` only for local dev):
 
 ```kotlin
 import org.frc2713.hawknet.RecordTypes
@@ -310,6 +310,6 @@ downlink.startPolling(
 7. **Tune radio power mode via `HawkNetConfig.powerMode`.** Leave at `HawkNetPowerMode.ADAPTIVE` by default (exposes live state on `HawkNetStats.radioMode`); use `BATTERY_SAVER` for all-day pocket relays or `LOW_LATENCY` for benchmarks / AC-powered kiosks (see `PROTOCOL.md` Appendix A).
 8. **Configure relay role via `HawkNetConfig.relayRole`.**
    - Default `HawkNetRelayRole.AUTO` resolves 2-bit `RelayWillingness` in strict order: `HawkNetPowerMode.BATTERY_SAVER` → `MINIMAL`, charging → `PREFERRED`, unplugged `< 20%` → `MINIMAL`, `HawkNetService` running → `PREFERRED`, else `NORMAL`.
-   - Pin `HawkNetRelayRole.BACKBONE` on dedicated lead scout tablets or Relay Peers for a 16 MB total / 1 MB per Foreign Channel Relay Buffer (an explicit role replaces only `RelayWillingness` and role-scaled `RelayBufferConfig` defaults; `powerMode` still controls radio duty cycle). Switch live via `client.setRelayRole(...)` and empty the Relay Buffer via `client.clearRelayBuffer()`.
+   - Pin `HawkNetRelayRole.BACKBONE` on dedicated lead scout devices or Relay Peers for a 16 MB total / 1 MB per Foreign Channel Relay Buffer (an explicit role replaces only `RelayWillingness` and role-scaled `RelayBufferConfig` defaults; `powerMode` still controls radio duty cycle). Switch live via `client.setRelayRole(...)` and empty the Relay Buffer via `client.clearRelayBuffer()`.
    - Observe live willingness on `HawkNetStats.localRelayWillingness` and `HawkNetPeer.relayWillingness` (show it with `.label`; see `PROTOCOL.md` §2, §7, and Appendix A for suppression and buffer rules).
 9. **Use canonical domain names.** Follow the canonical terms in `GLOSSARY.md` (including `Mesh`, `Peer`, `Relay Peer`, `Peer ID`, `Relay Willingness`, `Channel`, `Subscribed Channel` / `Foreign Channel`, `Channel ID`, `Channel Invite`, `Relay Buffer`, `Envelope`, `Record`, `Record Type`, `State Digest`, `Manifest`, `Pairwise-Hash tie-breaking`, and `Sync Session`).

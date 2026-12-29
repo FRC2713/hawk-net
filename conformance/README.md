@@ -2,6 +2,8 @@
 
 These files are the shared byte-exact test data every HawkNet implementation must pass, regardless of platform or language. [PROTOCOL.md](../PROTOCOL.md) defines the v1 wire format; these vectors lock down exact inputs and outputs so any two implementations that pass them agree on the covered primitives.
 
+To join the v1 Mesh over the air, a platform's BLE stack must support both **Peripheral** (connectable advertising + GATT server) and **Central** (scanning + GATT client) roles, a custom GATT Primary Service (`RX`/`TX`), and legacy connectable advertising with a **12-byte Service Data payload in the Scan Response** keyed by the 128-bit Service UUID. (Apple's CoreBluetooth blocks advertising custom Service Data today; iOS/iPadOS support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).)
+
 ## Layout
 
 | File | Covers | `PROTOCOL.md` section |

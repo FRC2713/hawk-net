@@ -1,12 +1,15 @@
 # hawk-net
 
-Free, open-source Bluetooth syncing for *FIRST*® Robotics Competition (FRC) scouting tablets — no Wi-Fi, no cell service, and no scanning QR codes after every match. Built by Red Hawk Robotics (FRC Team 2713) for Android 12+ (`minSdk 31`).
+An open, offline Bluetooth Low Energy (BLE) mesh protocol and sync library built by Red Hawk Robotics (*FIRST*® Robotics Competition Team 2713). HawkNet is designed so **any device that speaks BLE** — phones, tablets, laptops, microcontrollers, pit displays, or dedicated relay boxes — can join one shared venue mesh and sync data with no Wi-Fi, no cell service, and no scanning QR codes after every match.
 
-At FRC events, venue rules restrict Wi-Fi networks, cell reception drops in packed arenas, and scanning QR codes from every tablet after every match slows scouters down. Those rules restrict Wi-Fi, not Bluetooth — and Bluetooth Low Energy (BLE) is the only radio HawkNet uses. (HawkNet runs on standard BLE advertising and GATT, not Bluetooth SIG Mesh.)
+FRC scouting is the first and primary use case. At FRC events, venue rules restrict Wi-Fi networks, cell reception drops in packed arenas, and scanning QR codes from every device after every match slows scouters down. Those rules restrict Wi-Fi, not Bluetooth — and BLE is the only radio HawkNet uses. (HawkNet runs on standard BLE advertising and GATT, not Bluetooth SIG Mesh.)
 
-With HawkNet, scouting tablets share immutable JSON **Records** automatically across nearby Android tablets. Every team at an event shares one venue-wide **Mesh** so nearby tablets help pass reports across the stands, while each team's data stays end-to-end encrypted inside its own **Channel** (AES-256-GCM). Scouters scan one QR **Channel Invite** at the start of the event, and nobody outside your team can read or tamper with your reports.
+Every participating device — called a **Peer** — shares one venue-wide **Mesh** and helps carry immutable JSON **Records** across the stands, while each team's data stays end-to-end encrypted inside its own **Channel** (AES-256-GCM). Scouters scan one QR **Channel Invite** at the start of the event, and nobody outside your team can read or tamper with your reports.
 
-> **Early pre-release (`v1.0.0-alpha.3`):** HawkNet is ready for teams to test, not yet proven at a full competition. We have synced 140 reports across seven Samsung tablets in 28 seconds across rooms, and we're looking for testers and contributors across FRC. Android 12+ is required; there is no iOS version yet (see [#23](https://github.com/FRC2713/hawk-net/issues/23)).
+> **What works today (early pre-release `v1.0.0-alpha.3`):**
+> - **Working now:** Android 12+ (`minSdk 31`) — the `:hawk-net` library and the [HawkNet Relay](android/relay/README.md) app. We have synced 140 reports across seven Samsung tablets in 28 seconds across rooms, though HawkNet has not been proven at a full competition yet.
+> - **In progress:** The roughly $38 [ESP32-S3 relay node](firmware/esp32/README.md) — builds and passes host tests and conformance vectors, but has not been tested on a board with real tablets yet.
+> - **Not working yet:** iPhone/iPad (Apple's CoreBluetooth doesn't let apps advertise the Scan Response Service Data that protocol v1 expects; see [#23](https://github.com/FRC2713/hawk-net/issues/23)). No laptop, Raspberry Pi, or other platform implementation exists yet — the protocol and test vectors are open for anyone to build them.
 
 **Documentation:** [frc2713.github.io/hawk-net](https://frc2713.github.io/hawk-net/) (quickstart, tutorials, explainers, API reference, and wire spec). New to Bluetooth or mesh networks? Start with [How HawkNet works](https://frc2713.github.io/hawk-net/explainers/how-hawknet-works/) (or [docs/explainer.md](docs/explainer.md)).
 
@@ -14,12 +17,14 @@ With HawkNet, scouting tablets share immutable JSON **Records** automatically ac
 
 ## Ways to try HawkNet or help out
 
-- **Help test the HawkNet Relay app (Android 12+):** [HawkNet Relay](android/relay/README.md) turns a mentor's phone, parent's phone, or spare tablet into a **Relay Peer** that carries every team's encrypted reports across the venue. It has no internet permission and can't read any team's data. Before Google Play lets us list it publicly, we need at least 12 testers opted in for 14 days in a row — see [how to help test](android/relay/README.md#help-test-the-app).
-- **Add HawkNet to your scouting app:** Use the [Quickstart](#quickstart) below (or our [docs quickstart](https://frc2713.github.io/hawk-net/getting-started/quickstart/)) to add the Android library (`v1.0.0-alpha.3`) through JitPack.
-- **Try the ESP32 relay hardware:** [firmware/esp32](firmware/esp32/README.md) is a roughly $38 battery-powered ESP32-S3 Relay Peer built on the same open wire protocol, showing that HawkNet isn't limited to Android phones and tablets. It is **in progress**: it builds and passes its host tests and shared conformance vectors, but it has not been tested on a board with real tablets yet.
-- **Port to iOS or another platform:** Apple devices can't advertise BLE packets the way our v1 protocol expects, so we'd love help designing a solution in [#23](https://github.com/FRC2713/hawk-net/issues/23). [PROTOCOL.md](PROTOCOL.md) and the [conformance test vectors](conformance/README.md) are open for ports to any platform.
+- **Help test the HawkNet Relay app (Android 12+):** [HawkNet Relay](android/relay/README.md) turns a mentor's phone, parent's phone, or spare Android tablet into a **Relay Peer** that carries every team's encrypted reports across the venue. It has no internet permission and can't read any team's data. Before Google Play lets us list it publicly, we need at least 12 testers opted in for 14 days in a row — see [how to help test](android/relay/README.md#help-test-the-app).
+- **Add HawkNet to your Android scouting app:** Use the [Quickstart](#quickstart) below (or our [docs quickstart](https://frc2713.github.io/hawk-net/getting-started/quickstart/)) to add the Android 12+ library (`v1.0.0-alpha.3`) through JitPack.
+- **Try the ESP32 relay hardware:** [firmware/esp32](firmware/esp32/README.md) is a roughly $38 battery-powered ESP32-S3 Relay Peer built on the same open wire protocol. It is **in progress**: it builds and passes its host tests and shared conformance vectors, but it has not been tested on a board with real tablets yet.
+- **Port HawkNet to another platform (or help solve iOS):** Any BLE stack that supports both Peripheral and Central roles, a custom GATT service, and connectable advertising with a 12-byte Scan Response Service Data payload can join the v1 Mesh — think laptops, pit displays, Raspberry Pis, or other microcontrollers. Start with [PROTOCOL.md](PROTOCOL.md) and the [conformance test vectors](conformance/README.md). Apple devices restrict Scan Response Service Data, so we'd love help designing an iOS-friendly solution in [#23](https://github.com/FRC2713/hawk-net/issues/23).
 
 ## Quickstart
+
+The steps below add the Android 12+ (`minSdk 31`) library to an Android app.
 
 ### With an AI coding agent (Claude Code, Cursor, Codex, Antigravity, Copilot)
 
@@ -34,7 +39,7 @@ Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and 
 
 1. Add `maven("https://jitpack.io")` to `settings.gradle.kts`, then add `:hawk-net` (and optional `:hawk-net-ui` / `:hawk-net-bridge`) from [Modules](#modules) to `app/build.gradle.kts`. For local co-development alongside this repo, add `includeBuild("../hawk-net/android")` to `settings.gradle.kts`.
 2. Create one process-scoped `HawkNetClient` in your `Application`, request `HawkNetClient.REQUIRED_PERMISSIONS`, and call `start()` / `stop()` in `onStart()` / `onStop()` (guarding `onStop()` with `if (!HawkNetService.isRunning.value) mesh.stop()`).
-3. Restore any saved Channel with `mesh.awaitReady()` and `mesh.joinedChannels` on launch. Only call `createChannel()` from an explicit lead-scout action, and let scouter tablets join by scanning a QR code (`joinFromUri(qrUri)`) or entering a passphrase (`joinChannel(passphrase)`):
+3. Restore any saved Channel with `mesh.awaitReady()` and `mesh.joinedChannels` on launch. Only call `createChannel()` from an explicit lead-scout action, and let other devices join by scanning a QR code (`joinFromUri(qrUri)`) or entering a passphrase (`joinChannel(passphrase)`):
 
 ```kotlin
 class ScoutingApplication : Application() {
@@ -58,7 +63,7 @@ See [Quickstart](https://frc2713.github.io/hawk-net/getting-started/quickstart/)
 
 ## Modules
 
-`hawk-net` publishes three Gradle modules on [JitPack](https://jitpack.io/#FRC2713/hawk-net). Only `:hawk-net` is required:
+The Android library ships as three Gradle modules on [JitPack](https://jitpack.io/#FRC2713/hawk-net). Only `:hawk-net` is required:
 
 - **`:hawk-net`** (`com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.3`) — Core encrypted BLE Mesh engine, Room storage, and opt-in `HawkNetService` (merges Android 12+ BLE permissions with `neverForLocation`, zero internet or location permissions).
 - **`:hawk-net-ui`** (`com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.3`) — Optional Material 3 status badge, live Mesh inspector sheet, and CameraX QR Channel Invite dialogs (merges optional `CAMERA`).
@@ -68,12 +73,12 @@ See [Modules overview](https://frc2713.github.io/hawk-net/getting-started/module
 
 ## How it works
 
-Every **Peer** (any tablet, phone, or relay running HawkNet) acts as both a BLE Peripheral and a BLE Central. There is no hub or server: Peers sync with whichever Peers are in range and pass Records along, so losing one tablet only removes one path.
+Every **Peer** (any BLE-capable device running HawkNet) acts as both a BLE Peripheral and a BLE Central. There is no hub or server: Peers sync with whichever Peers are in range and pass Records along, so losing one Peer only removes one path.
 
 ![A hub-and-spoke network failing when its router goes down, next to a mesh that routes around a missing tablet](docs/images/explainer/2-star-vs-mesh.gif)
 
 - **Digest-gated discovery.** Each Peer advertises a short 7-byte **State Digest** (a fingerprint of its stored Record UUIDs). When two nearby Peers have the same digest, they skip connecting altogether.
-- **Collision-free scheduling.** When digests differ, deterministic **Pairwise-Hash tie-breaking** picks one Peer to connect so both tablets don't collide trying to call each other at once. When several Peers are nearby, the scheduler prioritizes healthy same-Channel Peers first, then ranks candidates by signal strength (RSSI), reliability, throughput, and **Relay Willingness**.
+- **Collision-free scheduling.** When digests differ, deterministic **Pairwise-Hash tie-breaking** picks one Peer to connect so both Peers don't collide trying to call each other at once. When several Peers are nearby, the scheduler prioritizes healthy same-Channel Peers first, then ranks candidates by signal strength (RSSI), reliability, throughput, and **Relay Willingness**.
 - **End-to-end encrypted Channels.** Records are compressed with raw DEFLATE and encrypted with AES-256-GCM using a 256-bit Channel key. Immutable **Envelope** fields are bound as Additional Authenticated Data (AAD), so non-member Peers can relay Envelopes using only an opaque 8-byte `channelId` without reading or tampering with them.
 - **Two-tier storage.** Your own **Subscribed Channel** Records are stored durably and transfer first with no cap. Other teams' **Foreign Channel** Records live in a bounded, role-scaled **Relay Buffer** (see [PROTOCOL.md §7](PROTOCOL.md#7-relay-buffer-guardrails-and-anti-loop-termination)) that evicts lower-ranked entries first (LRU within the same `encounterScore`).
 - **Anti-loop convergence.** As soon as a Peer stores new Records, its State Digest changes so nearby Peers pull them onward. Anti-loop tracking prevents reconnect loops when Relay Buffer limits leave two Peers with unequal digests.
@@ -111,7 +116,7 @@ hawk-net/
 └── LICENSE                 # MIT License
 ```
 
-Android is the reference implementation. The [ESP32 firmware](firmware/esp32/README.md) is a relay-only C++ implementation checked against the same conformance vectors — it builds and passes its host tests, but has not been tested on a board with real tablets yet. Apple / iOS support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
+The Android library and Relay app are the first working implementations, and the [ESP32 firmware](firmware/esp32/README.md) is an in-progress C++ relay checked against the same conformance vectors (builds and passes host tests, not yet tested on a board with real tablets). Apple / iOS support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
 
 ## Building and testing locally
 
@@ -131,7 +136,7 @@ cd android
 # Publish all three library modules to local ~/.m2
 ./gradlew publishToMavenLocal
 
-# Install the demo harness on a connected tablet
+# Install the demo harness on a connected Android device
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 ```
 
