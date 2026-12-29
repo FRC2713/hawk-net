@@ -28,9 +28,9 @@ export const nav = { how: 'How it works', simulator: 'Simulator', join: 'Join in
 export const hero = {
   headline: ['Stands to', 'pits over', 'Bluetooth'],
   // html
-  body: 'Free, open-source Bluetooth syncing for <em>FIRST</em>® Robotics Competition (FRC). Scouting reports hop across nearby devices without Wi-Fi, cell service, or scanning a QR code after each match.',
-  primary: 'Sign up to test Android',
-  secondary: 'Android quickstart',
+  body: 'HawkNet is a free, open-source Android library for <em>FIRST</em>® Robotics Competition scouting apps. Reports hop between nearby devices over Bluetooth. No Wi-Fi, cell service or QR scans after each match.',
+  primary: 'Test the Relay app',
+  secondary: 'Add HawkNet to your app',
   status: 'Alpha release',
   statusDetail: 'Android 12+',
   apple: 'Try Apple support (experimental)',
@@ -52,9 +52,9 @@ export const story = {
 };
 
 export const privacy = {
-  headline: 'Everyone can carry it, only you can read it',
+  headline: 'More teams. Better coverage. Still your data.',
   zones: ['Your scout', 'Other teams’ devices', 'Your strategy lead'],
-  body: 'Every report is locked with AES-256-GCM encryption before it leaves the device that wrote it. Other teams’ devices don’t have your key, and the 12-byte Bluetooth hello never includes your team number.',
+  body: 'Each team that joins gives everyone’s reports more ways to reach the pits. Your app encrypts each report with AES-256-GCM before sending it. Other teams can pass it along, but only devices with your team’s key can read it.',
   link: 'How the encryption works',
   noteStatic: 'Made-up match data, scrambled with real AES-256-GCM, the same encryption HawkNet uses.',
   noteLive: 'Your browser just encrypted these invented match reports using AES-256-GCM, the same encryption HawkNet uses.',
@@ -114,6 +114,9 @@ export const faq = {
   headline: 'Good questions',
   // answers are html
   items: [
+    { q: 'Does our existing scouting app work with HawkNet?', a: `Your app needs built-in HawkNet support. Ask its maintainer or <a href="${links.quickstart}">add the library to your Android app</a>. Installing HawkNet Relay alone lets you carry encrypted reports, but it can’t pull data from your scouting app.` },
+    { q: 'Does HawkNet work if we’re the only team using it?', a: 'Yes. Your devices can sync directly when they’re in Bluetooth range. A teammate carrying a synced tablet from the stands to the pits can bridge the gap.' },
+    { q: 'What happens if nobody walks back to the pits?', a: 'Reports can still reach the pits through a chain of nearby devices. If there’s a gap, your scouting tablets keep their reports, but the pit team won’t see them until a device gets the data across.' },
     { q: 'Is Bluetooth allowed at FRC events?', a: 'FRC venue rules restrict Wi-Fi networks, not Bluetooth. Bluetooth Low Energy is the only radio HawkNet uses.' },
     { q: 'Does it work on iPhones or iPads?', a: 'You can <a href="/hawk-net/getting-started/apple/">build the experimental relay in Xcode</a> for iOS or iPadOS 16.2 and later. The local test passes in Simulator. We still need to verify Bluetooth delivery on real devices.' },
     { q: 'Can I try HawkNet without a phone?', a: 'Yes. On macOS 13 or later, build RelayMac in Xcode and select <strong>Run local test</strong>. All three devices run on your Mac. To test Bluetooth, you’ll need a second device running HawkNet.' },
@@ -126,7 +129,7 @@ export const faq = {
 export const closing = {
   headline: 'One device bridges the gap',
   body: 'Every device that joins adds another path from the stands to the pits for every team in the building.',
-  primary: 'Sign up to test Android',
+  primary: 'Test the Relay app',
   secondary: 'Explore on GitHub',
   simulator: 'Try the venue simulator',
 };
