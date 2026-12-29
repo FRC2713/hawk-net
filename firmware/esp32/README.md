@@ -2,9 +2,9 @@
 
 > **In progress.** This firmware compiles and passes its host unit tests and shared conformance vectors, but it has **not** been tested on a physical board or over the air with real Android tablets yet. Don't rely on it at a competition yet.
 
-A battery-powered ESP32-S3 BLE **Relay Peer** for [HawkNet](../../README.md) v1, costing roughly **$38** in parts with no soldering required. It shows how HawkNet's open wire protocol extends beyond Android phones and tablets to dedicated low-cost hardware.
+A battery-powered ESP32-S3 BLE **Relay Peer** for [HawkNet](../../README.md) v1, costing roughly **$38** in parts with no soldering required. HawkNet is an open BLE mesh protocol that any BLE-capable device can join — this firmware is our first non-Android implementation, showing how dedicated low-cost hardware can participate in the same venue Mesh.
 
-The unit joins the shared FRC venue BLE Mesh as a pure Relay Peer (subscribed to zero Channels), holds opaque encrypted scouting Records in PSRAM, and advertises `BACKBONE` / `PREFERRED` Relay Willingness so nearby Android tablets route foreign traffic through its external 2.4 GHz antenna. FRC venue rules restrict Wi-Fi networks, not Bluetooth — so Wi-Fi is completely compiled out of this firmware.
+The unit joins the shared FRC venue BLE Mesh as a pure Relay Peer (subscribed to zero Channels), holds opaque encrypted scouting Records in PSRAM, and advertises `BACKBONE` / `PREFERRED` Relay Willingness so nearby HawkNet Peers route foreign traffic through its external 2.4 GHz antenna. FRC venue rules restrict Wi-Fi networks, not Bluetooth — so Wi-Fi is completely compiled out of this firmware.
 
 ## Hardware target
 

@@ -52,7 +52,7 @@ Firmware scales the 2-bit `RelayWillingness` field in the Scan Response `version
 
 | Cell voltage | Level | `versionAndFlags` | Behavior |
 | --- | --- | --- | --- |
-| `>= 3.70 V` | `BACKBONE` | `0x13` | Steers nearby tablets to relay foreign traffic through this unit |
+| `>= 3.70 V` | `BACKBONE` | `0x13` | Steers nearby Peers to relay foreign traffic through this unit |
 | `3.55 V .. 3.69 V` | `PREFERRED` | `0x12` | Preferred relay |
 | `3.45 V .. 3.54 V` | `NORMAL` | `0x11` | Standard Peer |
 | `< 3.45 V` | `MINIMAL` | `0x10` | Sheds foreign traffic load to protect remaining charge |

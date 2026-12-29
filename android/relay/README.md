@@ -1,8 +1,8 @@
 # HawkNet Relay
 
-Turn an Android phone or spare tablet into an offline Bluetooth relay for the [HawkNet](../../README.md) venue Mesh at *FIRST*® Robotics Competition (FRC) events. Built by Red Hawk Robotics (FRC Team 2713) for Android 12+ (`minSdk 31`).
+Turn an Android 12+ phone or spare tablet into an offline Bluetooth relay for the [HawkNet](../../README.md) venue Mesh at *FIRST*® Robotics Competition (FRC) events. Built by Red Hawk Robotics (FRC Team 2713) (`minSdk 31`).
 
-Install HawkNet Relay on mentor phones, parent phones, or plugged-in pit tablets to help nearby scouting tablets pass encrypted scouting reports across the stands — with no Wi-Fi, no cell service, and zero ability to read any team's data.
+HawkNet is an open BLE mesh protocol that any BLE-capable device can join. HawkNet Relay is the dedicated Android Relay Peer app: install it on mentor phones, parent phones, or spare pit tablets to help nearby scouting devices pass encrypted reports across the stands — with no Wi-Fi, no cell service, and zero ability to read any team's data.
 
 ## Why install HawkNet Relay?
 
