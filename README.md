@@ -109,7 +109,7 @@ hawk-net/
 │   └── relay/              # HawkNet Relay, the Relay Peer app (:relay)
 ├── firmware/esp32/         # ESP32-S3 battery-powered Relay Peer firmware (in progress)
 ├── docs/                   # Plain-language explainer, diagrams, and venue-scale simulation research
-├── site/                   # Astro Starlight documentation site (GitHub Pages)
+├── site/                   # Launch page and Astro Starlight documentation (GitHub Pages)
 ├── llms.txt                # Self-contained integration guide and guardrails for AI coding agents
 ├── Makefile                # Shortcuts: make test, make android, make firmware, make site
 ├── AGENTS.md               # Repository rules for coding agents

@@ -17,121 +17,122 @@ export const links = {
 } as const;
 
 export const meta = {
-  title: 'HawkNet: offline Bluetooth mesh for FRC scouting',
+  title: 'HawkNet — Offline Bluetooth Sync for FRC Scouting',
   description:
-    'A free, open-source Bluetooth mesh that carries FRC scouting reports from the stands to the pits with no Wi-Fi, no cell service, and no QR codes after every match.',
+    'Free, open-source Bluetooth Low Energy mesh for FRC scouting. Sync reports from stands to pits with no Wi-Fi, cell service, or per-match QR codes.',
 };
 
-export const nav = { how: 'How it works', join: 'Get involved', docs: 'Docs', github: 'GitHub' };
+export const nav = { how: 'How it works', join: 'Join in', docs: 'Docs', github: 'GitHub' };
 
 export const hero = {
-  headline: ['The crowd', 'is the', 'network'],
+  headline: ['Stands to', 'pits over', 'Bluetooth'],
   // html
-  body: 'HawkNet is a free, open-source Bluetooth mesh for scouting at <em>FIRST</em>® Robotics Competition (FRC) events. Reports hop from device to device until they reach your team.',
-  primary: 'Help test the app',
-  secondary: 'Add it to your app',
-  status: 'Early pre-release',
-  statusDetail: 'Works on Android 12+',
-  counter: 'Devices with the report',
-  hintMouse: 'Move your cursor through the arena. You are a phone in someone’s pocket.',
-  hintTouch: 'The big phone is a scout walking to the pits.',
+  body: 'A free, open-source Bluetooth mesh for <em>FIRST</em>® Robotics Competition (FRC). Scouting reports hop device to device — no Wi-Fi, no cell data, no per-match QR.',
+  primary: 'Join the Relay test',
+  secondary: 'Add to your app',
+  status: 'v1.0.0-alpha.3',
+  statusDetail: 'Early · Android 12+ now',
+  counter: 'Devices with this report',
+  hintMouse: 'Move your mouse across the arena — you’re the scout walking to the pits.',
+  hintTouch: 'Watch the large phone — that’s a scout carrying reports to the pits.',
 };
 
 export const story = {
-  headline: 'Follow one report to the pits',
-  intro: 'Keep scrolling. Nobody in this story presses sync.',
+  headline: 'How one report crosses the venue',
+  intro: 'Five steps from the bleachers to the pit table — and nobody ever taps a sync button.',
   steps: [
-    { title: 'A scout taps submit', body: 'The report locks with a key only your team has.' },
-    { title: 'Nearby devices notice', body: 'Each one broadcasts a 12-byte hello that sums up the reports it holds. When two don’t match, they connect.' },
-    { title: 'Other teams pass it on', body: 'Their devices carry your report without being able to open it. Yours do the same for them.' },
-    { title: 'Someone walks to the pits', body: 'The stands and the pits are too far apart for Bluetooth, so the report rides along in a pocket.' },
-    { title: 'Strategy has it', body: 'The pit display comes into range, picks up the report, and unlocks it.' },
+    { title: 'A scout hits submit', body: 'Match 42 is saved and locked right on the device with your team’s key. Nobody else can open it.' },
+    { title: 'Nearby devices hear', body: 'Every HawkNet device sends a 12-byte Bluetooth hello summarizing its reports. When two don’t match, they connect and swap.' },
+    { title: 'Other teams relay it', body: 'Nearby devices from other teams pass the locked report along — blind to what’s inside. Your devices return the favor.' },
+    { title: 'A teammate walks out', body: 'Bluetooth won’t span an entire arena on its own, so the report hitches a ride in a pocket past the field toward the pits.' },
+    { title: 'The pits unlock it', body: 'As soon as they walk near your pit display, the report jumps over and opens up — ready for match strategy.' },
   ],
 };
 
 export const privacy = {
-  headline: 'Everyone carries it. Only your team reads it.',
-  zones: ['Your scout', 'Everyone else’s devices', 'Your strategy lead'],
-  body: 'Reports are encrypted before they leave the device that made them. Phones that pass them along hold no key, and nothing they broadcast includes your team number.',
+  headline: 'Carried by all. Read by you.',
+  zones: ['Your scout', 'Other teams’ devices', 'Your strategy lead'],
+  body: 'Every report is sealed with AES-256-GCM before it leaves the device that created it. Other teams’ devices don’t have your key, and the 12-byte Bluetooth hello never includes your team number.',
   link: 'How the encryption works',
-  noteStatic: 'The scrambled text is real AES-256-GCM output, the cipher HawkNet uses.',
-  noteLive: 'The scrambled text is real. Your browser just encrypted these sample reports with AES-256-GCM, the cipher HawkNet uses.',
+  noteStatic: 'Made-up match data, locked with real AES-256-GCM — the exact encryption HawkNet uses.',
+  noteLive: 'These invented match reports are locked for real — your own browser just encrypted them with AES-256-GCM, the cipher HawkNet uses.',
 };
 
 export const speed = {
-  headline: 'These clocks run in real time',
-  intro: 'Seven Samsung tablets spread across rooms. Each clock stops when every tablet has every report.',
+  headline: 'Timed in real seconds',
+  intro: 'Seven Samsung tablets spread across rooms. Each timer stops when every tablet holds every report.',
   runs: [
-    { label: '1 report', detail: 'Sent from the farthest tablet', seconds: 4 },
+    { label: '1 report', detail: 'From the farthest tablet to all seven', seconds: 4 },
     { label: '7 reports', detail: 'All seven tablets submit at once', seconds: 6 },
-    { label: '50 reports', detail: 'Sent from the farthest tablet', seconds: 7 },
-    { label: '140 reports', detail: 'Twenty from every tablet at once', seconds: 28 },
+    { label: '50 reports', detail: 'Burst from the farthest tablet', seconds: 7 },
+    { label: '140 reports', detail: 'Twenty per tablet, all at once', seconds: 28 },
   ],
   unit: 's',
-  replay: 'Run it again',
-  caveat: 'These are our own tests from before the current pre-release. HawkNet hasn’t run at a full competition yet.',
-  link: 'See the benchmarks',
+  replay: 'Replay timers',
+  caveat: 'Measured in our own multi-room test before the current v1.0.0-alpha.3 pre-release. HawkNet has not been proven at a full competition yet.',
+  link: 'Read the full benchmarks',
 };
 
 export const join = {
-  headline: 'Pick your way in',
+  headline: 'Four ways to jump in',
   relay: {
     status: 'Testers wanted',
-    title: 'Got an Android phone?',
-    body: 'Install HawkNet Relay and your phone carries encrypted reports for every team nearby. It has no internet permission and can’t read any team’s data.',
-    need: 'Google Play needs 12 testers opted in for 14 days in a row before we can list it publicly.',
+    title: 'Have an Android 12+ phone?',
+    body: 'Install HawkNet Relay on an Android 12+ phone or tablet to pass encrypted reports for nearby teams. It has no internet permission, holds no keys, and can’t read any data.',
+    need: 'Google Play requires at least 12 testers opted in for 14 days in a row before we can list it publicly. The button below opens our sign-up form.',
     cta: 'Sign up to test',
-    link: 'What Relay does',
+    link: 'About HawkNet Relay',
     imageAlt: 'HawkNet Relay running on an Android phone, showing a red Relaying status card',
   },
   library: {
-    status: 'Working today',
-    title: 'Building a scouting app?',
-    body: 'Add the Android library to your Android 12+ app and publish your first report in a few lines.',
-    cta: 'Open the quickstart',
-    link: 'Give llms.txt to your AI assistant',
+    status: 'Works today',
+    title: 'Build it into your scouting app',
+    body: 'Add our open-source Android 12+ library to your scouting app and start syncing reports over Bluetooth in a few lines of Kotlin — no server to host or maintain.',
+    cta: 'Read the quickstart',
+    link: 'Hand llms.txt to your AI coding tool',
   },
   esp32: {
     status: 'In progress',
-    title: 'Like hardware?',
-    body: 'We’re building a battery-powered relay from about $38 in parts, with no soldering. It passes its software tests but hasn’t run on a real board with real tablets yet.',
-    cta: 'See the build',
+    title: 'Build a $38 standalone relay',
+    body: 'A battery-powered ESP32 relay made from about $38 in parts, with no soldering. It passes its software tests today, but hasn’t been tested on a real board with real tablets yet.',
+    cta: 'Explore the build',
   },
   port: {
-    status: 'Help wanted',
-    title: 'Know iOS, laptops, or something stranger?',
-    body: 'HawkNet is an open protocol, so any device with Bluetooth Low Energy could join. iPhones can’t yet, because Apple doesn’t let apps broadcast the 12 bytes below.',
+    status: 'Open protocol',
+    title: 'Bring it to iOS, laptops, or more',
+    body: 'Any device that speaks Bluetooth Low Energy can join — laptops, pit displays, microcontrollers, and more. No laptop or iOS port exists yet; Apple blocks apps from broadcasting these 12 bytes.',
     cta: 'Help solve iOS',
-    link: 'Read the protocol',
-    packetLabel: 'The whole hello, 12 bytes',
+    link: 'Read the wire protocol',
+    packetLabel: 'The 12-byte Bluetooth hello',
     packet: [
-      { bytes: 1, name: 'Version and flags' },
+      { bytes: 1, name: 'Version & relay flags' },
       { bytes: 4, name: 'Random device ID' },
-      { bytes: 7, name: 'Fingerprint of its reports' },
+      { bytes: 7, name: 'Report fingerprint' },
     ],
   },
 };
 
 export const faq = {
-  headline: 'Fair questions',
+  headline: 'Good questions',
   // answers are html
   items: [
-    { q: 'Is this allowed at events?', a: 'FRC venue rules restrict Wi-Fi, not Bluetooth. Bluetooth is the only radio HawkNet uses.' },
-    { q: 'Does it work on iPhones?', a: 'Not yet. Apple doesn’t let apps advertise the way our protocol needs. <a href="https://github.com/FRC2713/hawk-net/issues/23">Help us find a way</a>.' },
-    { q: 'What will Relay do to my battery?', a: 'It pauses below 20% unless you’re plugged in, and you can change that limit. We need testers to tell us how it does over a full day.' },
-    { q: 'Can we use it this season?', a: 'Try it at practice first. It’s an early pre-release, so keep a backup way to collect reports.' },
-    { q: 'What does it cost?', a: 'Nothing. It’s open source under the MIT license.' },
+    { q: 'Is Bluetooth allowed at FRC events?', a: 'FRC venue rules restrict Wi-Fi networks, not Bluetooth. Bluetooth Low Energy is the only radio HawkNet uses.' },
+    { q: 'Does it work on iPhones or iPads?', a: 'Not yet. Apple doesn’t let apps broadcast the 12-byte Bluetooth hello our protocol uses. No laptop or other version exists yet either — <a href="https://github.com/FRC2713/hawk-net/issues/23">help us solve iOS</a>.' },
+    { q: 'Is HawkNet only for Android tablets?', a: 'No. The open protocol works for any device that speaks Bluetooth Low Energy — phones, tablets, laptops, pit displays, or microcontrollers. Today’s working library and Relay app run on Android 12 and up.' },
+    { q: 'Can our team rely on it this season?', a: 'Try it in practice first. HawkNet is an early pre-release (v1.0.0-alpha.3) and hasn’t been proven at a full competition yet, so keep a backup way to collect reports.' },
+    { q: 'Will HawkNet Relay drain my phone’s battery?', a: 'When unplugged, it pauses automatically below 20% battery by default, and you can adjust that threshold. We don’t have full-day battery numbers yet — that’s one reason we need testers.' },
+    { q: 'How much does it cost?', a: 'Nothing. HawkNet is free and open source under the MIT license, with no accounts, subscriptions, or servers to pay for.' },
   ],
 };
 
 export const closing = {
-  headline: 'One more phone helps every team',
-  body: 'Every device that joins is another path from the stands to the pits.',
-  primary: 'Help test the app',
-  secondary: 'Star it on GitHub',
+  headline: 'One device bridges the gap',
+  body: 'Every phone, tablet, or relay that joins adds another path from the stands to the pits — for every team in the building.',
+  primary: 'Join the Relay test',
+  secondary: 'Explore on GitHub',
 };
 
 export const footer = {
   credit: 'Built by Red Hawk Robotics, FRC Team 2713, in Melrose, Massachusetts.',
-  license: 'MIT licensed.',
+  license: 'Free & open source (MIT).',
 };
