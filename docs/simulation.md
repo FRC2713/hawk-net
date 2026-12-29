@@ -55,6 +55,19 @@ The topology grid checks candidates within the original 100 m cutoff and retains
 
 In one local seed 1 run with the default layout, dense radio and default routing, 375 simulated seconds took 283.4 wall seconds excluding setup. Peak sampled process RSS was 4.2 GiB. Of 39,000 intended deliveries, 38,863 arrived within five minutes. By the end 23,895 of 24,000 stands-to-pits pairs had arrived. This run preceded the addition of per-area advertisement counters. These measurements cover a single match in the fast model. They do not establish all-day performance or real-world BLE reliability.
 
+### Runs on the website
+
+The [venue simulator page](https://frc2713.github.io/hawk-net/simulator/) plays back Studio runs. Nothing is simulated in the browser. To record them again after a routing change:
+
+```bash
+cd android
+./gradlew -q :hawk-net:venueReplays
+```
+
+This runs an invented eight-team venue with 0, 5, 10, 20, 40, and 80 extra Relay phones. Each crowd size gets 40 seeds with three matches each. The task writes the share of reports that reached the pits within two and four simulated minutes, plus one recorded match per crowd size, to `site/src/data/simulator/`. The recorded match is the one closest to the averages across all crowd sizes. The venue and the file format are in `VenueReplays.kt`.
+
+The radio settings are estimates, so use these results to compare crowd sizes, not to predict delivery times at an event.
+
 ## Rapid iteration with the fast propagation simulator
 
 ```sh

@@ -1,0 +1,76 @@
+{
+  "sweep": [
+    {
+      "reports": 960,
+      "within2": 36.5,
+      "relays": 0,
+      "within4": 64.5
+    },
+    {
+      "reports": 960,
+      "within2": 43.2,
+      "relays": 5,
+      "within4": 76.1
+    },
+    {
+      "reports": 960,
+      "within2": 54.6,
+      "relays": 10,
+      "within4": 85.1
+    },
+    {
+      "reports": 960,
+      "within2": 71.5,
+      "relays": 20,
+      "within4": 96.3
+    },
+    {
+      "reports": 960,
+      "within2": 87.4,
+      "relays": 40,
+      "within4": 99.9
+    },
+    {
+      "reports": 960,
+      "within2": 98.6,
+      "relays": 80,
+      "within4": 100
+    }
+  ],
+  "teams": 8,
+  "seed": 22,
+  "match": 3,
+  "width": 130,
+  "areas": [
+    {
+      "w": 32,
+      "name": "Stands",
+      "x": 4,
+      "h": 46,
+      "y": 7
+    },
+    {
+      "w": 9,
+      "name": "Field",
+      "x": 47,
+      "h": 16.5,
+      "y": 22
+    },
+    {
+      "w": 16,
+      "name": "Concessions",
+      "x": 62,
+      "h": 10,
+      "y": 48
+    },
+    {
+      "w": 34,
+      "name": "Pits",
+      "x": 92,
+      "h": 46,
+      "y": 7
+    }
+  ],
+  "runs": 40,
+  "height": 60
+}

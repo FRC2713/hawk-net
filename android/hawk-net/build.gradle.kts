@@ -115,3 +115,5 @@ simTask("studioBatch", "studio.StudioBatch", "Run a seeded Studio layout without
         providers.gradleProperty(key).orNull?.let { systemProperty(key, it) }
     }
 }
+
+simTask("venueReplays", "studio.VenueReplays", "Records the runs shown on the website's simulator page.", heap = "4g", args = listOf("out"))

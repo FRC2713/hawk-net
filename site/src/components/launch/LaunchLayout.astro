@@ -1,0 +1,71 @@
+---
+import '../../styles/launch.css';
+import barlowItalic from '../../assets/fonts/barlow-latin-700-italic.woff2?url';
+import openSans from '../../assets/fonts/open-sans-latin-400-normal.woff2?url';
+import mark from '../../assets/brand/2713-white.svg?raw';
+import lockup from '../../assets/brand/lockup-white.svg?raw';
+import { footer, links, nav } from '../../data/launch-copy';
+
+/** The shell shared by the launch page and the simulator page. `path` is relative to the site root. */
+interface Props { title: string; description: string; path: string }
+const { title, description, path } = Astro.props;
+const meta = { title, description };
+const inline = (svg: string) => svg.replace(/<\?xml[^>]*\?>/, '').replace(/ id="Layer_1"/, '');
+const root = 'https://frc2713.github.io/hawk-net/';
+const pageUrl = `${root}${path}`;
+const card = `${root}images/launch/social-card.png`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{meta.title}</title>
+    <meta name="description" content={meta.description} />
+    <link rel="canonical" href={pageUrl} />
+    <link rel="icon" href="/hawk-net/favicon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#BA0C2F" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={pageUrl} />
+    <meta property="og:title" content={meta.title} />
+    <meta property="og:description" content={meta.description} />
+    <meta property="og:image" content={card} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href={barlowItalic} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={openSans} as="font" type="font/woff2" crossorigin />
+    <script is:inline>document.documentElement.classList.add('js');</script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="nav">
+      <a class="nav-brand" href="/hawk-net/" aria-label="HawkNet by FRC Team 2713">
+        <span class="nav-mark" set:html={inline(mark)} aria-hidden="true" />
+        <span class="nav-name">HawkNet</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="/hawk-net/#how" class="wide">{nav.how}</a>
+        <a href={links.simulator} class="wide">{nav.simulator}</a>
+        <a href="/hawk-net/#join" class="wide">{nav.join}</a>
+        <a href={links.docs}>{nav.docs}</a>
+        <a href={links.github}>{nav.github}</a>
+      </nav>
+    </header>
+
+    <slot />
+
+    <footer class="foot">
+      <div class="wrap">
+        <a class="foot-mark" href="https://github.com/FRC2713" aria-label="Red Hawk Robotics on GitHub" set:html={inline(lockup)} />
+        <p>{footer.credit} <a href="https://github.com/FRC2713/hawk-net/blob/main/LICENSE">{footer.license}</a></p>
+        <nav aria-label="Footer">
+          <a href={links.docs}>{nav.docs}</a>
+          <a href={links.github}>{nav.github}</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
