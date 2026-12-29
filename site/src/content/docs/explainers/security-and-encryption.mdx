@@ -22,7 +22,7 @@ HawkNet protects the **confidentiality and integrity** of Record payloads, and t
 
 Every Channel uses a 32-byte (256-bit) symmetric key. You can create one in two ways:
 
-1. **Random 256-bit key (recommended).** Call `mesh.createChannel(name = "...")` on the lead tablet. HawkNet generates 32 cryptographically random bytes and exports a QR `Channel Invite` URI:
+1. **Random 256-bit key (recommended).** Call `mesh.createChannel(name = "...")` on the lead device. HawkNet generates 32 cryptographically random bytes and exports a QR `Channel Invite` URI:
    ```text
    hawknet://v1/channel?k=<43-char-base64url-key>&name=<optional-label>
    ```

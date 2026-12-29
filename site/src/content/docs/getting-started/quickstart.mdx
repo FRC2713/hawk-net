@@ -5,7 +5,7 @@ description: Add offline Bluetooth Mesh syncing to an Android 12+ scouting app u
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-HawkNet (`v1.0.0-alpha.3`, pre-release) targets Android 12+ (`minSdk 31`) and is published through [JitPack](https://jitpack.io/#FRC2713/hawk-net). Only the core `:hawk-net` module is required.
+HawkNet's Android library (`v1.0.0-alpha.3`, pre-release) targets Android 12+ (`minSdk 31`) and is published through [JitPack](https://jitpack.io/#FRC2713/hawk-net). Only the core `:hawk-net` module is required. *(Porting HawkNet to another BLE-capable platform? Start with [Wire protocol v1](/hawk-net/reference/wire-protocol/).)*
 
 ## Option A: Integrate with an AI coding agent
 
@@ -18,7 +18,7 @@ Read https://raw.githubusercontent.com/FRC2713/hawk-net/main/llms.txt first and 
 Specifically:
 1. Add JitPack to settings.gradle.kts and add com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.3 (and com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.3 if this app uses Jetpack Compose).
 2. Create a single process-scoped HawkNetClient in Application (or a retained ViewModel) via HawkNetClient.create(this), with runtime HawkNetClient.REQUIRED_PERMISSIONS checks and start()/stop() in onStart()/onStop(). Keep the default Service UUID so we share the venue Mesh.
-3. Let the lead scout create an encrypted Channel via createChannel() and share it with ChannelInviteQrDialog, and let other tablets join via ChannelInviteJoinDialog (which includes the built-in CameraX QR scanner). Reuse persisted Channels via awaitReady()/joinedChannels on launch; do not hardcode Channel keys or passphrases in git.
+3. Let the lead scout create an encrypted Channel via createChannel() and share it with ChannelInviteQrDialog, and let other devices join via ChannelInviteJoinDialog (which includes the built-in CameraX QR scanner). Reuse persisted Channels via awaitReady()/joinedChannels on launch; do not hardcode Channel keys or passphrases in git.
 4. Publish our scouting JSON reports through channel.publish(RecordTypes.MATCH_REPORT, json) and observe synced reports with channel.observeRecordsByType(RecordTypes.MATCH_REPORT).
 5. If using Compose, add HawkNetStatusBadge in the top bar wired to HawkNetInspectorSheet so scouters can see nearby Peers and sync status.
 ```

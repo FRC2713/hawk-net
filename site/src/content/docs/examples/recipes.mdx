@@ -9,7 +9,7 @@ These self-contained recipes cover the patterns most FRC teams need after finish
 
 ## 1. Multi-record scouting schema with latest-wins corrections
 
-Records are immutable. When a scout fixes a match report or a lead scout updates the rotation schedule, publish a new Record with a new UUID and pick the latest version by `createdAtMs` (breaking ties deterministically by `recordUuid`). Because `createdAtMs` comes from each tablet's local clock, make sure your team's tablets have accurate time before the event.
+Records are immutable. When a scout fixes a match report or a lead scout updates the rotation schedule, publish a new Record with a new UUID and pick the latest version by `createdAtMs` (breaking ties deterministically by `recordUuid`). Because `createdAtMs` comes from each device's local clock, make sure your team's devices have accurate time before the event.
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -65,13 +65,13 @@ HawkNet accepts any non-blank UTF-8 string up to 64 bytes as `recordType`. Use t
 - `RecordTypes.MATCH_REPORT` (`"match_report"`): Per-match quantitative scouting reports.
 - `RecordTypes.PIT_REPORT` (`"pit_report"`): Robot dimensions, drivetrain, and pit interview data.
 - `RecordTypes.SUPER_SCOUT_NOTE` (`"super_scout_note"`): Qualitative driver and defense notes.
-- `RecordTypes.SCHEDULE` (`"schedule"`): Event match schedule pushed from TBA or a lead tablet.
+- `RecordTypes.SCHEDULE` (`"schedule"`): Event match schedule pushed from TBA or a lead device.
 - `RecordTypes.ASSIGNMENT` (`"assignment"`): Scout-to-station rotation assignments.
-- `RecordTypes.HEARTBEAT` (`"heartbeat"`): Optional periodic tablet health ping.
+- `RecordTypes.HEARTBEAT` (`"heartbeat"`): Optional periodic Peer health ping.
 
 ## 2. Lead scout versus scouter role toggle
 
-Give your lead scout a single toggle in Settings to turn their plugged-in tablet into a `BACKBONE` relay with a 16 MB Relay Buffer and background `HawkNetService`:
+Give your lead scout a single toggle in Settings to turn their plugged-in device into a `BACKBONE` relay with a 16 MB Relay Buffer and background `HawkNetService`:
 
 ```kotlin
 @Composable
@@ -119,7 +119,7 @@ fun RelayModeSettings(
 
 ## 3. Isolated lab testing with a custom Service UUID
 
-During desk development, you may want two test tablets to sync only with each other without picking up traffic from another bench. Override `serviceUuid` only in debug or test builds:
+During desk development, you may want two test devices to sync only with each other without picking up traffic from another bench. Override `serviceUuid` only in debug or test builds:
 
 ```kotlin
 val testServiceUuid = UUID.fromString("2713ffff-7268-7220-7363-6f7574696e67")
@@ -133,9 +133,9 @@ val config = HawkNetConfig(
 )
 ```
 
-## 4. Implementing a non-Android Peer (Python / Raspberry Pi / other platforms)
+## 4. Implementing a non-Android Peer (laptops, Raspberry Pi, microcontrollers, pit displays)
 
-Any BLE-capable host that supports Peripheral and Central roles with the v1 advertisement and Scan Response format can join the Mesh. (Apple iOS devices cannot advertise the way v1 requires; see [issue #23](https://github.com/FRC2713/hawk-net/issues/23) if you want to help design Apple support.) Start by implementing the primitives verified by the seven vector files in [Conformance test vectors](/hawk-net/reference/conformance/):
+Any device whose BLE stack supports both **Peripheral** (connectable advertising + GATT server) and **Central** (scanning + GATT client) roles, a custom GATT Primary Service (`RX`/`TX`, ideally with MTU negotiation up to 517; minimum 23), and legacy connectable advertising carrying the 128-bit Service UUID with a **12-byte Scan Response Service Data** payload can join the v1 Mesh. No laptop, Raspberry Pi, or other non-Android client exists yet (the ESP32 relay is in progress), and Apple iOS/iPadOS devices cannot advertise custom Scan Response Service Data through CoreBluetooth today — see [issue #23](https://github.com/FRC2713/hawk-net/issues/23) if you want to help design Apple support. Start by implementing the primitives verified by the seven vector files in [Conformance test vectors](/hawk-net/reference/conformance/):
 
 <Tabs>
   <TabItem label="Python: State Digest & Tie-break">
@@ -176,4 +176,4 @@ def bucket_index(uuid: str) -> int:
   </TabItem>
 </Tabs>
 
-Validate your functions against every JSON file in `conformance/vectors/` before testing over the air with an Android tablet running `hawk-net`.
+Validate your functions against every JSON file in `conformance/vectors/` before testing over the air with an Android device running `hawk-net`.

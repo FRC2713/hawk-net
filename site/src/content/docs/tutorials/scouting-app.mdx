@@ -40,7 +40,7 @@ This tutorial walks through adding `:hawk-net` to an Android 12+ (`minSdk 31`) J
 
 2. **Create or join an encrypted Channel.**
 
-   Joined Channels persist in Room across app restarts. On the lead tablet, let the lead scout tap a button to create a new event Channel with a random 256-bit key:
+   Joined Channels persist in Room across app restarts. On the lead device, let the lead scout tap a button to create a new event Channel with a random 256-bit key:
 
    ```kotlin
    suspend fun createEventChannel(mesh: HawkNetClient, eventName: String): HawkNetChannel {
@@ -48,7 +48,7 @@ This tutorial walks through adding `:hawk-net` to an Android 12+ (`minSdk 31`) J
    }
    ```
 
-   On scouter tablets, join using the scanned `Channel Invite` URI:
+   On scouter devices, join using the scanned `Channel Invite` URI:
 
    ```kotlin
    suspend fun joinFromQr(mesh: HawkNetClient, inviteUri: String): HawkNetChannel {
@@ -123,7 +123,7 @@ This tutorial walks through adding `:hawk-net` to an Android 12+ (`minSdk 31`) J
 
 ## Read one-shot single-Record types
 
-For single-Record types (`<= 32 KB`) where you only need the newest copy — like a scout rotation `ASSIGNMENT` or a small schedule pushed from the lead tablet — call `getLatestByType`. On a cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
+For single-Record types (`<= 32 KB`) where you only need the newest copy — like a scout rotation `ASSIGNMENT` or a small schedule pushed from the lead device — call `getLatestByType`. On a cold start, call `mesh.awaitReady()` before looking up a persisted Channel with `mesh.getChannel(channelIdHex)`:
 
 ```kotlin
 mesh.awaitReady()

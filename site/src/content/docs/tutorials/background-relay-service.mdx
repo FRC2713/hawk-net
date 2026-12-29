@@ -1,11 +1,11 @@
 ---
 title: Run a background or Backbone Relay Peer
-description: Keep HawkNet relaying with the screen off using HawkNetService, and configure plugged-in lead scout or pit tablets as Backbone Peers.
+description: Keep HawkNet relaying with the screen off using HawkNetService, and configure plugged-in lead scout or pit devices as Backbone Peers.
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
 
-Foreground-only scouting apps don't need a background service. For mentor pocket relays, dedicated pit tablets, or lead scout tablets that should keep syncing while the screen is locked, `:hawk-net` includes an opt-in `connectedDevice` Foreground Service (`HawkNetService`) along with `HawkNetRelayRole` and `HawkNetPowerMode` controls.
+Foreground-only scouting apps don't need a background service. For mentor pocket relays, dedicated pit stations, or lead scout devices that should keep syncing while the screen is locked, `:hawk-net` includes an opt-in `connectedDevice` Foreground Service (`HawkNetService`) along with `HawkNetRelayRole` and `HawkNetPowerMode` controls.
 
 ## Enable screen-off relaying with `HawkNetService`
 
@@ -95,7 +95,7 @@ Pinning an explicit `HawkNetRelayRole` replaces only the advertised `RelayWillin
 | `PREFERRED` / `NORMAL` | Matching level | `4 MB` | `512 KB` | `64` |
 | `MINIMAL` | `MINIMAL` (`0b00`) | `4 MB` | `512 KB` | `16` |
 
-For a dedicated lead scout tablet, plugged-in pit kiosk, or Relay Peer running on a battery bank, pin `BACKBONE` at startup or switch it live at runtime:
+For a dedicated lead scout device, plugged-in pit kiosk, or Relay Peer running on a battery bank, pin `BACKBONE` at startup or switch it live at runtime:
 
 ```kotlin
 // At startup:
@@ -112,13 +112,13 @@ val mesh = HawkNetClient.create(
 mesh.setRelayRole(HawkNetRelayRole.BACKBONE)
 ```
 
-Pinning `BACKBONE` scales each `RelayBufferConfig` field you left at its default (from `4 MB` / `512 KB` up to `16 MB` total / `1 MB` per Foreign Channel) and advertises `RelayWillingness.BACKBONE` (`0b11`), so nearby `NORMAL` and `MINIMAL` Peers steer foreign traffic through this tablet first.
+Pinning `BACKBONE` scales each `RelayBufferConfig` field you left at its default (from `4 MB` / `512 KB` up to `16 MB` total / `1 MB` per Foreign Channel) and advertises `RelayWillingness.BACKBONE` (`0b11`), so nearby `NORMAL` and `MINIMAL` Peers steer foreign traffic through this Peer first.
 
 ## Choose the right `HawkNetPowerMode`
 
 | Mode | Behavior | Best for |
 | --- | --- | --- |
-| `ADAPTIVE` (default) | 3-tier Adaptive Trickle (`ACTIVE` -> `QUIET` -> `IDLE`; see [Routing, Relay Buffer, and power](/hawk-net/explainers/routing-and-relay-buffer/#adaptive-trickle-power-management) for timings and all four `ACTIVE` wake triggers). | Standard scouter tablets and lead scout tablets. |
+| `ADAPTIVE` (default) | 3-tier Adaptive Trickle (`ACTIVE` -> `QUIET` -> `IDLE`; see [Routing, Relay Buffer, and power](/hawk-net/explainers/routing-and-relay-buffer/#adaptive-trickle-power-management) for timings and all four `ACTIVE` wake triggers). | Standard scouter devices and lead scout devices. |
 | `BATTERY_SAVER` | Lower radio duty cycle; advertises `MINIMAL` willingness (16 foreign pulls/session) under `AUTO` role. | All-day mentor pocket relays on phone battery. |
 | `LOW_LATENCY` | Keeps the radio in `ACTIVE` low-latency advertising and scanning continuously. | Peak throughput benchmarks or plugged-in pit kiosks. |
 
