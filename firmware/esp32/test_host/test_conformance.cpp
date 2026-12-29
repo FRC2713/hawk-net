@@ -86,7 +86,8 @@ void service_data() {
     for (const auto& c : cases("service-data.json")) {
         const auto& name = c["name"].string;
         ScanResponseData sr;
-        sr.willingness = static_cast<RelayWillingness>(c["flags"].number);
+        sr.willingness = static_cast<RelayWillingness>(c["flags"].number & 3);
+        sr.gatt_only = (c["flags"].number & 4) != 0;
         sr.peer_id = array_from_hex<PEER_ID_BYTES>(c["peerId"].string);
         sr.state_digest = array_from_hex<STATE_DIGEST_BYTES>(c["stateDigest"].string);
         check(hex(encode_scan_response(sr)) == c["serviceData"].string, "encode serviceData " + name);
@@ -94,12 +95,20 @@ void service_data() {
         auto wire = from_hex(c["serviceData"].string);
         auto decoded = decode_scan_response(wire.data(), wire.size());
         check(decoded.has_value() && decoded->willingness == sr.willingness && decoded->peer_id == sr.peer_id &&
-                  decoded->state_digest == sr.state_digest,
+                  decoded->state_digest == sr.state_digest && decoded->gatt_only == sr.gatt_only,
               "decode serviceData " + name);
     }
 }
 
 void tiebreak() {
+    for (const auto& c : cases("initiator.json")) {
+        auto a = array_from_hex<PEER_ID_BYTES>(c["peerA"].string);
+        auto b = array_from_hex<PEER_ID_BYTES>(c["peerB"].string);
+        bool ga = (c["flagsA"].number & 4) != 0;
+        bool gb = (c["flagsB"].number & 4) != 0;
+        check(should_initiate(a, b, ga, gb) == (c["initiator"].string == c["peerA"].string), "initiator A");
+        check(should_initiate(b, a, gb, ga) == (c["initiator"].string == c["peerB"].string), "initiator B");
+    }
     for (const auto& c : cases("tiebreak.json")) {
         const auto& a = c["peerA"].string;
         const auto& b = c["peerB"].string;

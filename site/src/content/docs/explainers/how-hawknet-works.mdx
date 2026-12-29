@@ -19,14 +19,14 @@ The usual ways of moving data break down at events:
 
 FRC's venue rules restrict Wi-Fi, not Bluetooth. HawkNet is an open Bluetooth Low Energy (BLE) mesh protocol that moves scouting reports automatically between nearby devices, with no internet connection, no central server, and no scanning QR codes after every match.
 
-The protocol is open to **any device that speaks BLE**, which means phones, tablets, laptops, microcontrollers, pit displays, and dedicated relay boxes could all share the same venue Mesh. In this alpha release, the **Android 12+** library and [HawkNet Relay](https://github.com/FRC2713/hawk-net/blob/main/android/relay/README.md) app run today, a standalone [ESP32 relay box](https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32) is in progress, and ports to laptops, pit displays, and iOS are open to build.
+The protocol is open to **any device that speaks BLE**. That means phones, tablets, laptops, microcontrollers, pit displays, and dedicated relay boxes could all share the same venue Mesh. In this alpha release, the **Android 12+** library and [HawkNet Relay](https://github.com/FRC2713/hawk-net/blob/main/android/relay/README.md) app run today. A standalone [ESP32 relay box](https://github.com/FRC2713/hawk-net/tree/main/firmware/esp32) is in progress. The [Swift package and relay app](https://github.com/FRC2713/hawk-net/tree/main/apple) for iOS, iPadOS and macOS are experimental. Physical Bluetooth testing is pending.
 
 ## Bluetooth Low Energy and State Digests
 
 <MediaFigure
   src="images/explainer/1-ble-advertising.gif"
   alt="Phones, tablets, a relay, and a pit display broadcasting short Bluetooth announcements and syncing when their data differs"
-  caption="Peers advertise a 12-byte Scan Response with their Peer ID and 7-byte State Digest. Matching Peers stay quiet; mismatched Peers open a Sync Session."
+  caption="Peers share a 12-byte Beacon through advertising or a Bluetooth read with their Peer ID and 7-byte State Digest. Matching Peers stay quiet; mismatched Peers open a Sync Session."
 />
 
 Bluetooth Low Energy (BLE) is the low-power radio inside phones, tablets, laptops, wireless earbuds, smartwatches, and small microcontrollers. It needs no router, no password, and no internet. Two devices just have to be close enough to hear each other, which indoors in a crowded arena is usually tens of meters at most.
@@ -86,7 +86,7 @@ Peers set aside a limited **Relay Buffer** for other teams' Records and drop for
 2. Keep the scouting app open and Bluetooth turned on.
 3. Scout matches. Reports reach the strategy team's devices automatically, within seconds when Peers are nearby or whenever someone walks past the pits.
 
-*(Alpha release `v1.0.0-alpha.3`: today's scouting library and HawkNet Relay app run on Android 12 and up. A dedicated ESP32 relay is in progress so teams could leave a cheap box in the stands or pits, and ports for laptops and other BLE hardware are open to build. iPhone and iPad aren't supported yet because Apple doesn't let apps broadcast the 12-byte hello protocol v1 uses. Help design a solution in [issue #23](https://github.com/FRC2713/hawk-net/issues/23).)*
+*(Alpha release `v1.0.0-alpha.3`: today's scouting library and HawkNet Relay app run on Android 12 and up. A dedicated ESP32 relay is in progress so teams could leave a cheap box in the stands or pits, and ports for laptops and other BLE hardware are open to build.)*
 
 ## Want to go deeper?
 

@@ -188,7 +188,7 @@ void PeerScheduler::on_peer_seen(
     int8_t rssi,
     int64_t now_ms,
     const StateDigest& local_digest) {
-    if (scan.peer_id == local_peer_id_) return;
+    if (scan.peer_id == local_peer_id_ || scan.gatt_only) return;
 
     auto it = peers_.find(scan.peer_id);
     bool is_new = (it == peers_.end());

@@ -15,7 +15,8 @@ std::array<uint8_t, SCAN_RESP_PAYLOAD_BYTES> encode_scan_response(const ScanResp
 std::optional<ScanResponseData> decode_scan_response(const uint8_t* data, size_t len);
 
 // Deterministic Pairwise-Hash tie-breaking (PROTOCOL.md Section 2)
-bool should_initiate(const PeerId& local_peer_id, const PeerId& remote_peer_id);
+bool should_initiate(const PeerId& local_peer_id, const PeerId& remote_peer_id,
+                     bool local_gatt_only = false, bool remote_gatt_only = false);
 
 // Digests and bucket hashing (PROTOCOL.md Sections 2 & 6)
 StateDigest compute_state_digest(std::vector<std::string> uuids);

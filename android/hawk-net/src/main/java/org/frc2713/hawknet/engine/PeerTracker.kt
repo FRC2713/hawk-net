@@ -22,6 +22,7 @@ internal class TrackedPeer(
     @Volatile var remoteSubscribedChannelIds: Set<String> = emptySet(),
     @Volatile var linkHealth: PeerLinkHealth = PeerLinkHealth(),
     @Volatile var relayWillingness: RelayWillingness = RelayWillingness.NORMAL,
+    @Volatile var isGattOnly: Boolean = false,
     @Volatile var mismatchSinceMs: Long? = null,
     @Volatile var lastDigestResetMs: Long = 0L,
 ) {
@@ -32,7 +33,8 @@ internal class TrackedPeer(
     @Volatile var lastCompletedMs: Long? = null
 
     /** Cached result of `HawkNetProtocol.shouldInitiate(localPeerIdHex, peerIdHex)`; both IDs are immutable. */
-    fun weInitiate(localPeerIdHex: String): Boolean {
+    fun weInitiate(localPeerIdHex: String, localGattOnly: Boolean = false): Boolean {
+        if (localGattOnly != isGattOnly) return localGattOnly && peerIdHex != localPeerIdHex
         cachedWeInitiate?.let { return it }
         return HawkNetProtocol.shouldInitiate(localPeerIdHex, peerIdHex).also { cachedWeInitiate = it }
     }
@@ -60,6 +62,7 @@ internal class PeerTracker(
     private val localPeerIdHex: String,
     private val maxPeers: Int = DEFAULT_MAX_PEERS,
     private val digestResetCooldownMs: Long = DEFAULT_DIGEST_RESET_COOLDOWN_MS,
+    private val localGattOnly: Boolean = false,
 ) {
     private val peers = ConcurrentHashMap<String, TrackedPeer>()
     private val capacityLock = Any()
@@ -122,6 +125,7 @@ internal class PeerTracker(
         willingness: RelayWillingness,
         localDigestHex: String,
         nowMs: Long,
+        gattOnly: Boolean = false,
     ): PeerAdvertisementUpdate {
         val mismatched = localDigestHex.isNotEmpty() && digestHex != localDigestHex
         val existing = peers[peerIdHex] ?: run {
@@ -133,6 +137,7 @@ internal class PeerTracker(
                 lastSeenMs = nowMs,
                 remoteSubscribedChannelIds = remoteSubscribedByAddress[address].orEmpty(),
                 relayWillingness = willingness,
+                isGattOnly = gattOnly,
                 mismatchSinceMs = if (mismatched) nowMs else null,
             )
             val insertedOrExisting = synchronized(capacityLock) {
@@ -189,7 +194,8 @@ internal class PeerTracker(
             val addressChanged = !existing.isSyncing && existing.address != address
             val structuralChange = digestChanged ||
                 addressChanged ||
-                existing.relayWillingness != willingness
+                existing.relayWillingness != willingness || existing.isGattOnly != gattOnly
+            existing.isGattOnly = gattOnly
             if (!existing.isSyncing) {
                 existing.address = address
             }
@@ -327,7 +333,7 @@ internal class PeerTracker(
                     mismatchElapsedMs < config.backboneDeferralWindowMs
                 peer.digestHex != localDigestHex &&
                     peer.digestHex != peer.lastSyncedRemoteDigestHex &&
-                    peer.weInitiate(localPeerIdHex) &&
+                    peer.weInitiate(localPeerIdHex, localGattOnly) &&
                     pastCooldown &&
                     !batching &&
                     !deferredByBackbone
@@ -356,7 +362,7 @@ internal class PeerTracker(
                 digestHex = p.digestHex,
                 isInSync = p.digestHex == localDigestHex,
                 isSyncing = p.isSyncing,
-                weInitiate = p.weInitiate(localPeerIdHex),
+                weInitiate = p.weInitiate(localPeerIdHex, localGattOnly),
                 lastSeenMs = p.lastSeenMs,
                 relayWillingness = p.relayWillingness,
             )

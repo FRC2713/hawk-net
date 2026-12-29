@@ -83,8 +83,8 @@ class HawkNetProtocolTest {
             assertEquals(wireValue, decodedDefault.flags)
             assertEquals(willingness, decodedDefault.relayWillingness)
 
-            // Non-zero reserved bits (bits 2..3 = 0b1100 = 0x0C) are preserved and do not affect willingness decoding
-            val flagsWithReserved = HawkNetProtocol.encodeScanFlags(willingness, reservedFlags = 0x0C)
+            // GATT-only (bit 2) plus reserved bit 3 are preserved and do not affect willingness decoding
+            val flagsWithReserved = HawkNetProtocol.encodeScanFlags(willingness, gattOnly = true, reservedFlags = 0x08)
             val encodedReserved = HawkNetProtocol.encodeServiceData(
                 peerIdBytes = peerId,
                 stateDigest = digest,
@@ -96,6 +96,8 @@ class HawkNetProtocolTest {
             assertEquals(HawkNetProtocol.PROTOCOL_VERSION, decodedReserved.protocolVersion)
             assertEquals(0x0C or wireValue, decodedReserved.flags)
             assertEquals(willingness, decodedReserved.relayWillingness)
+            assertTrue(decodedReserved.isGattOnly)
+            assertFalse(decodedDefault.isGattOnly)
         }
     }
 
@@ -554,5 +556,38 @@ class HawkNetProtocolTest {
         } catch (_: IllegalArgumentException) {
             // expected
         }
+    }
+
+    @Test
+    fun beaconReadResponseServesSameBytesAsServiceDataAndHonorsOffset() {
+        val beacon = HawkNetProtocol.encodeServiceData(
+            peerIdBytes = HawkNetProtocol.fromHex("a1b2c3d4"),
+            stateDigest = HawkNetProtocol.computeStateDigest(listOf("uuid-1")),
+            flags = HawkNetProtocol.encodeScanFlags(RelayWillingness.NORMAL, gattOnly = true),
+        )
+        assertArrayEquals(beacon, HawkNetProtocol.beaconReadResponse(beacon, 0))
+        assertArrayEquals(beacon.copyOfRange(5, 12), HawkNetProtocol.beaconReadResponse(beacon, 5))
+        assertArrayEquals(ByteArray(0), HawkNetProtocol.beaconReadResponse(beacon, 12))
+        assertNull(HawkNetProtocol.beaconReadResponse(beacon, 13))
+        assertNull(HawkNetProtocol.beaconReadResponse(beacon, -1))
+        assertEquals(0x15, beacon[0].toInt() and 0xFF)
+    }
+
+    @Test
+    fun gattOnlyPeerInitiatesRegardlessOfPairwiseHash() {
+        // Pairwise-Hash alone picks 00000002 for this pair.
+        assertTrue(HawkNetProtocol.shouldInitiate("00000002", "00000001"))
+        assertFalse(HawkNetProtocol.shouldInitiate("00000001", "00000002"))
+
+        // 00000001 is GATT-only, 00000002 is not: the GATT-only Peer initiates.
+        assertTrue(HawkNetProtocol.shouldInitiate("00000001", "00000002", localGattOnly = true, remoteGattOnly = false))
+        assertFalse(HawkNetProtocol.shouldInitiate("00000002", "00000001", localGattOnly = false, remoteGattOnly = true))
+
+        // Both GATT-only: Pairwise-Hash again.
+        assertTrue(HawkNetProtocol.shouldInitiate("00000002", "00000001", localGattOnly = true, remoteGattOnly = true))
+        assertFalse(HawkNetProtocol.shouldInitiate("00000001", "00000002", localGattOnly = true, remoteGattOnly = true))
+
+        // Never with ourselves.
+        assertFalse(HawkNetProtocol.shouldInitiate("00000001", "00000001", localGattOnly = true, remoteGattOnly = false))
     }
 }

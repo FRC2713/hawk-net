@@ -1,6 +1,8 @@
 # HawkNet v1.0.0-alpha.3 integration guide for AI coding assistants
 
-HawkNet (`FRC2713/hawk-net`) is an open, offline Bluetooth Low Energy (BLE) gossip Mesh protocol designed so any BLE-capable device (phones, tablets, laptops, microcontrollers, pit displays, or dedicated relays) can join one shared venue Mesh, with FRC scouting as the primary use case. This guide covers the Android 12+ (`minSdk 31`) reference library (`v1.0.0-alpha.3` pre-release) — the first full client implementation. All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels, and non-member Peers automatically relay opaque Envelopes through a bounded Relay Buffer. *(An ESP32 relay node is in progress; iOS/iPadOS is not supported yet due to CoreBluetooth advertising restrictions, and no laptop or other port exists yet.)*
+HawkNet (`FRC2713/hawk-net`) is an open, offline Bluetooth Low Energy (BLE) gossip Mesh protocol designed so any BLE-capable device (phones, tablets, laptops, microcontrollers, pit displays, or dedicated relays) can join one shared venue Mesh, with FRC scouting as the primary use case. This guide covers the Android 12+ (`minSdk 31`) reference library (`v1.0.0-alpha.3` pre-release) — the first full client implementation. All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels, and non-member Peers automatically relay opaque Envelopes through a bounded Relay Buffer. *(An ESP32 relay node is in progress; the experimental Swift package for Apple platforms is documented in apple/README.md.)*
+
+Discovery uses a 12-byte Beacon in Scan Response Service Data or the read-only BEACON characteristic. GATT-only Peers set flag 0x04 and initiate toward Service Data Peers. Use Pairwise-Hash when both use the same mode.
 
 ## 1. Gradle setup (JitPack)
 

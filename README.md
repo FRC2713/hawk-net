@@ -9,7 +9,7 @@ Every participating device (called a **Peer**) shares one venue-wide **Mesh** an
 > **Alpha release (`v1.0.0-alpha.3`): what runs today**
 > - **Working today:** The `:hawk-net` library and the [HawkNet Relay](android/relay/README.md) app, both on Android 12+ (`minSdk 31`).
 > - **In progress and open to build:** A roughly $38, no-soldering [ESP32-S3 relay box](firmware/esp32/README.md) designed to sit on a pit table or in the stands and keep a mesh path open without tying up anyone's phone, plus future ports to laptops, pit displays, and other BLE hardware.
-> - **Not supported yet:** iPhone and iPad, because Apple's CoreBluetooth doesn't let apps broadcast the 12-byte Scan Response Service Data protocol v1 uses (see [#23](https://github.com/FRC2713/hawk-net/issues/23)).
+> - **Experimental:** The [Swift package and relay app](https://github.com/FRC2713/hawk-net/tree/main/apple) for iOS, iPadOS and macOS are experimental. Physical Bluetooth testing is pending.
 
 **Launch page:** [frc2713.github.io/hawk-net](https://frc2713.github.io/hawk-net/) · **Documentation:** [frc2713.github.io/hawk-net/docs/](https://frc2713.github.io/hawk-net/docs/) (quickstart, tutorials, explainers, API reference, and wire spec). New to Bluetooth or mesh networks? Start with [How HawkNet works](https://frc2713.github.io/hawk-net/explainers/how-hawknet-works/) (or [docs/explainer.md](docs/explainer.md)).
 
@@ -20,7 +20,7 @@ Every participating device (called a **Peer**) shares one venue-wide **Mesh** an
 - **Help test the HawkNet Relay app (Android 12+):** [HawkNet Relay](android/relay/README.md) turns a mentor's phone, parent's phone, or spare Android tablet into a **Relay Peer** that carries every team's encrypted reports across the venue. It has no internet permission and can't read any team's data. Before Google Play lets us list it publicly, we need at least 12 testers opted in for 14 days in a row. See [how to help test](android/relay/README.md#help-test-the-app).
 - **Add HawkNet to your Android scouting app:** Use the [Quickstart](#quickstart) below (or our [docs quickstart](https://frc2713.github.io/hawk-net/getting-started/quickstart/)) to add the Android 12+ library (`v1.0.0-alpha.3`) through JitPack.
 - **Help build the ESP32 relay hardware (in progress):** [firmware/esp32](firmware/esp32/README.md) is a roughly $38, no-soldering, battery-powered ESP32-S3 Relay Peer designed to sit on a pit table or in the stands so a team can keep a mesh path open without tying up anyone's phone. Come help bring it onto hardware.
-- **Port HawkNet to another platform (or help solve iOS):** Any BLE stack that supports both Peripheral and Central roles, a custom GATT service, and connectable advertising with a 12-byte Scan Response Service Data payload could join the v1 Mesh, opening the door to laptops, pit displays, Raspberry Pis, and other microcontrollers. Start with [PROTOCOL.md](PROTOCOL.md) and the [conformance test vectors](conformance/README.md). Solving iOS would let every phone in the stands help carry data. Apple currently restricts Scan Response Service Data, so we'd love help designing an iOS-friendly solution in [#23](https://github.com/FRC2713/hawk-net/issues/23).
+- **Port HawkNet to another platform:** Implement Central and Peripheral roles, advertise the Primary Service UUID and supply the Beacon through Service Data or GATT. See [the protocol](PROTOCOL.md) and [shared vectors](conformance/README.md).
 
 ## Quickstart
 
@@ -77,8 +77,8 @@ Every **Peer** (any BLE-capable device running HawkNet) acts as both a BLE Perip
 
 ![A hub-and-spoke network failing when its router goes down, next to a mesh that routes around a missing device](docs/images/explainer/2-star-vs-mesh.gif)
 
-- **Digest-gated discovery.** Each Peer advertises a short 7-byte **State Digest** (a fingerprint of its stored Record UUIDs). When two nearby Peers have the same digest, they skip connecting altogether.
-- **Collision-free scheduling.** When digests differ, deterministic **Pairwise-Hash tie-breaking** picks one Peer to connect so both Peers don't collide trying to call each other at once. When several Peers are nearby, the scheduler prioritizes healthy same-Channel Peers first, then ranks candidates by signal strength (RSSI), reliability, throughput, and **Relay Willingness**.
+- **Digest-gated discovery.** Each Peer shares a 7-byte **State Digest** in its Beacon. Matching digests skip the Sync Session. Apple Peers may need a connection to read the Beacon first.
+- **Collision-free scheduling.** A GATT-only Peer initiates toward a standard Peer. When both use the same discovery mode, **Pairwise-Hash tie-breaking** selects the initiator. When several Peers are nearby, the scheduler prioritizes healthy same-Channel Peers first, then ranks candidates by signal strength (RSSI), reliability, throughput, and **Relay Willingness**.
 - **End-to-end encrypted Channels.** Records are compressed with raw DEFLATE and encrypted with AES-256-GCM using a 256-bit Channel key. Immutable **Envelope** fields are bound as Additional Authenticated Data (AAD), so non-member Peers can relay Envelopes using only an opaque 8-byte `channelId` without reading or tampering with them.
 - **Two-tier storage.** Your own **Subscribed Channel** Records are stored durably and transfer first with no cap. Other teams' **Foreign Channel** Records live in a bounded, role-scaled **Relay Buffer** (see [PROTOCOL.md §7](PROTOCOL.md#7-relay-buffer-guardrails-and-anti-loop-termination)) that evicts lower-ranked entries first (LRU within the same `encounterScore`).
 - **Anti-loop convergence.** As soon as a Peer stores new Records, its State Digest changes so nearby Peers pull them onward. Anti-loop tracking prevents reconnect loops when Relay Buffer limits leave two Peers with unequal digests.
@@ -116,7 +116,7 @@ hawk-net/
 └── LICENSE                 # MIT License
 ```
 
-The Android library and Relay app are the first working implementations. The [ESP32 firmware](firmware/esp32/README.md) is an in-progress C++ Relay Peer designed to give teams a cheap standalone box they can leave in the stands or pits. Help build it, or port the protocol to laptops, pit displays, or other BLE hardware. Apple / iOS support isn't available yet and is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).
+The Android library and Relay app are the first working implementations. The [ESP32 firmware](firmware/esp32/README.md) is an in-progress C++ Relay Peer designed to give teams a cheap standalone box they can leave in the stands or pits. Help build it or port the protocol to laptops, pit displays, or other BLE hardware. See [Apple development and testing](apple/README.md).
 
 ## Building and testing locally
 
