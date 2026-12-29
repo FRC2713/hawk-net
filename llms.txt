@@ -1,4 +1,4 @@
-# HawkNet v1.0.0-alpha.2 integration guide for AI coding assistants
+# HawkNet v1.0.0-alpha.3 integration guide for AI coding assistants
 
 HawkNet (`FRC2713/hawk-net`) is an open-source, offline BLE peer-to-peer encrypted gossip Mesh library for Android (`minSdk 31`, Android 12+). All teams at an FRC venue share one BLE Mesh while each team's data stays end-to-end encrypted inside AES-256-GCM Channels. Non-member Peers automatically relay opaque Envelopes through a bounded Relay Buffer.
 
@@ -20,13 +20,13 @@ Add dependencies to your app's `build.gradle.kts` (only `:hawk-net` is required)
 
 ```kotlin
 dependencies {
-    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.2")
+    implementation("com.github.FRC2713.hawk-net:hawk-net:v1.0.0-alpha.3")
 
     // Optional Jetpack Compose status badge, inspector sheet, and QR Channel Invite dialogs
-    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.2")
+    implementation("com.github.FRC2713.hawk-net:hawk-net-ui:v1.0.0-alpha.3")
 
     // Optional opportunistic HTTPS uplink and HTTP / The Blue Alliance (TBA) downlink bridge
-    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.2")
+    implementation("com.github.FRC2713.hawk-net:hawk-net-bridge:v1.0.0-alpha.3")
 }
 ```
 
@@ -142,7 +142,7 @@ val matchReports by remember(channel) {
 }.collectAsStateWithLifecycle(initialValue = emptyList())
 ```
 
-Read a persisted Channel and the newest single-Record entry (such as a scout assignment or a small `<= 32 KB` schedule) from a coroutine. (`joinedChannels` is ordered by `joinedAtMs` ascending; persist the active `channelIdHex` and look it up with `getChannel(...)` if your app supports multiple Channels. For TBA schedules chunked into multiple `SCHEDULE` Records by `HawkNetDownlinkBridge`, observe all `SCHEDULE` Records via `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays instead of calling `getLatestByType`.)
+Read a persisted Channel and the newest single-Record entry (such as a scout assignment or a small `<= 32 KB` schedule) from a coroutine. (`joinedChannels` is ordered by `joinedAtMs` ascending; persist the active `channelIdHex` and look it up with `getChannel(...)` if your app supports multiple Channels. For TBA schedules chunked into multiple `SCHEDULE` Records by `HawkNetDownlinkBridge`, observe all `SCHEDULE` Records via `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the JSON arrays by match key, keeping the entry from the Record with the newest `createdAtMs`, instead of calling `getLatestByType`.)
 
 ```kotlin
 mesh.awaitReady()
@@ -152,15 +152,15 @@ val latestAssignment = channel?.getLatestByType(RecordTypes.ASSIGNMENT)
 
 ### API errors, persistence, and threading
 
-After `mesh.close()`, only `mesh.start()` fails (`HawkNetStartResult.Failure(CLIENT_CLOSED)`); do not use Channel handles after `close()`, and only call `HawkNetClient.create(...)` again for the same `serviceUuid` after `close()`.
+After `mesh.close()`, `mesh.start()` returns `HawkNetStartResult.Failure(CLIENT_CLOSED)`, and calls on its Channel handles are unsupported, with undefined behavior. Only call `HawkNetClient.create(...)` again for the same `serviceUuid` after `close()`.
 
 | Call | `suspend`? | Persistence / Idempotency | Throws |
 | --- | --- | --- | --- |
 | `HawkNetClient.create(context, config)` | No | Process singleton per `serviceUuid` (re-creatable only after `close()`) | `IllegalStateException` if another live client holds the same `serviceUuid`. |
 | `mesh.createChannel(name)` | Yes | **Not idempotent** — generates a fresh 256-bit key and persists a new Channel each call. | — |
-| `mesh.joinChannel(passphrase, name)` / `joinChannel(keyBytes, name)` | Yes | **Idempotent** by `channelIdHex` (updates non-blank `name`, returns an equal handle). | `IllegalArgumentException` if passphrase `< 12` trimmed chars or `< 4` distinct non-whitespace chars, or `keyBytes.size != 32`. |
+| `mesh.joinChannel(passphrase, name)` / `joinChannel(keyBytes, name)` | Yes | **Idempotent** by `channelIdHex` (updates non-blank `name`; the returned handle equals the old one only if `name` is unchanged). | `IllegalArgumentException` if passphrase `< 12` trimmed chars or `< 4` distinct non-whitespace chars, or `keyBytes.size != 32`. |
 | `mesh.joinFromUri(uri)` | Yes | **Idempotent** by `channelIdHex` (returns an equal handle). | `IllegalArgumentException` on malformed `hawknet://v1/channel?...` URI. |
-| `channel.publish(recordType, jsonPayload, uuid, ttlSec)` | Yes | Immutable once stored; works even while BLE is stopped (syncs on next `start()`). | `IllegalArgumentException` if `recordType` blank / `> 64` UTF-8 bytes, `jsonPayload > 32,768` UTF-8 bytes, or `ttlSec < 0`; `DuplicateRecordException` (`IllegalStateException`) if `uuid` already exists; `IllegalStateException` after `leave()`. |
+| `channel.publish(recordType, jsonPayload, uuid, ttlSec)` | Yes | Immutable once stored; works even while BLE is stopped (syncs on next `start()`). | `IllegalArgumentException` if `recordType` blank / `> 64` UTF-8 bytes, `uuid > 64` UTF-8 bytes, `jsonPayload > 32,768` UTF-8 bytes, or `ttlSec < 0`; `DuplicateRecordException` (`IllegalStateException`) if `uuid` already exists; `IllegalStateException` after `leave()`. |
 | `channel.getLatestByType(recordType)` / `clearLocalRecords()` / `leave()` | Yes | `leave()` deletes the Channel key and its local Records; `clearLocalRecords()` clears local Records only. | — |
 | `channel.toInviteUri()` | No | Returns `hawknet://v1/channel?k=...&name=...`. | `IllegalStateException` after `leave()`. |
 
@@ -251,7 +251,7 @@ HawkNetService.start(
 HawkNetService.stop(this)
 ```
 
-Observe `HawkNetService.state` or `HawkNetService.lastError` to detect Android 14+ foreground-start failures (on failure, `HawkNetService.isRunning` resets to `false`, `state` becomes `Failed`, and `lastError` holds the exception). Register `HawkNetService.setClientProvider { ctx -> ... }` in `Application.onCreate()` if the OS may restart the service after process death (`START_STICKY`).
+Observe `HawkNetService.state` or `HawkNetService.lastError` to detect Android 14+ foreground-start failures (on failure, `HawkNetService.isRunning` resets to `false`, `state` becomes `HawkNetServiceState.Error`, and `lastError` holds the exception). Register `HawkNetService.setClientProvider { ctx -> ... }` in `Application.onCreate()` if the OS may restart the service after process death (`START_STICKY`).
 
 ## 5. Optional Internet Bridge (`:hawk-net-bridge`)
 

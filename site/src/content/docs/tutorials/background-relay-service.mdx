@@ -73,7 +73,7 @@ Foreground-only scouting apps do not need a background service. For mentor pocke
 | `HawkNetService.stop()` called while backgrounded | Service stops `mesh` cleanly and removes the notification |
 | `HawkNetService.stop()` called while foregrounded | Call `mesh.start()` again if the foreground Activity should keep syncing |
 
-`isRunning` flips to `true` synchronously when `start()` is called. If Android 14+ blocks foreground service startup, `isRunning` resets to `false`, `HawkNetService.state` becomes `Failed`, and `HawkNetService.lastError` holds the exception.
+`isRunning` flips to `true` synchronously when `start()` is called. If Android 14+ blocks foreground service startup, `isRunning` resets to `false`, `HawkNetService.state` becomes `HawkNetServiceState.Error`, and `HawkNetService.lastError` holds the exception.
 
 If the OS restarts `HawkNetService` after process death (`START_STICKY`) without an attached Activity, register `HawkNetService.setClientProvider { ctx -> (ctx.applicationContext as ScoutingApplication).mesh }` in `Application.onCreate()` (you can also bind/unbind an existing client manually with `attachClient` / `detachClient`).
 </Aside>
