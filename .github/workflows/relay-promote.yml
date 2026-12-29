@@ -1,0 +1,90 @@
+name: Relay promote
+
+# Moves a HawkNet Relay build that is already on Google Play to another track.
+# relay-release.yml can't do this: it uploads the bundle again, and Play accepts each
+# version code only once.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Relay version already on Play, such as 1.0.5
+        type: string
+        required: true
+      from:
+        description: Track the build is on now
+        type: string
+        default: internal
+      to:
+        description: Track to promote it to (alpha is Play's default closed track)
+        type: string
+        default: alpha
+      dry_run:
+        description: List the tracks and check the change without publishing it
+        type: boolean
+        default: true
+
+concurrency:
+  group: relay-release
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    environment: play-store
+    permissions:
+      id-token: write # sign in to Google Cloud with Workload Identity Federation
+    steps:
+      - name: Authenticate to Google Cloud
+        id: gcp
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+
+      - name: Promote
+        env:
+          TOKEN: ${{ steps.gcp.outputs.access_token }}
+          VERSION: ${{ inputs.version }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          api() { # method, path, optional JSON body
+            curl -sS --fail-with-body -X "$1" -H "Authorization: Bearer $TOKEN" \
+              -H "Content-Type: application/json" --data "${3-}" \
+              "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/org.frc2713.hawknet.relay/edits$2"
+          }
+
+          [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || fail "Bad version '$VERSION'"
+          code=$((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
+
+          edit=$(api POST "" '{}' | jq -er .id)
+          tracks=$(api GET "/$edit/tracks")
+          echo "Tracks on Play now:"
+          jq -r '.tracks[] | .track as $t | (.releases // [])[] | "  \($t): \(.name // "-") codes=\((.versionCodes // []) | join(",")) \(.status)"' <<<"$tracks"
+
+          jq -e --arg t "$TO" 'any(.tracks[]; .track == $t)' <<<"$tracks" >/dev/null \
+            || fail "No track '$TO'. Tracks: $(jq -r '[.tracks[].track] | join(", ")' <<<"$tracks")"
+          release=$(jq -ce --arg t "$FROM" --arg c "$code" \
+            'first(.tracks[] | select(.track == $t) | (.releases // [])[] | select((.versionCodes // []) | index($c)))' \
+            <<<"$tracks") || fail "Version code $code is not on '$FROM'"
+          jq -e --arg t "$TO" --argjson c "$code" \
+            'all(.tracks[] | select(.track == $t) | (.releases // [])[] | (.versionCodes // [])[]; tonumber < $c)' \
+            <<<"$tracks" >/dev/null || fail "'$TO' already has version code $code or newer"
+
+          body=$(jq -c --arg t "$TO" --arg c "$code" \
+            '{track: $t, releases: [{name, releaseNotes, versionCodes: [$c], status: "completed"} | with_entries(select(.value != null))]}' \
+            <<<"$release")
+          api PUT "/$edit/tracks/$TO" "$body"
+          api POST "/$edit:validate"
+
+          if [[ "$DRY_RUN" == true ]]; then
+            api DELETE "/$edit"
+            echo "Dry run: nothing was published."
+          else
+            api POST "/$edit:commit"
+            echo "Promoted $VERSION ($code) from $FROM to $TO."
+          fi

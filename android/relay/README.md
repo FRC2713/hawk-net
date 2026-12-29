@@ -55,7 +55,7 @@ Environment variable equivalents: `HAWKNET_KEYSTORE_FILE`, `HAWKNET_KEYSTORE_PAS
 
 ### Automatic Play Store releases
 
-Pushing a `relay-v<x.y.z>` tag triggers `.github/workflows/relay-release.yml`. The workflow runs tests, builds a signed AAB and APK, uploads the AAB to Google Play's **internal** track, and attaches both files to a GitHub Release. The tag sets `versionName`, and `versionCode` is calculated as `major*10000 + minor*100 + patch` (so `relay-v1.0.4` becomes code `10004`). To promote a build, use Play Console or dispatch the workflow manually on the tag and choose a track.
+Pushing a `relay-v<x.y.z>` tag triggers `.github/workflows/relay-release.yml`. The workflow runs tests, builds a signed AAB and APK, uploads the AAB to Google Play's **internal** track, and attaches both files to a GitHub Release. The tag sets `versionName`, and `versionCode` is calculated as `major*10000 + minor*100 + patch` (so `relay-v1.0.4` becomes code `10004`). To promote a build, use the Play Console, or run `.github/workflows/relay-promote.yml` by hand with the version and the target track. It moves the uploaded build without rebuilding it, and it only does a dry run unless you turn that off. Play's default closed track is called `alpha` there.
 
 The workflow reads these secrets from the `play-store` GitHub environment:
 
