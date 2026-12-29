@@ -69,7 +69,7 @@ Foreground-only scouting apps don't need a background service. For mentor pocket
 | State | Who owns `start()` / `stop()` |
 | --- | --- |
 | Activity foreground, service off | `Activity.onStart()` / `Activity.onStop()` |
-| Service running (screen on or off) | `HawkNetService` — skip `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true` |
+| Service running (screen on or off) | `HawkNetService` (skip `mesh.stop()` in `onStop()` while `HawkNetService.isRunning.value` is `true`) |
 | `HawkNetService.stop()` called while backgrounded | Service stops `mesh` cleanly and removes the notification |
 | `HawkNetService.stop()` called while foregrounded | Call `mesh.start()` again if the foreground Activity should keep syncing |
 

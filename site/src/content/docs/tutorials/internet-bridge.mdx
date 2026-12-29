@@ -37,7 +37,7 @@ The built-in, zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) incl
 
 2. **Start Mode A (decrypted team Records) or Mode B (blind encrypted Envelopes).**
 
-   **Mode A: Decrypted team Records** — best for uploading your team's own scouting reports to your analytics server. It retries failures automatically with exponential backoff and reports `UplinkResult.lastError`, `lastErrorStatusCode`, and `lastErrorBody` through `onResult` / `onError`:
+   **Mode A: Decrypted team Records.** Best for uploading your team's own scouting reports to your analytics server. It retries failures automatically with exponential backoff and reports `UplinkResult.lastError`, `lastErrorStatusCode`, and `lastErrorBody` through `onResult` / `onError`:
 
    ```kotlin
    uplink.startDecryptedUplink(
@@ -52,7 +52,7 @@ The built-in, zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) incl
    )
    ```
 
-   **Mode B: Blind encrypted Envelopes** — zero decryption; works for both Subscribed Channels and foreign Relay Buffer Envelopes:
+   **Mode B: Blind encrypted Envelopes.** Zero decryption, working for both Subscribed Channels and foreign Relay Buffer Envelopes:
 
    ```kotlin
    uplink.startBlindEnvelopeUplink(
@@ -72,7 +72,7 @@ The built-in, zero-dependency HTTP client (`UrlConnectionBridgeHttpClient`) incl
 
 ## Pull The Blue Alliance schedules into the Mesh (Downlink)
 
-`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and in-process content deduplication (note that downlink deduplication resets across process restarts). Because a full 100-match TBA schedule is ~55 KB (above the 32 KB per-Record limit), `HawkNetDownlinkBridge` splits JSON arrays into multiple valid JSON-array `SCHEDULE` Records, each `<= 32,768` bytes (`tbaMatchesParser()` / `chunkedJsonArrayParser()`). Observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the parsed match arrays by match key — keeping the entry from the Record with the newest `createdAtMs` so later polls override older chunks — instead of calling `getLatestByType`. Non-cancellation errors go to `onError` without stopping the polling coroutine.
+`HawkNetDownlinkBridge` polls an HTTP JSON endpoint with `ETag` / `If-None-Match` caching and in-process content deduplication (note that downlink deduplication resets across process restarts). Because a full 100-match TBA schedule is ~55 KB (above the 32 KB per-Record limit), `HawkNetDownlinkBridge` splits JSON arrays into multiple valid JSON-array `SCHEDULE` Records, each `<= 32,768` bytes (`tbaMatchesParser()` / `chunkedJsonArrayParser()`). Instead of calling `getLatestByType`, observe all `SCHEDULE` Records with `observeRecordsByType(RecordTypes.SCHEDULE)` and merge the parsed match arrays by match key, keeping the entry from the Record with the newest `createdAtMs` so later polls override older chunks. Non-cancellation errors go to `onError` without stopping the polling coroutine.
 
 ```kotlin
 import org.frc2713.hawknet.bridge.DownlinkConfig

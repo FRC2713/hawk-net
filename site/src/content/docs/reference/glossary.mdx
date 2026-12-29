@@ -22,8 +22,8 @@ Use these canonical terms consistently across code, specs, docs, and UI. The **A
 | Term | Definition | Avoid |
 | --- | --- | --- |
 | **Channel** | An encrypted logical set of Records within the shared Mesh whose payloads can only be read by Peers holding its 256-bit key, while non-member Peers relay the opaque Envelopes. | Topic, room, namespace, group, team |
-| **Subscribed Channel / Foreign Channel** | A **Subscribed Channel** (also called *joined* or *member* in API/prose) is a Channel whose 256-bit key this Peer holds; its Records are decrypted and stored durably. A **Foreign Channel** is any other Channel whose opaque Envelopes this Peer relays without the key. | — |
-| **Channel ID (`channelId`)** | An opaque 8-byte hash (`SHA-256("hawknet-v1-channel-id:" \|\| keyBytes)[0..8]`) used inside Sync Sessions for per-Channel deduplication and quotas without revealing team numbers or Channel names. | — |
+| **Subscribed Channel / Foreign Channel** | A **Subscribed Channel** (also called *joined* or *member* in API/prose) is a Channel whose 256-bit key this Peer holds; its Records are decrypted and stored durably. A **Foreign Channel** is any other Channel whose opaque Envelopes this Peer relays without the key. | None |
+| **Channel ID (`channelId`)** | An opaque 8-byte hash (`SHA-256("hawknet-v1-channel-id:" \|\| keyBytes)[0..8]`) used inside Sync Sessions for per-Channel deduplication and quotas without revealing team numbers or Channel names. | None |
 | **Channel Invite** | A shareable URI or QR payload (`hawknet://v1/channel?...`) containing a Channel's key and optional label so another Peer can join the Channel. | Join code, invite link, pairing token |
 | **Relay Buffer** | A bounded, short-lived cache on a Peer that temporarily holds and forwards Envelopes belonging to Foreign Channels. | Foreign cache, transit queue, spillover store |
 
@@ -36,5 +36,5 @@ Use these canonical terms consistently across code, specs, docs, and UI. The **A
 | **Envelope** | The binary wire unit for one Record: cleartext routing fields (authenticated as Additional Authenticated Data, except `hopCount`) plus the sealed AES-256-GCM payload, letting non-member Peers deduplicate, enforce quotas, and relay the Record without reading it. | Header, frame, wrapper, metadata |
 | **State Digest** | A compact 7-byte fingerprint of all distinct Record UUIDs a Peer currently holds (across both Subscribed Channels and non-expired Relay Buffer entries), advertised over BLE so Peers only open a Sync Session when their Record sets differ. | Checksum, version, hash |
 | **Manifest** | The per-Channel summaries (subscription status, 8-byte `channelDigest`, routing gradient, and either inline Record UUIDs or 16 bucket hashes) exchanged at the start of a Sync Session so each Peer can prioritize Subscribed Channels and pull within-quota foreign Records. | Index, inventory, catalog |
-| **Pairwise-Hash tie-breaking** | The deterministic `SHA-256(minId \|\| maxId)` bit-0 rule over two 4-byte Peer IDs that picks a single GATT initiator for any pair of Peers without extra packets. | — |
+| **Pairwise-Hash tie-breaking** | The deterministic `SHA-256(minId \|\| maxId)` bit-0 rule over two 4-byte Peer IDs that picks a single GATT initiator for any pair of Peers without extra packets. | None |
 | **Sync Session** | A single BLE GATT connection between two Peers, initiated by the Peer selected via Pairwise-Hash tie-breaking, that exchanges Manifests and streams missing Records before disconnecting. | Handshake, sync job, transfer |

@@ -57,7 +57,7 @@ Specifically:
 
 3. **Create one `HawkNetClient` on your `Application` class and wire permissions.**
 
-   Only one live `HawkNetClient` can exist per `serviceUuid` — creating a second one (for example, when an `Activity` recreates on screen rotation) throws `IllegalStateException`. Keep it on your `Application` class and register `android:name=".ScoutingApplication"` in `AndroidManifest.xml`:
+   Only one live `HawkNetClient` can exist per `serviceUuid`. Creating a second one (for example, when an `Activity` recreates on screen rotation) throws `IllegalStateException`. Keep it on your `Application` class and register `android:name=".ScoutingApplication"` in `AndroidManifest.xml`:
 
    ```kotlin
    class ScoutingApplication : Application() {

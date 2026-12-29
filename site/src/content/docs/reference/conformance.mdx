@@ -3,7 +3,7 @@ title: Conformance test vectors
 description: Language-neutral JSON test vectors that every HawkNet implementation must pass to verify byte-exact wire primitives.
 ---
 
-The `conformance/` directory in `FRC2713/hawk-net` holds shared JSON test vectors generated from `PROTOCOL.md` by an independent Python standard-library script (`conformance/tools/generate_vectors.py`). Any implementation — on Android, ESP32, laptops, Raspberry Pi, pit displays, or another BLE-capable platform — that passes these vectors agrees on the covered wire primitives byte for byte. *(To join the v1 Mesh over the air, the platform's BLE stack must support Peripheral + Central roles, a custom GATT service, and 12-byte Scan Response Service Data; see [Wire protocol v1](/hawk-net/reference/wire-protocol/).)*
+The `conformance/` directory in `FRC2713/hawk-net` holds shared JSON test vectors generated from `PROTOCOL.md` by an independent Python standard-library script (`conformance/tools/generate_vectors.py`). Any implementation (on Android, ESP32, laptops, Raspberry Pi, pit displays, or another BLE-capable platform) that passes these vectors agrees on the covered wire primitives byte for byte. *(To join the v1 Mesh over the air, the platform's BLE stack must support Peripheral + Central roles, a custom GATT service, and 12-byte Scan Response Service Data; see [Wire protocol v1](/hawk-net/reference/wire-protocol/).)*
 
 ## Vector files
 
