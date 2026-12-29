@@ -18,7 +18,7 @@ The protocol is designed so **any device that speaks BLE** can participate: phon
 
 ## Bluetooth Low Energy
 
-![Tablets broadcasting short Bluetooth announcements and syncing when their data differs](images/explainer/1-ble-advertising.gif)
+![Phones, tablets, a relay, and a pit display broadcasting short Bluetooth announcements and syncing when their data differs](images/explainer/1-ble-advertising.gif)
 
 Bluetooth Low Energy (BLE) is the low-power radio built into phones, tablets, laptops, wireless earbuds, smartwatches, and tiny microcontrollers. It doesn't need a router, a password, or the internet. Two devices just have to be close enough to hear each other — indoors in a crowded arena, usually tens of meters at most.
 
@@ -31,7 +31,7 @@ That fingerprint is what keeps batteries happy. If a nearby Peer's fingerprint m
 
 ## Mesh networks
 
-![A hub-and-spoke network failing when its router goes down, next to a mesh network that routes around a missing tablet](images/explainer/2-star-vs-mesh.gif)
+![A hub-and-spoke network failing when its router goes down, next to a mesh network that routes around a missing device](images/explainer/2-star-vs-mesh.gif)
 
 Most networks you use every day are hub and spoke: your phone talks to a Wi-Fi router, and the router talks to everything else. If the router goes down, everyone is cut off.
 
@@ -39,7 +39,7 @@ A **Mesh** has no hub. Every device running HawkNet (called a **Peer**) talks di
 
 ## How a report gets from the stands to the pits
 
-![A scouting report spreading tablet to tablet in the stands, then carried to the pits by a scout who walks over](images/explainer/3-reports-hop-across-venue.gif)
+![A scouting report spreading device to device in the stands, then carried to the pits by a scout who walks over](images/explainer/3-reports-hop-across-venue.gif)
 
 When a scout saves a report, HawkNet stores it as an immutable **Record** and updates that Peer's State Digest. Nearby Peers spot the new digest, connect, and copy the Record. Their digests change too, so the next nearby Peers pull it, and so on. Each transfer is one hop.
 
@@ -49,7 +49,7 @@ Because every Record has a unique ID and never changes once saved, copies can't 
 
 ## Sharing the Mesh with other teams, safely
 
-![A locked report passing through another team's tablet, which can't open it, then being unlocked by the team's own strategy lead](images/explainer/4-encrypted-relay.gif)
+![A locked report passing through another team's device, which can't open it, then being unlocked by the team's own strategy lead](images/explainer/4-encrypted-relay.gif)
 
 Every team using HawkNet joins the same venue-wide Mesh, so more devices in the arena — scouting devices, spare Android phones running [HawkNet Relay](../android/relay/README.md), or dedicated BLE relays — mean more paths for everyone. That only works if no team can read anyone else's scouting data.
 

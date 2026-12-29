@@ -89,6 +89,32 @@ class Canvas:
         if label:
             self.text(x, y + h / 2 + 14, label, 13, label_color)
 
+    def device(self, kind, x, y, color, label=None, h=46, label_color=MUTED):
+        """Draws a "tablet", "phone", "relay" board or pit "display" about h tall, centred on (x, y)."""
+        inner = mix(color, BG, 0.55)
+        if kind == "tablet":
+            self.tablet(x, y, color, w=h * 0.76, h=h)
+        elif kind == "phone":
+            w = h * 0.52
+            self.rrect(x - w / 2, y - h / 2, x + w / 2, y + h / 2, 5, fill=color)
+            self.rrect(x - w / 2 + 3, y - h / 2 + 5, x + w / 2 - 3, y + h / 2 - 5, 2, fill=inner)
+        elif kind == "relay":
+            w, top = h * 0.7, y - h * 0.2
+            self.line(x + w / 2 - 4, y - h / 2, x + w / 2 - 4, top + 2, color, 4)
+            self.rrect(x - w / 2, top, x + w / 2, y + h / 2, 4, fill=color)
+            cy = (top + y + h / 2) / 2
+            self.rrect(x - w * 0.24, cy - w * 0.24, x + w * 0.24, cy + w * 0.24, 2, fill=inner)
+        elif kind == "display":
+            w = h * 1.25
+            self.line(x, y + h * 0.2, x, y + h / 2 - 1, color, 5)
+            self.line(x - h * 0.25, y + h / 2 - 1, x + h * 0.25, y + h / 2 - 1, color, 3)
+            self.rrect(x - w / 2, y - h / 2, x + w / 2, y + h * 0.3, 5, fill=color)
+            self.rrect(x - w / 2 + 4, y - h / 2 + 4, x + w / 2 - 4, y + h * 0.3 - 4, 2, fill=inner)
+        else:
+            raise ValueError(kind)
+        if label:
+            self.text(x, y + h / 2 + 14, label, 13, label_color)
+
     def bubble(self, x, y, s, color=PANEL, text_color=WHITE, size=14, bold=False):
         f = font(size, bold)
         tw = f.getlength(s) / S
@@ -116,7 +142,18 @@ class Canvas:
 
 def save(name, frames, ms, hold_last=0):
     frames = frames + [frames[-1]] * hold_last
-    pal = frames[len(frames) // 2].quantize(colors=128, method=Image.Quantize.MEDIANCUT)
+    # Sample across the whole animation so colours that only appear at the start or end are kept.
+    picks = [frames[i * (len(frames) - 1) // 5] for i in range(6)]
+    sheet = Image.new("RGB", (W, H * len(picks)))
+    for i, fr in enumerate(picks):
+        sheet.paste(fr, (0, i * H))
+    # Keep the theme colours exact, so flat areas aren't tinted by averaging.
+    theme = [BG, PANEL, RED, RED_DIM, GREEN, BLUE, GRAY, DARK_GRAY, WHITE, MUTED, GOLD]
+    sampled = sheet.quantize(colors=128 - len(theme), method=Image.Quantize.MAXCOVERAGE).getpalette()
+    colours = [v for col in theme for v in col] + sampled[: (128 - len(theme)) * 3]
+    colours += list(BG) * (256 - len(colours) // 3)
+    pal = Image.new("P", (1, 1))
+    pal.putpalette(colours)
     q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
     q[0].save(OUT / name, save_all=True, append_images=q[1:], duration=ms, loop=0, optimize=True, disposal=1)
     print(name, len(q), "frames", (OUT / name).stat().st_size // 1024, "KB")
@@ -139,7 +176,7 @@ def gif_ble():
                 c.circle(*A, 30 + t * 220, outline=mix(RED, BG, 0.25 + 0.75 * t), width=2)
         c.d.rectangle([0, 0, W * S, 72 * S], fill=BG)
         c.d.rectangle([0, 408 * S, W * S, H * S], fill=BG)
-        c.title("1. Bluetooth Low Energy: tablets announce themselves",
+        c.title("1. Bluetooth Low Energy: devices announce themselves",
                 "The same low-power radio your earbuds and smartwatch use. No Wi-Fi, no internet.")
         synced = f >= 74
         # dashed connection A-D
@@ -153,14 +190,14 @@ def gif_ble():
                     t = ((f - 50) / 10 + k / 3) % 1
                     c.envelope(lerp(D[0], A[0], t), lerp(D[1], A[1], t) - 2, RED, False, 0.5)
                     c.envelope(lerp(A[0], D[0], t), lerp(A[1], D[1], t) + 8, RED, False, 0.5)
-        c.tablet(*A, RED, "Tablet 7f3a")
+        c.device("phone", *A, RED, "Phone 7f3a")
         c.bubble(A[0], A[1] - 58, "I'm 7f3a. My data version: 9c21", RED_DIM, WHITE, 14, True)
         heard = f >= 14
-        for P, name in ((B, "Tablet 21c0"), (C, "Tablet b81e")):
-            c.tablet(*P, GREEN if heard else GRAY, name)
+        for kind, P, name in (("tablet", B, "Tablet 21c0"), ("relay", C, "Relay b81e")):
+            c.device(kind, *P, GREEN if heard else GRAY, name)
             if heard:
                 c.bubble(P[0], P[1] - 52, "9c21 too. Nothing to do.", PANEL, GREEN, 13)
-        c.tablet(*D, GREEN if synced else (GOLD if heard else GRAY), "Tablet e402")
+        c.device("display", *D, GREEN if synced else (GOLD if heard else GRAY), "Pit display e402")
         if heard and not synced:
             c.bubble(D[0] - 10, D[1] - 52, "I have 5be0. Let's swap!", PANEL, GOLD, 13)
         if synced:
@@ -178,11 +215,13 @@ def gif_star_vs_mesh():
     spokes = [(200 + 115 * math.cos(a), 245 + 115 * math.sin(a)) for a in [i * math.pi / 3 + math.pi / 6 for i in range(6)]]
     mesh = [(520, 170), (610, 140), (700, 190), (560, 260), (660, 280), (530, 350), (730, 340)]
     edges = [(0, 1), (1, 2), (0, 3), (1, 3), (2, 4), (3, 4), (3, 5), (4, 6), (5, 6), (1, 4)]
+    spoke_kinds = ["tablet", "phone", "tablet", "display", "phone", "tablet"]
+    mesh_kinds = ["phone", "tablet", "display", "tablet", "relay", "phone", "tablet"]
     dead_mesh = 3
     fail_at = 40
     for f in range(N):
         c = Canvas()
-        c.title("2. What's a mesh network?", "No center. Every tablet talks to whoever is nearby and passes things along.")
+        c.title("2. What's a mesh network?", "No center. Every device talks to whoever is nearby and passes things along.")
         c.rrect(30, 80, 380, 405, 14, fill=PANEL)
         c.rrect(420, 80, 770, 405, 14, fill=PANEL)
         c.text(205, 105, "Hub and spoke (Wi-Fi router)", 16, WHITE, True)
@@ -197,8 +236,8 @@ def gif_star_vs_mesh():
                 src, dst = ((x, y), hub) if t < 0.5 else (hub, spokes[(i + 2) % 6])
                 tt = (t % 0.5) * 2
                 c.circle(lerp(src[0], dst[0], tt), lerp(src[1], dst[1], tt), 5, fill=WHITE)
-        for x, y in spokes:
-            c.tablet(x, y, mix(RED, GRAY, fade), w=26, h=36)
+        for kind, (x, y) in zip(spoke_kinds, spokes):
+            c.device(kind, x, y, mix(RED, GRAY, fade), h=36)
         c.rrect(hub[0] - 34, hub[1] - 20, hub[0] + 34, hub[1] + 20, 6, fill=mix(BLUE, DARK_GRAY, fade))
         c.text(hub[0], hub[1], "router", 14, WHITE, True)
         if hub_dead:
@@ -223,15 +262,15 @@ def gif_star_vs_mesh():
         a, b = mesh[route[seg]], mesh[route[seg + 1]]
         for i, (x, y) in enumerate(mesh):
             if hub_dead and i == dead_mesh:
-                c.tablet(x, y, mix(RED, DARK_GRAY, fade), w=26, h=36)
+                c.device(mesh_kinds[i], x, y, mix(RED, DARK_GRAY, fade), h=36)
                 k = prog(f, fail_at, fail_at + 6) * 16
                 c.line(x - k, y - k, x + k, y + k, RED, 4)
                 c.line(x - k, y + k, x + k, y - k, RED, 4)
             else:
-                c.tablet(x, y, RED, w=26, h=36)
+                c.device(mesh_kinds[i], x, y, RED, h=36)
         c.circle(lerp(a[0], b[0], tt), lerp(a[1], b[1], tt), 6, fill=WHITE)
         if hub_dead:
-            c.text(595, 385, "One tablet leaves: data takes another path.", 13, GREEN)
+            c.text(595, 385, "One device leaves: data takes another path.", 13, GREEN)
         frames.append(c.frame())
     save("2-star-vs-mesh.gif", frames, 70, hold_last=10)
 
@@ -241,6 +280,8 @@ def gif_venue():
     frames = []
     stands = [(110, 170), (190, 140), (170, 240), (260, 200), (250, 300)]
     pits = [(590, 180), (690, 150), (660, 280)]
+    stand_kinds = ["phone", "tablet", "phone", "tablet", "relay"]
+    pit_kinds = ["relay", "tablet", "display"]
     walker_start = (305, 250)
     walker_end = (560, 250)
     # (src, dst, start_frame); "W" = walker
@@ -262,7 +303,7 @@ def gif_venue():
 
     for f in range(N):
         c = Canvas()
-        c.title("3. Reports hop tablet to tablet, and ride along with people",
+        c.title("3. Reports hop device to device, and ride along with people",
                 "A scout finishes a match. Nobody presses anything.")
         c.rrect(40, 90, 330, 360, 16, fill=PANEL)
         c.rrect(510, 90, 760, 360, 16, fill=PANEL)
@@ -294,17 +335,17 @@ def gif_venue():
                 a, b = pos(src, f), pos(dst, f)
                 c.envelope(lerp(a[0], b[0], t), lerp(a[1], b[1], t), RED, True, 0.6)
         for i, p in enumerate(stands):
-            c.tablet(*p, RED if f"s{i}" in have else GRAY, "scout" if i == 0 else None, w=28, h=38, label_color=WHITE)
+            c.device(stand_kinds[i], *p, RED if f"s{i}" in have else GRAY, "scout" if i == 0 else None, h=38, label_color=WHITE)
         for i, p in enumerate(pits):
-            c.tablet(*p, RED if f"p{i}" in have else GRAY, "strategy lead" if i == 1 else None, w=28, h=38, label_color=WHITE)
-        c.tablet(*w, RED if "W" in have else GRAY, w=28, h=38)
+            c.device(pit_kinds[i], *p, RED if f"p{i}" in have else GRAY, "strategy lead" if i == 1 else None, h=38, label_color=WHITE)
+        c.device("phone", *w, RED if "W" in have else GRAY, h=38)
         if walk_start - 6 <= f <= walk_end + 4:
             c.text(w[0] + 45, w[1] + 34, "scout walking to the pits", 12, WHITE)
         if "W" in have and f < walk_start:
             c.text(w[0] + 45, w[1] + 34, "now carrying it", 12, WHITE)
         n = len(have)
-        c.rrect(300, 382, 500, 416, 10, fill=GREEN if n == 9 else PANEL)
-        c.text(400, 399, f"Tablets with the report: {n}/9", 15, BG if n == 9 else WHITE, True)
+        c.rrect(288, 382, 512, 416, 10, fill=GREEN if n == 9 else PANEL)
+        c.text(400, 399, f"Devices with the report: {n}/9", 15, BG if n == 9 else WHITE, True)
         frames.append(c.frame())
     save("3-reports-hop-across-venue.gif", frames, 70, hold_last=25)
 
@@ -316,13 +357,13 @@ def gif_encrypted():
     N = 110
     for f in range(N):
         c = Canvas()
-        c.title("4. Other teams' tablets can carry your data, but can't read it",
-                "Each team's reports are locked with a key only that team's tablets have.")
+        c.title("4. Other teams' devices can carry your data, but can't read it",
+                "Each team's reports are locked with a key only that team's devices have.")
         c.line(*L, *M, DARK_GRAY, 2, dash=7)
         c.line(*M, *R, DARK_GRAY, 2, dash=7)
-        c.tablet(*L, RED, "Your scout (stands)", w=44, h=60, label_color=WHITE)
-        c.tablet(*M, BLUE, "Another team's tablet", w=44, h=60, label_color=WHITE)
-        c.tablet(*R, RED, "Your strategy lead (pits)", w=44, h=60, label_color=WHITE)
+        c.device("phone", *L, RED, "Your scout (stands)", h=60, label_color=WHITE)
+        c.device("tablet", *M, BLUE, "Another team's device", h=60, label_color=WHITE)
+        c.device("display", *R, RED, "Your strategy lead (pits)", h=60, label_color=WHITE)
         if f < 28:
             t = prog(f, 4, 28)
             c.envelope(lerp(L[0], M[0], t), lerp(L[1], M[1], t) - 70, RED, True, 1.3)
@@ -340,7 +381,7 @@ def gif_encrypted():
                 c.text(R[0] - 50, R[1] - 100, "Match 42 scouting report", 14, BG, True)
                 c.text(R[0] - 50, R[1] - 78, "Auto: 18 pts   Climb: yes", 13, (60, 60, 70))
                 c.text(R[0] - 50, R[1] - 58, "Unlocked with our team key", 12, GREEN)
-        c.text(W / 2, 400, "More tablets in the building = more paths, for every team at once.", 15, MUTED)
+        c.text(W / 2, 400, "More devices in the building = more paths, for every team at once.", 15, MUTED)
         frames.append(c.frame())
     save("4-encrypted-relay.gif", frames, 70, hold_last=25)
 

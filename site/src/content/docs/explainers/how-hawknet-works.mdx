@@ -25,7 +25,7 @@ The protocol is open to **any device that speaks BLE**: phones, tablets, laptops
 
 <MediaFigure
   src="images/explainer/1-ble-advertising.gif"
-  alt="Tablets broadcasting short Bluetooth announcements and syncing when their data differs"
+  alt="Phones, tablets, a relay, and a pit display broadcasting short Bluetooth announcements and syncing when their data differs"
   caption="Peers advertise a 12-byte Scan Response with their Peer ID and 7-byte State Digest. Matching Peers stay quiet; mismatched Peers open a Sync Session."
 />
 
@@ -42,7 +42,7 @@ That fingerprint keeps battery usage low. When a nearby Peer's State Digest matc
 
 <MediaFigure
   src="images/explainer/2-star-vs-mesh.gif"
-  alt="A hub-and-spoke network failing when its router goes down, next to a mesh network that routes around a missing tablet"
+  alt="A hub-and-spoke network failing when its router goes down, next to a mesh network that routes around a missing device"
   caption="Hub-and-spoke networks stall when the central router goes down. A Mesh has no hub, so Peers route around a missing device automatically."
 />
 
@@ -54,7 +54,7 @@ A **Mesh** has no hub. Every device running HawkNet acts as both a BLE Periphera
 
 <MediaFigure
   src="images/explainer/3-reports-hop-across-venue.gif"
-  alt="A scouting report spreading tablet to tablet in the stands, then carried to the pits by a scout who walks over"
+  alt="A scouting report spreading device to device in the stands, then carried to the pits by a scout who walks over"
   caption="Reports hop from Peer to Peer in the stands, and ride across physical gaps whenever someone carrying a Peer walks to the pits."
 />
 
@@ -68,7 +68,7 @@ Because every Record has a unique UUID and never changes once saved, copies can'
 
 <MediaFigure
   src="images/explainer/4-encrypted-relay.gif"
-  alt="A locked report passing through another team's tablet, which cannot open it, then being unlocked by the team's own strategy lead"
+  alt="A locked report passing through another team's device, which cannot open it, then being unlocked by the team's own strategy lead"
   caption="Non-member Peers carry locked Envelopes in their Relay Buffer without being able to read or tamper with them."
 />
 
