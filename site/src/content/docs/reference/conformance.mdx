@@ -3,7 +3,7 @@ title: Conformance test vectors
 description: Language-neutral JSON test vectors that every HawkNet implementation must pass to verify byte-exact wire primitives.
 ---
 
-The `conformance/` directory in `FRC2713/hawk-net` holds shared JSON test vectors generated from `PROTOCOL.md` by an independent Python standard-library script (`conformance/tools/generate_vectors.py`). Any implementation (on Android, ESP32, laptops, Raspberry Pi, pit displays, or another BLE-capable platform) that passes these vectors agrees on the covered wire primitives byte for byte. *(To join the v1 Mesh over the air, the platform's BLE stack must support Peripheral + Central roles, a custom GATT service, and 12-byte Scan Response Service Data; see [Wire protocol v1](/hawk-net/reference/wire-protocol/).)*
+The `conformance/` directory in `FRC2713/hawk-net` holds shared JSON test vectors generated from `PROTOCOL.md` by an independent Python standard-library script (`conformance/tools/generate_vectors.py`). Any implementation that passes these vectors agrees on the covered wire primitives byte for byte. Peers must support both BLE roles and provide the Beacon in Scan Response Service Data or through GATT.
 
 ## Vector files
 
@@ -11,7 +11,8 @@ The `conformance/` directory in `FRC2713/hawk-net` holds shared JSON test vector
 | --- | --- | --- |
 | `conformance/vectors/tiebreak.json` | Pairwise-Hash tie-breaking: which Peer opens the GATT connection | §2 Peer discovery and deterministic tie-breaking |
 | `conformance/vectors/state-digest.json` | 7-byte State Digest over a set of Record UUIDs | §2 State Digest computation |
-| `conformance/vectors/service-data.json` | 12-byte Scan Response Service Data encoding | §2 Advertising and 12-byte Scan Response |
+| `conformance/vectors/service-data.json` | 12-byte Beacon | §2 Advertising and the 12-byte Beacon |
+| `conformance/vectors/initiator.json` | Discovery mode and initiator selection | §2 Peer discovery |
 | `conformance/vectors/passphrase-kdf.json` | Passphrase → 32-byte key (PBKDF2-HMAC-SHA256, 600,000 iterations) and 8-byte `channelId` | §4 Cryptography and opaque Channel IDs |
 | `conformance/vectors/channel-digest.json` | 8-byte `channelDigest` and all 16 Manifest bucket hashes | §6 Bucketed Manifests and Sync Session flow |
 | `conformance/vectors/bucket-index.json` | Which Manifest bucket (`0..15`) a Record UUID maps to | §6 Bucketed Manifests and Sync Session flow |

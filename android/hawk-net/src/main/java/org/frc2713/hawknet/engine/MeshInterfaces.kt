@@ -323,6 +323,7 @@ internal data class MeshEngineConfig(
     val scanModeCooldownMs: Long = 15_000L,
     /** Max rate at which RSSI/lastSeen-only scan updates are pushed to the `peers` / `stats` flows. */
     val peerListPublishIntervalMs: Long = 1_000L,
+    val gattOnly: Boolean = false,
     /** Min interval between structural (new peer / digest change) `peers` flow publishes under scan floods. */
     val structuralPeerListPublishIntervalMs: Long = 250L,
     /** Min interval between digest-change cooldown resets for the same Peer. */

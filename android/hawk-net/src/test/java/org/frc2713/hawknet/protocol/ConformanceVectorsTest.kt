@@ -79,6 +79,7 @@ class ConformanceVectorsTest {
             assertEquals(name, peerId, decoded!!.peerIdHex)
             assertEquals(name, digest, decoded.digestHex)
             assertEquals(name, flags, decoded.flags)
+            assertEquals(name, (flags and 0x04) != 0, decoded.isGattOnly)
         }
     }
 
@@ -135,6 +136,26 @@ class ConformanceVectorsTest {
             val key = HawkNetCrypto.deriveKeyFromPassphrase(passphrase)
             assertEquals(passphrase, case.getString("keyHex"), HawkNetProtocol.toHex(key))
             assertEquals(passphrase, case.getString("channelIdHex"), HawkNetCrypto.deriveChannelIdHex(key))
+        }
+    }
+
+    @Test
+    fun initiatorWithGattOnlyFlag() {
+        for (case in cases("initiator.json")) {
+            val a = case.getString("peerA")
+            val b = case.getString("peerB")
+            val aGattOnly = (case.getInt("flagsA") and HawkNetProtocol.SCAN_FLAG_GATT_ONLY) != 0
+            val bGattOnly = (case.getInt("flagsB") and HawkNetProtocol.SCAN_FLAG_GATT_ONLY) != 0
+            val aInitiates = HawkNetProtocol.shouldInitiate(a, b, aGattOnly, bGattOnly)
+            val bInitiates = HawkNetProtocol.shouldInitiate(b, a, bGattOnly, aGattOnly)
+            if (case.isNull("initiator")) {
+                assertFalse("$a vs $b", aInitiates)
+                assertFalse("$b vs $a", bInitiates)
+            } else {
+                val initiator = case.getString("initiator")
+                assertEquals("$a vs $b", initiator == a, aInitiates)
+                assertEquals("$b vs $a", initiator == b, bInitiates)
+            }
         }
     }
 }

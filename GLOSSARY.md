@@ -62,8 +62,14 @@ _Avoid_: Schema, kind, category
 The binary wire unit for one Record: cleartext routing fields (authenticated as Additional Authenticated Data, except `hopCount`) plus the sealed AES-256-GCM payload, letting non-member Peers deduplicate, enforce quotas, and relay the Record without reading it.
 _Avoid_: Header, frame, wrapper, metadata
 
+**Beacon**:
+The 12 bytes carrying version, flags, Peer ID and State Digest in Scan Response Service Data or the read-only `BEACON` characteristic.
+
+**GATT-only Peer**:
+A Peer that advertises only the Primary Service UUID and serves its Beacon over GATT. It initiates toward a Peer that advertises Service Data.
+
 **State Digest**:
-A compact 7-byte fingerprint of all distinct Record UUIDs a Peer currently holds (across both Subscribed Channels and non-expired Relay Buffer entries), advertised over BLE so Peers only open a Sync Session when their Record sets differ.
+A compact 7-byte fingerprint of all distinct Record UUIDs a Peer currently holds (across both Subscribed Channels and non-expired Relay Buffer entries), shared in the Beacon so Peers only open a Sync Session when their Record sets differ.
 _Avoid_: Checksum, version, hash
 
 **Manifest**:
@@ -71,10 +77,10 @@ The per-Channel summaries (subscription status, 8-byte `channelDigest`, routing 
 _Avoid_: Index, inventory, catalog
 
 **Pairwise-Hash tie-breaking**:
-The deterministic `SHA-256(minId || maxId)` bit-0 rule over two 4-byte Peer IDs that picks a single GATT initiator for any pair of Peers without extra packets.
+The deterministic `SHA-256(minId || maxId)` bit-0 rule over two 4-byte Peer IDs that picks a single GATT initiator when both Peers use the same discovery mode.
 
 **Sync Session**:
-A single BLE GATT connection between two Peers, initiated by the Peer selected via Pairwise-Hash tie-breaking, that exchanges Manifests and streams missing Records before disconnecting.
+A single BLE GATT connection between two Peers, initiated according to the two Beacons, that exchanges Manifests and streams missing Records before disconnecting.
 _Avoid_: Handshake, sync job, transfer
 
 ### Routing

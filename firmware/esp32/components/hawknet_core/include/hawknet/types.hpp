@@ -88,6 +88,7 @@ struct ScanResponseData {
     RelayWillingness willingness = RelayWillingness::BACKBONE;
     PeerId peer_id{};
     StateDigest state_digest{};
+    bool gatt_only = false;
 };
 
 struct Envelope {

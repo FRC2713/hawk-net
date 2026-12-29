@@ -79,6 +79,7 @@ std::array<uint8_t, 32> hash_sorted_uuids(std::vector<std::string> uuids) {
 std::array<uint8_t, SCAN_RESP_PAYLOAD_BYTES> encode_scan_response(const ScanResponseData& data) {
     std::array<uint8_t, SCAN_RESP_PAYLOAD_BYTES> out{};
     out[0] = static_cast<uint8_t>((data.protocol_version << 4) | (static_cast<uint8_t>(data.willingness) & 0x03));
+    if (data.gatt_only) out[0] |= 0x04;
     std::memcpy(out.data() + 1, data.peer_id.data(), PEER_ID_BYTES);
     std::memcpy(out.data() + 5, data.state_digest.data(), STATE_DIGEST_BYTES);
     return out;
@@ -94,16 +95,19 @@ std::optional<ScanResponseData> decode_scan_response(const uint8_t* data, size_t
     }
     ScanResponseData res;
     res.protocol_version = ver;
+    res.gatt_only = (data[0] & 0x04) != 0;
     res.willingness = static_cast<RelayWillingness>(data[0] & 0x03);
     std::memcpy(res.peer_id.data(), data + 1, PEER_ID_BYTES);
     std::memcpy(res.state_digest.data(), data + 5, STATE_DIGEST_BYTES);
     return res;
 }
 
-bool should_initiate(const PeerId& local_peer_id, const PeerId& remote_peer_id) {
+bool should_initiate(const PeerId& local_peer_id, const PeerId& remote_peer_id,
+                     bool local_gatt_only, bool remote_gatt_only) {
     if (local_peer_id == remote_peer_id) {
         return false;
     }
+    if (local_gatt_only != remote_gatt_only) return local_gatt_only;
     bool local_is_higher = local_peer_id > remote_peer_id;
     const PeerId& min_id = local_is_higher ? remote_peer_id : local_peer_id;
     const PeerId& max_id = local_is_higher ? local_peer_id : remote_peer_id;

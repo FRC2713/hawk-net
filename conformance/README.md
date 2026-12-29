@@ -2,7 +2,7 @@
 
 These files are the shared byte-exact test data every HawkNet implementation must pass, regardless of platform or language. [PROTOCOL.md](../PROTOCOL.md) defines the v1 wire format; these vectors lock down exact inputs and outputs so any two implementations that pass them agree on the covered primitives.
 
-To join the v1 Mesh over the air, a platform's BLE stack must support both **Peripheral** (connectable advertising + GATT server) and **Central** (scanning + GATT client) roles, a custom GATT Primary Service (`RX`/`TX`), and legacy connectable advertising with a **12-byte Service Data payload in the Scan Response** keyed by the 128-bit Service UUID. (Apple's CoreBluetooth blocks advertising custom Service Data today; iOS/iPadOS support is tracked in [#23](https://github.com/FRC2713/hawk-net/issues/23).)
+Peers must support both BLE roles and provide the Beacon in Scan Response Service Data or through GATT.
 
 ## Layout
 
@@ -10,7 +10,8 @@ To join the v1 Mesh over the air, a platform's BLE stack must support both **Per
 | --- | --- | --- |
 | `vectors/tiebreak.json` | Pairwise-Hash tie-breaking: which Peer opens the GATT connection | §2 Peer discovery and deterministic tie-breaking |
 | `vectors/state-digest.json` | 7-byte State Digest over a set of Record UUIDs | §2 State Digest computation |
-| `vectors/service-data.json` | 12-byte Scan Response Service Data encoding | §2 Advertising and 12-byte Scan Response |
+| `vectors/service-data.json` | 12-byte Beacon | §2 Advertising and the 12-byte Beacon |
+| `vectors/initiator.json` | Discovery mode and initiator selection | §2 Peer discovery |
 | `vectors/passphrase-kdf.json` | Passphrase → 32-byte key (PBKDF2-HMAC-SHA256, 600,000 iterations) and 8-byte `channelId` | §4 Cryptography and opaque Channel IDs |
 | `vectors/channel-digest.json` | 8-byte `channelDigest` and all 16 Manifest bucket hashes | §6 Bucketed Manifests and Sync Session flow |
 | `vectors/bucket-index.json` | Which Manifest bucket (`0..15`) a Record UUID maps to | §6 Bucketed Manifests and Sync Session flow |

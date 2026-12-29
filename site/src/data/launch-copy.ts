@@ -43,7 +43,7 @@ export const story = {
   intro: 'From the bleachers to the pit table in five steps, and nobody ever taps sync.',
   steps: [
     { title: 'A scout hits submit', body: 'Match 42 is saved and locked right on the device with your team’s key. Nobody else can open it.' },
-    { title: 'Nearby devices spot it', body: 'Every HawkNet device sends a 12-byte Bluetooth hello summarizing its reports. When two don’t match, they connect and swap.' },
+    { title: 'Nearby devices spot it', body: 'Each device shares a 12-byte Bluetooth hello summarizing its reports. When two don’t match, they connect and swap.' },
     { title: 'Other teams pass it on', body: 'Other teams’ devices carry the locked report without being able to open it, and your devices do the same for them.' },
     { title: 'A teammate walks out', body: 'Bluetooth won’t span an entire arena on its own, so the report hitches a ride in a pocket past the field toward the pits.' },
     { title: 'The pits unlock it', body: 'When that teammate nears your pit display, the report transfers over and unlocks for your strategy team.' },
@@ -100,9 +100,9 @@ export const join = {
   },
   port: {
     status: 'Open protocol',
-    title: 'Bring it to iOS, laptops, or more',
-    body: 'Because the protocol is open, laptops, pit displays, and custom hardware could all join in. iPhones and iPads can’t yet because Apple won’t let apps broadcast the 12-byte hello shown here.',
-    cta: 'Help solve iOS',
+    title: 'Test the Apple relay',
+    body: 'Our experimental Apple app shares its 12-byte hello over a Bluetooth connection. We need volunteers to test it with real phones and tablets.',
+    cta: 'Help test on iOS',
     link: 'Read the wire protocol',
     packetLabel: 'The 12-byte Bluetooth hello',
     packet: [
@@ -118,7 +118,7 @@ export const faq = {
   // answers are html
   items: [
     { q: 'Is Bluetooth allowed at FRC events?', a: 'FRC venue rules restrict Wi-Fi networks, not Bluetooth. Bluetooth Low Energy is the only radio HawkNet uses.' },
-    { q: 'Does it work on iPhones or iPads?', a: 'Not yet. Apple doesn’t let apps broadcast the 12-byte Bluetooth hello our protocol uses. Solving this would let every phone in the stands help carry reports, and you can <a href="https://github.com/FRC2713/hawk-net/issues/23">help us design a workaround</a>.' },
+    { q: 'Does it work on iPhones or iPads?', a: 'An experimental app is available in source form. Bluetooth delivery and background operation still need <a href="https://github.com/FRC2713/hawk-net/issues/23">testing on real devices</a>.' },
     { q: 'Is HawkNet only for Android tablets?', a: 'No. Any device with Bluetooth Low Energy could join the same network, including phones, tablets, laptops, pit displays, and small circuit boards. Today’s library and Relay app run on Android 12 and up.' },
     { q: 'Can our team rely on it this season?', a: 'HawkNet is an alpha release (v1.0.0-alpha.3). Try it at practice first, keep your usual way of collecting reports as a backup, and tell us what you find so we can make it better.' },
     { q: 'Will HawkNet Relay drain my phone’s battery?', a: 'When unplugged, it pauses automatically below 20% battery by default, and you can adjust that limit. Join the test to help us see how it holds up over a full competition day.' },

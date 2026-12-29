@@ -246,6 +246,23 @@ internal class MeshSim(
         }
     }
 
+    // Approximate a UUID-only discovery followed by a successful read. The radio still models
+    // the subsequent Sync Session. Probe setup airtime and failures are not modeled here.
+    private val probes = mutableMapOf<Int, MutableMap<Int, Long>>()
+    var beaconReads = 0
+        private set
+
+    private fun readBeacon(from: SimPeer, to: SimPeer): Boolean {
+        if (!from.config.gattOnly) return true
+        if (!to.config.gattOnly) return false
+        val recent = probes.getOrPut(to.index) { mutableMapOf() }
+        recent.entries.removeIf { nowMs - it.value >= 60_000L }
+        if (from.index in recent || recent.size >= 6) return false
+        recent[from.index] = nowMs
+        beaconReads++
+        return true
+    }
+
     private fun scheduleAdvertisement(from: SimPeer, to: SimPeer, serviceData: ByteArray) {
         val rssi = topology.rssi(from, to) ?: return
         val delay = radioModel.advertisementDelayMs(from, to, rssi, radioRandom)
@@ -255,7 +272,7 @@ internal class MeshSim(
         }
         val deliver = {
             loop.schedule(delay) {
-                if (to.transport.isStarted) {
+                if (to.transport.isStarted && readBeacon(from, to)) {
                     emit(SimEvent.AdvertisementDelivered(nowMs, from.index, to.index, rssi, HawkNetProtocol.toHex(serviceData)))
                     to.transport.deliverAdvertisement(from.transport.address, rssi, serviceData)
                 }
