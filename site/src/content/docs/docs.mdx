@@ -1,26 +1,11 @@
 ---
-title: hawk-net
+title: HawkNet documentation
 description: A free, open-source, offline Bluetooth Low Energy mesh for FRC scouting that any BLE-capable device can join, built by Red Hawk Robotics (FRC Team 2713).
-template: splash
-hero:
-  title: Open Bluetooth Mesh for FRC Scouting
-  tagline: An open Bluetooth Low Energy protocol that any BLE-capable device can join — phones, tablets, laptops, microcontrollers, pit displays, or dedicated relays. No Wi-Fi, no cell service, and no per-match QR codes.
-  image:
-    html: '<img src="/hawk-net/images/explainer/3-reports-hop-across-venue.gif" alt="A scouting report hopping device to device in the stands, then carried to the pits by a scout who walks over" width="760" height="440" />'
-  actions:
-    - text: Quickstart
-      link: /hawk-net/getting-started/quickstart/
-      icon: right-arrow
-      variant: primary
-    - text: How HawkNet works
-      link: /hawk-net/explainers/how-hawknet-works/
-      variant: secondary
-    - text: Wire protocol v1
-      link: /hawk-net/reference/wire-protocol/
-      variant: minimal
 ---
 
 import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+HawkNet is an open Bluetooth Low Energy mesh for FRC scouting. Any BLE-capable device can join, and it needs no Wi-Fi, cell service, or per-match QR codes. New here? Start with [How HawkNet works](/hawk-net/explainers/how-hawknet-works/), or go straight to the [Quickstart](/hawk-net/getting-started/quickstart/).
 
 <Aside type="note" title="What works today (early pre-release v1.0.0-alpha.3)">
 HawkNet is built by Red Hawk Robotics (*FIRST*® Robotics Competition Team 2713). The protocol is open to any device that speaks Bluetooth Low Energy, with the **Android 12+ (`minSdk 31`) library and Relay app** working today and an **ESP32-S3 relay node** in progress (builds and passes host tests, not yet tested on a board with real tablets). We have synced 140 reports across seven Samsung tablets in 28 seconds across rooms, though HawkNet has not been proven at a full competition yet. **Not working yet:** iPhone/iPad (Apple restricts the BLE Scan Response Service Data protocol v1 expects; see [issue #23](https://github.com/FRC2713/hawk-net/issues/23)), and no laptop or other port exists yet.
