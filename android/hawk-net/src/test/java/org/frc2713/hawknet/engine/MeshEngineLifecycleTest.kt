@@ -2,6 +2,7 @@ package org.frc2713.hawknet.engine
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.frc2713.hawknet.HawkNetClient
 import org.frc2713.hawknet.HawkNetErrorReason
@@ -15,6 +16,32 @@ import org.junit.Test
 import java.util.UUID
 
 class MeshEngineLifecycleTest {
+
+    @Test
+    fun advertisesAfterStartEvenIfADigestRefreshRanBeforeTheTransportWasReady() = runBlocking {
+        lateinit var engine: MeshEngine
+        val droppedBeforeReady = java.util.concurrent.CountDownLatch(1)
+        val delegate = SimulatedMeshBus().registerPeer("00000031")
+        // Like AndroidBleTransport, drops advertisements until start() has finished.
+        val transport = object : MeshTransport by delegate {
+            override fun start(callbacks: MeshTransportCallbacks): MeshTransportStartResult {
+                engine.onLocalRecordsChanged()
+                assertTrue(droppedBeforeReady.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                return delegate.start(callbacks)
+            }
+
+            override suspend fun updateAdvertisement(serviceData: ByteArray) {
+                if (delegate.isStarted) delegate.updateAdvertisement(serviceData) else droppedBeforeReady.countDown()
+            }
+        }
+        engine = MeshEngine(PeerIdentity.fromHex("00000031"), InMemoryMeshLocalStore(), transport)
+        try {
+            engine.start()
+            awaitUntil { delegate.lastAdvertisedServiceData != null }
+        } finally {
+            engine.close()
+        }
+    }
 
     private class FakeTransport(
         var startResult: MeshTransportStartResult = MeshTransportStartResult.Started,
