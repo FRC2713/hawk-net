@@ -13,7 +13,7 @@ Every participating device — called a **Peer** — shares one venue-wide **Mes
 
 **Documentation:** [frc2713.github.io/hawk-net](https://frc2713.github.io/hawk-net/) (quickstart, tutorials, explainers, API reference, and wire spec). New to Bluetooth or mesh networks? Start with [How HawkNet works](https://frc2713.github.io/hawk-net/explainers/how-hawknet-works/) (or [docs/explainer.md](docs/explainer.md)).
 
-![A scouting report hopping tablet to tablet in the stands, then carried to the pits by a scout who walks over](docs/images/explainer/3-reports-hop-across-venue.gif)
+![A scouting report hopping device to device in the stands, then carried to the pits by a scout who walks over](docs/images/explainer/3-reports-hop-across-venue.gif)
 
 ## Ways to try HawkNet or help out
 
@@ -75,7 +75,7 @@ See [Modules overview](https://frc2713.github.io/hawk-net/getting-started/module
 
 Every **Peer** (any BLE-capable device running HawkNet) acts as both a BLE Peripheral and a BLE Central. There is no hub or server: Peers sync with whichever Peers are in range and pass Records along, so losing one Peer only removes one path.
 
-![A hub-and-spoke network failing when its router goes down, next to a mesh that routes around a missing tablet](docs/images/explainer/2-star-vs-mesh.gif)
+![A hub-and-spoke network failing when its router goes down, next to a mesh that routes around a missing device](docs/images/explainer/2-star-vs-mesh.gif)
 
 - **Digest-gated discovery.** Each Peer advertises a short 7-byte **State Digest** (a fingerprint of its stored Record UUIDs). When two nearby Peers have the same digest, they skip connecting altogether.
 - **Collision-free scheduling.** When digests differ, deterministic **Pairwise-Hash tie-breaking** picks one Peer to connect so both Peers don't collide trying to call each other at once. When several Peers are nearby, the scheduler prioritizes healthy same-Channel Peers first, then ranks candidates by signal strength (RSSI), reliability, throughput, and **Relay Willingness**.
