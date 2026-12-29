@@ -25,7 +25,7 @@ fun OnboardingScreen(
         ) {
             BrandNumeralMark()
             Text("HAWKNET RELAY", style = MaterialTheme.typography.displaySmall)
-            Text("Help scouting tablets pass encrypted Records across the stands. Your phone relays them over Bluetooth, even with the screen locked.",
+            Text("Help nearby scouting devices pass encrypted Records across the stands. Your phone relays them over Bluetooth, even with the screen locked.",
                 style = MaterialTheme.typography.bodyMedium)
             HorizontalDivider()
             Text("Bluetooth access", style = MaterialTheme.typography.titleMedium)

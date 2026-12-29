@@ -78,7 +78,7 @@ Seeed's wiki links a [community enclosure](https://www.printables.com/model/1843
 2. Install a BLE scanner app on a phone (such as nRF Connect).
 3. Scan and confirm the unit appears advertising service UUID `27130001-7268-7220-7363-6f7574696e67`, with service data in the scan response.
 4. Walk away and check that it stays visible past 20 m in an open room.
-5. Bring a scouting tablet on the Mesh nearby and confirm the serial log shows a `Sync Session`.
+5. Bring a nearby HawkNet Peer (such as an Android device running HawkNet) into range and confirm the serial log shows a `Sync Session`.
 
 ## 7. Close up and label
 
@@ -90,7 +90,7 @@ Seeed's wiki links a [community enclosure](https://www.printables.com/model/1843
 
 Neither the charge current (about 110 mA calculated) nor the operating draw (60 to 100 mA estimated, excluding the debug screen backlight) has been measured on this board yet. On the first unit you assemble, put an inline USB power meter between the charger and the board:
 
-1. **Draw.** With the cell full (no charging), the meter shows only what the unit draws. Average it over a few minutes, including a stretch with a tablet syncing.
+1. **Draw.** With the cell full (no charging), the meter shows only what the unit draws. Average it over a few minutes, including a stretch with a nearby Peer syncing.
 2. **Charge current.** Run the cell down to about 3.7 V, plug in, read the meter, and subtract the draw from step 1.
 
 Record both measurements in [hardware.md](hardware.md#battery-size).

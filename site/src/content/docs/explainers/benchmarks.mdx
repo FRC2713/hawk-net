@@ -43,7 +43,7 @@ These numbers come from our own test setup with 7 tablets, measured before the c
   ]}
 />
 
-Catching up a brand-new tablet that missed an entire 600-report regional event takes about **6 seconds** over BLE.
+Catching up a brand-new device that missed an entire 600-report regional event takes about **6 seconds** over BLE.
 
 ## Multi-tablet distributed Mesh convergence
 
@@ -90,4 +90,4 @@ Measured with all 7 tablets spread across rooms at signal strengths from **-62 d
 1. **DEFLATE before encryption.** Compressing JSON before AES-256-GCM cuts airtime by roughly 2.5x to 3x per Record.
 2. **MTU 517 + Write No-Response.** Each frame carries up to 504 bytes of payload instead of a 12-byte chunk at MTU 23 (20-byte ATT payload minus the 8-byte header).
 3. **Bucketed Manifests.** Once a Channel holds more than 32 Records, Sync Sessions exchange 64 bytes of bucket hashes instead of listing hundreds of UUIDs.
-4. **Pairwise-Hash parallel fan-out.** Because each Peer initiates roughly half of its links, multiple tablet pairs sync in parallel on every hop.
+4. **Pairwise-Hash parallel fan-out.** Because each Peer initiates roughly half of its links, multiple Peer pairs sync in parallel on every hop.

@@ -7,7 +7,7 @@ import MediaFigure from '../../../components/MediaFigure.astro';
 import PairwiseTiebreakDemo from '../../../components/PairwiseTiebreakDemo.astro';
 import SyncFlowDiagram from '../../../components/SyncFlowDiagram.astro';
 
-When dozens of tablets sit near each other in FRC stands, naive Bluetooth syncing falls apart under connection collisions, duplicate transfers, and drained batteries. HawkNet handles each of those with deterministic scheduling and bounded relay rules (see [Wire protocol v1](/hawk-net/reference/wire-protocol/) and `PROTOCOL.md` for the normative specification).
+When dozens of devices sit near each other in FRC stands, naive Bluetooth syncing falls apart under connection collisions, duplicate transfers, and drained batteries. HawkNet handles each of those with deterministic scheduling and bounded relay rules (see [Wire protocol v1](/hawk-net/reference/wire-protocol/) and `PROTOCOL.md` for the normative specification).
 
 ## Pairwise-Hash tie-breaking
 
@@ -21,7 +21,7 @@ Both Peers run the same deterministic tie-breaker on their 4-byte `Peer ID` valu
    - If `1`, the **higher** `Peer ID` initiates.
    - If `0`, the **lower** `Peer ID` initiates.
 
-Because `minId || maxId` is identical on both tablets, both agree on a single initiator with zero extra packets. Across a room of `N` tablets, each Peer initiates roughly half of its links, spreading connections evenly for parallel fan-out instead of bottlenecking on whichever tablet has the highest ID.
+Because `minId || maxId` is identical on both Peers, both agree on a single initiator with zero extra packets. Across a room of `N` Peers, each Peer initiates roughly half of its links, spreading connections evenly for parallel fan-out instead of bottlenecking on whichever Peer has the highest ID.
 
 <PairwiseTiebreakDemo />
 
