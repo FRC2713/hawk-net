@@ -137,7 +137,7 @@ fun MeshPocScreen(
                 OutlinedTextField(
                     value = displayLabel,
                     onValueChange = onLabelChanged,
-                    label = { Text("Tablet label") },
+                    label = { Text("Device label") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -246,7 +246,7 @@ fun MeshPocScreen(
                     Spacer(Modifier.height(6.dp))
                     if (records.isEmpty()) {
                         Text(
-                            text = "No Records yet. Tap Create Sample Record on any tablet to test syncing.",
+                            text = "No Records yet. Tap Create Sample Record on any device to test syncing.",
                             color = Color(0xFF8E8E98),
                             fontSize = 13.sp,
                         )

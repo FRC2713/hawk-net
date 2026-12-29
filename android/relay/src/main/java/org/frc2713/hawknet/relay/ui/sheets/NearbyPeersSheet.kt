@@ -54,7 +54,7 @@ fun NearbyPeersSheet(
             }
             if (peers.isEmpty()) {
                 item {
-                    Text("No Peers in range yet. Scouting tablets and other relay phones appear here when they come within Bluetooth range.",
+                    Text("No Peers in range yet. Nearby scouting devices and other HawkNet relays appear here when they come within Bluetooth range.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
