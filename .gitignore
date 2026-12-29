@@ -24,3 +24,8 @@ google-services.json
 site/node_modules/
 site/dist/
 site/.astro/
+
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/

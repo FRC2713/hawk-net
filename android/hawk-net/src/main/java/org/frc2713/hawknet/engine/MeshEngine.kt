@@ -79,6 +79,7 @@ internal class MeshEngine(
     private val tickets = if (config.routing.copyTickets) CopyTickets() else null
     private val focusHistory = FocusHistory()
     private val peerTracker = PeerTracker(
+        localGattOnly = config.gattOnly,
         localPeerIdHex = identity.peerIdHex,
         digestResetCooldownMs = config.digestResetCooldownMs,
     )
@@ -764,7 +765,7 @@ internal class MeshEngine(
             val uuids = store.getAllUuidsSorted()
             val digest = HawkNetProtocol.computeStateDigest(uuids)
             val hex = HawkNetProtocol.toHex(digest)
-            val flags = HawkNetProtocol.encodeScanFlags(currentLocalWillingness)
+            val flags = HawkNetProtocol.encodeScanFlags(currentLocalWillingness, gattOnly = config.gattOnly)
             _localDigestHex.value = hex
 
             if (_isRunning.value && (forceAdvertise || lastAdvertisedDigestHex != hex || lastAdvertisedFlags != flags)) {
@@ -786,6 +787,7 @@ internal class MeshEngine(
         if (peerIdHex == identity.peerIdHex) return
 
         val update = peerTracker.onAdvertisement(
+            gattOnly = decoded.isGattOnly,
             peerIdHex = peerIdHex,
             address = address,
             rssi = rssi,

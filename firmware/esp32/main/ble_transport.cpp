@@ -36,6 +36,10 @@ const ble_uuid128_t s_tx_uuid = BLE_UUID128_INIT(
     0x67, 0x6e, 0x69, 0x74, 0x75, 0x6f, 0x63, 0x73,
     0x20, 0x72, 0x68, 0x72, 0x03, 0x00, 0x13, 0x27);
 
+const ble_uuid128_t s_beacon_uuid = BLE_UUID128_INIT(
+    0x67, 0x6e, 0x69, 0x74, 0x75, 0x6f, 0x63, 0x73,
+    0x20, 0x72, 0x68, 0x72, 0x04, 0x00, 0x13, 0x27);
+
 const ble_uuid16_t s_cccd_uuid = BLE_UUID16_INIT(0x2902);
 
 SemaphoreHandle_t s_mutex = nullptr;
@@ -96,15 +100,18 @@ void unlock() {
 void start_advertising(hawknet::RadioMode mode);
 void start_scanning(hawknet::RadioMode mode);
 
-void update_scan_response_locked(int64_t now_ms) {
-    if (!s_ble_ready || !s_store) return;
-
+auto beacon_locked(int64_t now_ms) {
     hawknet::ScanResponseData sr;
     sr.protocol_version = hawknet::PROTOCOL_VERSION;
     sr.willingness = s_willingness;
     sr.peer_id = s_local_peer_id;
     sr.state_digest = s_store->state_digest(now_ms);
-    auto payload = hawknet::encode_scan_response(sr);
+    return hawknet::encode_scan_response(sr);
+}
+
+void update_scan_response_locked(int64_t now_ms) {
+    if (!s_ble_ready || !s_store) return;
+    auto payload = beacon_locked(now_ms);
 
     // 16-byte LE Service UUID + 12-byte HawkNet Scan Response = 28 bytes (AD type 0x21 -> 30 bytes total)
     uint8_t svc_data[16 + hawknet::SCAN_RESP_PAYLOAD_BYTES];
@@ -183,6 +190,12 @@ int gatt_svr_chr_access(
     (void)attr_handle;
     (void)arg;
 
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR && ble_uuid_cmp(ctxt->chr->uuid, &s_beacon_uuid.u) == 0) {
+        lock();
+        auto payload = beacon_locked(uptime_ms());
+        unlock();
+        return os_mbuf_append(ctxt->om, payload.data(), payload.size()) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
     }
@@ -230,6 +243,16 @@ const struct ble_gatt_svc_def s_gatt_svcs[] = {
                 .flags = BLE_GATT_CHR_F_NOTIFY,
                 .min_key_size = 0,
                 .val_handle = &s_tx_val_handle,
+                .cpfd = nullptr,
+            },
+            {
+                .uuid = &s_beacon_uuid.u,
+                .access_cb = gatt_svr_chr_access,
+                .arg = nullptr,
+                .descriptors = nullptr,
+                .flags = BLE_GATT_CHR_F_READ,
+                .min_key_size = 0,
+                .val_handle = nullptr,
                 .cpfd = nullptr,
             },
             {},

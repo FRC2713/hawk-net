@@ -86,6 +86,14 @@ internal class BleGattServerController(
 
     private val connections = ServerConnectionRegistry<ServerMeshConnection>(MAX_CONCURRENT_CONNECTIONS)
 
+    /** Latest 12-byte Beacon, served from the read-only `BEACON` characteristic. Empty until first advertised. */
+    @Volatile
+    private var beacon: ByteArray = ByteArray(0)
+
+    fun updateBeacon(value: ByteArray) {
+        beacon = value.copyOf()
+    }
+
     /**
      * Pre-API-33 notifies go through the single shared [txChar]'s mutable `value`, so concurrent
      * notifies to different Peers must not interleave the set-value + notify pair.
@@ -120,8 +128,16 @@ internal class BleGattServerController(
         )
         tx.addDescriptor(cccd)
 
+        // Lets Peers that can't see our Scan Response (or GATT-only Peers probing each other) read our Beacon.
+        val beaconChar = BluetoothGattCharacteristic(
+            HawkNetProtocol.BEACON_CHAR_UUID,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ,
+        )
+
         service.addCharacteristic(rx)
         service.addCharacteristic(tx)
+        service.addCharacteristic(beaconChar)
 
         if (!server.addService(service)) {
             server.close()
@@ -241,6 +257,25 @@ internal class BleGattServerController(
         ) {
             if (responseNeeded) {
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
+            }
+        }
+
+        override fun onCharacteristicReadRequest(
+            device: BluetoothDevice,
+            requestId: Int,
+            offset: Int,
+            characteristic: BluetoothGattCharacteristic,
+        ) {
+            val server = gattServer ?: return
+            if (characteristic.uuid != HawkNetProtocol.BEACON_CHAR_UUID) {
+                server.sendResponse(device, requestId, BluetoothGatt.GATT_READ_NOT_PERMITTED, offset, null)
+                return
+            }
+            val value = HawkNetProtocol.beaconReadResponse(beacon, offset)
+            if (value == null) {
+                server.sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null)
+            } else {
+                server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
             }
         }
 
