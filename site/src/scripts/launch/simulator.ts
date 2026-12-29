@@ -215,7 +215,7 @@ export function initSimulator(reduced: boolean) {
     });
 
     const s = Math.max(0.62, Math.min(1.05, box.scale / 7.6));
-    rec.peers.forEach(([kind, team], i) => {
+    rec.peers.forEach(([kind], i) => {
       if (kind === 'pit') return;
       const [x, y] = where(i, t);
       const carrying = (holds[i] & mask) !== 0;

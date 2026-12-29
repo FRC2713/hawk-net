@@ -26,7 +26,7 @@ export const board = {
   team: 'Team {team}',
   waiting: 'On the way',
   // Read out when a run ends
-  done: 'With {phones} Relay phones, {count} of {total} reports reached the pits by {time} after the match.',
+  done: 'With {phones} Relay phones, {count} of {total} reports reached the pits, {time} after the match.',
 };
 
 export const areas = { stands: 'Stands', field: 'Field', food: 'Food', pits: 'Pits' };
