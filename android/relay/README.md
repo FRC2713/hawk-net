@@ -16,7 +16,7 @@ Install it on mentor phones, parent phones, or spare pit tablets to help nearby 
 The app isn't publicly listed on Google Play yet. Google requires a closed test with at least 12 people opted in for 14 days in a row first, so every tester who stays opted in helps. You need a phone or tablet with Android 12 or newer.
 
 - **Google Play test:** we add testers by the email on their Google Play account. Once you've been added, [opt in here](https://play.google.com/apps/testing/org.frc2713.hawknet.relay), install the app, and stay opted in for at least 14 days. Don't post your email address in a GitHub issue.
-- **Without Google Play:** install `relay-release.apk` from the [latest Relay release](https://github.com/FRC2713/hawk-net/releases/tag/relay-v1.0.4). This helps us find bugs but doesn't count toward Google's 12 testers. If you later switch to the Play version, you may need to uninstall this one first.
+- **Without Google Play:** install `relay-release.apk` from the newest [HawkNet Relay release](https://github.com/FRC2713/hawk-net/releases?q=relay-v). This helps us find bugs but doesn't count toward Google's 12 testers. If you later switch to the Play version, you may need to uninstall this one first.
 
 Tap **Enable and start relay** and keep the phone near other HawkNet devices. Please [open an issue](https://github.com/FRC2713/hawk-net/issues/new) with your phone model, Android version, how long it ran, how much battery it used, and anything that went wrong.
 
